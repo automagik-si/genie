@@ -49,6 +49,17 @@ The two-mode contract plus git-state freeze is the current answer, not a permane
 
 Open investigations feeding these conditions: [#2706](https://github.com/automagik-si/genie/issues/2706) pilots native `isolation: "worktree"` on one real `/work` group and closes (i)'s remaining gap; [#2705](https://github.com/automagik-si/genie/issues/2705) asks whether the freeze can be enforced mechanically at dispatch — a recorded infeasibility there is itself evidence toward (i).
 
+## Integrity rules (hidden-downgrade prevention)
+
+- Never report success for an action whose result you did not check. Check SDK, subprocess, and RPC return values; many return errors instead of throwing.
+- Never swallow an error into an empty success (`catch {}` followed by exit 0 or a green message). Propagate errors to callers, exit codes, and UI views.
+- Never fall back silently across a cost, privacy, security, or capability boundary (requested model or tier to another, batch discount to full price, verified to unverified). Fail visibly or refuse.
+- Record the actual outcome, model, and tier from execution results, not the request; write limits and timeouts with explicit units and boundary tests.
+- Safety, spend, and verification guards default to ON. Do not add bypass flags (`INSECURE=1`, `continue-on-error: true`, or unverified fallbacks).
+- Never weaken, delete, skip, xfail, deselect, or mock a check to make a run pass. Prove every new test or guard fails on the broken code first in a separate test commit.
+- Reachability over existence: a passing unit test or helper is not proof a mechanism is wired; trace the `file:line` call chain from real CLI, MCP, ACP, and plugin entry points.
+- Report suite results (`bun run check` and plugin test suites) only from clean checkouts with exact counts, and never claim "done" or "tests pass" without fresh session tool output.
+
 ## Owner approvals
 
 An answer settles only the question it answers. Nothing rides along: a change the owner was not asked about, including any edit to something they already approved, goes in its own question. An approved decision is reopened only by a question that quotes it and shows old → new. Moves that add scrutiny may be taken and announced; moves that reduce what the owner sees, or change what they approved, wait for their answer.

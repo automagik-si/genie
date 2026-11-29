@@ -497,11 +497,13 @@ describe('Group E release and documentation contracts', () => {
 
   test('Node setup is immutable in every workflow, including the signed release build', () => {
     const pin = 'actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444';
-    for (const path of [
-      '.github/workflows/audit-next-tag.yml',
-      '.github/workflows/build-tarballs.yml',
-      '.github/workflows/ci.yml',
-    ]) {
+    const workflowsWithSetupNode = readdirSync(join(ROOT, '.github/workflows'))
+      .filter((entry) => entry.endsWith('.yml'))
+      .map((entry) => `.github/workflows/${entry}`)
+      .filter((path) => read(path).includes('actions/setup-node'));
+    expect(workflowsWithSetupNode).toContain('.github/workflows/build-tarballs.yml');
+    expect(workflowsWithSetupNode).toContain('.github/workflows/ci.yml');
+    for (const path of workflowsWithSetupNode) {
       expect(read(path)).toContain(pin);
       expect(read(path)).not.toMatch(/actions\/setup-node@(?![a-f0-9]{40}\b)/);
     }

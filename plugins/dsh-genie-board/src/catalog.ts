@@ -29,14 +29,233 @@ const MAX_FILE = 256 * 1024;
 const SAFE_NAME = /^[a-z][a-z0-9-]{0,63}$/;
 const META = /^export const meta = (\{[\s\S]*?\n\})\n/;
 
+const FORBIDDEN_META_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /** Parse a pure-literal meta block without executing arbitrary code: strings, numbers, booleans, arrays and objects only. */
 export function parseMetaLiteral(literal: string): Record<string, unknown> | undefined {
-  const stripped = literal.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, '""');
-  if (/[A-Za-z_$][\w$]*\s*\(|\.\.\.|\$\{|`/.test(stripped)) return undefined;
-  const bare = stripped.replace(/:\s*(?:true|false|null)\b/g, ': 0');
-  if (/:\s*[A-Za-z_$][\w$]*\s*[,}\n]/.test(bare)) return undefined;
+  let i = 0;
+
+  const skipSpaceAndComments = (): void => {
+    while (i < literal.length) {
+      const ch = literal[i];
+      if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r' || ch === '\f' || ch === '\v') {
+        i++;
+        continue;
+      }
+      if (ch === '/' && literal[i + 1] === '/') {
+        i += 2;
+        while (i < literal.length && literal[i] !== '\n' && literal[i] !== '\r') i++;
+        continue;
+      }
+      if (ch === '/' && literal[i + 1] === '*') {
+        i += 2;
+        const close = literal.indexOf('*/', i);
+        if (close === -1) throw new Error('unterminated block comment');
+        i = close + 2;
+        continue;
+      }
+      break;
+    }
+  };
+
+  const readHex = (digits: number): number => {
+    const slice = literal.slice(i, i + digits);
+    if (slice.length !== digits || !/^[0-9a-fA-F]+$/.test(slice)) {
+      throw new Error('invalid hex escape');
+    }
+    i += digits;
+    return Number.parseInt(slice, 16);
+  };
+
+  const readString = (): string => {
+    const quote = literal[i++];
+    let out = '';
+    while (i < literal.length) {
+      const ch = literal[i++];
+      if (ch === quote) return out;
+      if (ch === '\n' || ch === '\r') throw new Error('unterminated string literal');
+      if (ch !== '\\') {
+        out += ch;
+        continue;
+      }
+      if (i >= literal.length) throw new Error('unterminated escape');
+      const esc = literal[i++];
+      switch (esc) {
+        case '\\':
+          out += '\\';
+          break;
+        case "'":
+          out += "'";
+          break;
+        case '"':
+          out += '"';
+          break;
+        case 'n':
+          out += '\n';
+          break;
+        case 'r':
+          out += '\r';
+          break;
+        case 't':
+          out += '\t';
+          break;
+        case 'b':
+          out += '\b';
+          break;
+        case 'f':
+          out += '\f';
+          break;
+        case 'v':
+          out += '\v';
+          break;
+        case '0':
+          if (i < literal.length && /[0-9]/.test(literal[i] ?? '')) {
+            throw new Error('octal escape not permitted');
+          }
+          out += '\0';
+          break;
+        case 'x':
+          out += String.fromCharCode(readHex(2));
+          break;
+        case 'u':
+          if (literal[i] === '{') {
+            i++;
+            const end = literal.indexOf('}', i);
+            if (end === -1 || end === i) throw new Error('invalid unicode code point escape');
+            const hex = literal.slice(i, end);
+            if (!/^[0-9a-fA-F]+$/.test(hex)) throw new Error('invalid unicode code point escape');
+            const cp = Number.parseInt(hex, 16);
+            if (cp > 0x10ffff) throw new Error('unicode code point out of range');
+            i = end + 1;
+            out += String.fromCodePoint(cp);
+          } else {
+            out += String.fromCharCode(readHex(4));
+          }
+          break;
+        case '\r':
+          if (literal[i] === '\n') i++;
+          break;
+        case '\n':
+          break;
+        default:
+          out += esc;
+          break;
+      }
+    }
+    throw new Error('unterminated string');
+  };
+
+  const readIdentKey = (): string => {
+    const match = /^[A-Za-z_$][\w$]*/.exec(literal.slice(i));
+    if (!match) throw new Error('invalid property key');
+    i += match[0].length;
+    return match[0];
+  };
+
+  const readNumber = (): number => {
+    const match = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(literal.slice(i));
+    if (!match) throw new Error('invalid number');
+    const next = literal[i + match[0].length];
+    if (next !== undefined && /[A-Za-z_$.]/.test(next)) {
+      throw new Error('invalid number suffix');
+    }
+    i += match[0].length;
+    const n = Number(match[0]);
+    if (!Number.isFinite(n)) throw new Error('non-finite number');
+    return n;
+  };
+
+  const readKeyword = (word: 'true' | 'false' | 'null', val: boolean | null): boolean | null => {
+    if (!literal.startsWith(word, i)) throw new Error('unexpected token');
+    const after = literal[i + word.length];
+    if (after !== undefined && /[A-Za-z0-9_$]/.test(after)) {
+      throw new Error('unexpected identifier');
+    }
+    i += word.length;
+    return val;
+  };
+
+  const readArray = (): unknown[] => {
+    i++; // '['
+    const out: unknown[] = [];
+    skipSpaceAndComments();
+    if (literal[i] === ']') {
+      i++;
+      return out;
+    }
+    while (true) {
+      out.push(readValue());
+      skipSpaceAndComments();
+      if (literal[i] === ']') {
+        i++;
+        return out;
+      }
+      if (literal[i] !== ',') throw new Error('expected comma or closing bracket');
+      i++;
+      skipSpaceAndComments();
+      if (literal[i] === ']') {
+        i++;
+        return out;
+      }
+    }
+  };
+
+  const readObject = (): Record<string, unknown> => {
+    i++; // '{'
+    const out: Record<string, unknown> = {};
+    skipSpaceAndComments();
+    if (literal[i] === '}') {
+      i++;
+      return out;
+    }
+    while (true) {
+      const ch = literal[i];
+      const key = ch === "'" || ch === '"' ? readString() : readIdentKey();
+      if (FORBIDDEN_META_KEYS.has(key)) throw new Error(`forbidden key: ${key}`);
+      skipSpaceAndComments();
+      if (literal[i] !== ':') throw new Error('expected colon');
+      i++;
+      const val = readValue();
+      Object.defineProperty(out, key, {
+        value: val,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      skipSpaceAndComments();
+      if (literal[i] === '}') {
+        i++;
+        return out;
+      }
+      if (literal[i] !== ',') throw new Error('expected comma or closing brace');
+      i++;
+      skipSpaceAndComments();
+      if (literal[i] === '}') {
+        i++;
+        return out;
+      }
+    }
+  };
+
+  const readValue = (): unknown => {
+    skipSpaceAndComments();
+    const ch = literal[i];
+    if (ch === '{') return readObject();
+    if (ch === '[') return readArray();
+    if (ch === "'" || ch === '"') return readString();
+    if (ch === 't') return readKeyword('true', true);
+    if (ch === 'f') return readKeyword('false', false);
+    if (ch === 'n') return readKeyword('null', null);
+    if (ch === '-' || (ch !== undefined && ch >= '0' && ch <= '9')) return readNumber();
+    throw new Error('unsupported literal value');
+  };
+
   try {
-    return new Function(`"use strict"; return (${literal});`)() as Record<string, unknown>;
+    const parsed = readValue();
+    skipSpaceAndComments();
+    if (i !== literal.length) return undefined;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
+    return parsed as Record<string, unknown>;
   } catch {
     return undefined;
   }
