@@ -13,12 +13,19 @@ describe("genie-F4: ACP session/cancel aborts in-flight rlmLoop", () => {
         const firstArrived = new Promise((resolve) => {
             resolveFirstArrived = resolve;
         });
+        let resolveFirstClosed;
+        const firstClosed = new Promise((resolve) => {
+            resolveFirstClosed = resolve;
+        });
         const server = createServer((req, res) => {
             requestCount++;
             if (requestCount === 1) {
-                req.on("close", () => {
+                const markClosed = () => {
                     aborted1 = true;
-                });
+                    resolveFirstClosed();
+                };
+                res.on("close", markClosed);
+                req.socket?.on("close", markClosed);
                 res.writeHead(200, { "Content-Type": "text/event-stream" });
                 res.write(": keep-alive\n\n");
                 resolveFirstArrived();
@@ -73,6 +80,10 @@ describe("genie-F4: ACP session/cancel aborts in-flight rlmLoop", () => {
                 new Promise((_, reject) => setTimeout(() => reject(new Error("prompt() did not settle within 1500ms after session/cancel")), 1500)),
             ]);
             assert.equal(outcome.stopReason, "cancelled");
+            await Promise.race([
+                firstClosed,
+                new Promise((_, reject) => setTimeout(() => reject(new Error("HTTP socket was not closed after session/cancel")), 500)),
+            ]);
             assert.equal(aborted1, true, "in-flight HTTP request must be aborted on session/cancel");
             assert.equal(requestCount, 1);
             const second = await agent.prompt({

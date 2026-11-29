@@ -13,6 +13,8 @@
  * claimed, and it matters — pinning a recursive child's model works only
  * because settings.json outranks the ambient yaml.
  */
+import type { MikroConfig, ToolsLevel } from "./config.js";
+import { type ThinkingLevel } from "./gemini.js";
 export interface GlobalSettings {
     [key: string]: unknown;
 }
@@ -36,4 +38,27 @@ export declare function formatValue(key: string, value: unknown): string;
  * Numbers, booleans, and arrays (comma-separated) are auto-detected.
  */
 export declare function parseSettingValue(value: string): unknown;
+export interface CliConfigOverrides {
+    model?: string | null;
+    thinking?: ThinkingLevel | null;
+    temperature?: number | null;
+    cache?: boolean;
+    tools?: ToolsLevel | null;
+    maxCost?: number | null;
+    maxTokens?: number | null;
+    maxDepth?: number | null;
+}
+/**
+ * Parse and validate a `mikro config set <key> <value>` entry.
+ * Rejects unknown keys and invalid values, and preserves API keys (including
+ * all-digit strings) as raw strings without numeric coercion.
+ */
+export declare function parseAndValidateSetting(key: string, rawValue: string): unknown;
+/**
+ * Apply global settings (~/.mikro/settings.json) and optional CLI overrides onto
+ * a loaded MikroConfig without mutating the input object.
+ *
+ * Precedence: CLI flags > settings.json > mikro.yaml > hardcoded defaults.
+ */
+export declare function applyGlobalSettings(config: MikroConfig, settings?: GlobalSettings, cliOverrides?: CliConfigOverrides): MikroConfig;
 //# sourceMappingURL=settings.d.ts.map

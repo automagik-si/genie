@@ -18,8 +18,16 @@ import type { ToolResolver } from "./sdk/agent.js";
 import { type ValidateResult } from "./sdk/validate.js";
 /** `budgetHit` set by the consecutive-empty-response abort. */
 export declare const EMPTY_RESPONSES_BUDGET_HIT = "empty_responses";
+/** `budgetHit` set by wall-clock-timeout or caller abort when no prior budget hit occurred. */
+export declare const TIMEOUT_BUDGET_HIT = "timeout";
 /** Exact `answer` returned by the wall-clock-timeout abort. */
 export declare const TIMEOUT_ANSWER = "Error: RLM query timed out";
+/**
+ * True only when `rlmLoop("warmup", ..., { maxIterations: 1 })` ended solely
+ * because maxIterations was reached after at least one LLM call succeeded
+ * (not due to an LLM/auth/network failure, budget exhaustion, or timeout).
+ */
+export declare function isTolerableWarmupError(err: unknown): err is RLMRunError;
 /** Terminal run failure carrying observed cumulative subtotals, not inferred totals. */
 export declare class RLMRunError extends Error {
     readonly iterations: number;

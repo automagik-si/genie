@@ -6,8 +6,7 @@
  * and a final aggregate stats line.
  */
 import { readFile } from "node:fs/promises";
-import { rlmLoop } from "./rlm.js";
-import { isGoogleProvider } from "./gemini.js";
+import { EMPTY_RESPONSES_BUDGET_HIT, rlmLoop, TIMEOUT_ANSWER, TIMEOUT_BUDGET_HIT, } from "./rlm.js";
 /**
  * Run a batch of questions from a file against the RLM loop.
  *
@@ -16,6 +15,21 @@ import { isGoogleProvider } from "./gemini.js";
  * to stdout (one JSON object per line), with a final aggregate stats line.
  */
 export async function runBatch(questionsFile, context, config, options = {}) {
+    // Fail closed when --batch-api is requested rather than billing full-price interactive API calls.
+    if (options.batchApi) {
+        const err = new Error("mikro batch: --batch-api (Gemini Batch API) is not implemented; standard execution declined to prevent full-price interactive billing.");
+        err.exitCode = 2;
+        throw err;
+    }
+    const concurrency = options.parallel ?? 1;
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+        throw Object.assign(new Error(`mikro batch: --parallel must be an integer >= 1 (got ${options.parallel})`), { exitCode: 1 });
+    }
+    if (options.maxCost !== undefined &&
+        options.maxCost !== null &&
+        (typeof options.maxCost !== "number" || !Number.isFinite(options.maxCost) || options.maxCost < 0)) {
+        throw Object.assign(new Error(`mikro batch: --max-cost must be a finite number >= 0 (got ${options.maxCost})`), { exitCode: 1 });
+    }
     // Read questions from file (one per line, skip empty lines and comments)
     const content = await readFile(questionsFile, "utf-8");
     const questions = content
@@ -26,70 +40,100 @@ export async function runBatch(questionsFile, context, config, options = {}) {
         console.error("mikro batch: no questions found in file");
         process.exit(1);
     }
-    // Gemini Batch API mode — uses server-side batching for 50% cost reduction
-    if (options.batchApi) {
-        if (!isGoogleProvider(config.model.provider)) {
-            console.error(`mikro batch: --batch-api requires provider: google. Current provider: ${config.model.provider}`);
-            process.exit(1);
-        }
-        console.error(`mikro batch: Gemini Batch API mode — ${questions.length} questions will be submitted as a batch job`);
-        // TODO: Implement Gemini Batch API integration via @google/genai BatchClient
-        // The Batch API submits all questions as a single job and polls for results,
-        // providing 50% cost reduction on input/output tokens.
-        // For now, fall through to standard batching with a cost discount note.
-        console.error("mikro batch: Gemini Batch API is not yet fully implemented. Using standard batching.");
-    }
+    const loopFn = options.loop ?? rlmLoop;
+    const useCache = options.cache ?? true;
+    const useStorage = options.storageMode ?? false;
+    const hasMaxCost = options.maxCost !== undefined && options.maxCost !== null;
     let totalCost = 0;
     let totalCacheReadTokens = 0;
     let completed = 0;
-    for (const question of questions) {
-        // Check budget — stop if cumulative cost exceeds maxCost
-        if (options.maxCost && totalCost >= options.maxCost) {
-            console.error(`mikro batch: budget exceeded ($${totalCost.toFixed(4)} >= $${options.maxCost.toFixed(4)}), stopping after ${completed}/${questions.length} questions`);
-            break;
+    let failedCount = 0;
+    let timedOutCount = 0;
+    let nextIndex = 0;
+    let budgetStopped = false;
+    let flushCursor = 0;
+    const slots = new Array(questions.length).fill(undefined);
+    const flushReady = () => {
+        while (flushCursor < questions.length) {
+            const slot = slots[flushCursor];
+            if (slot === undefined)
+                break;
+            if (slot !== null) {
+                console.log(JSON.stringify(slot));
+            }
+            flushCursor++;
         }
-        // Determine cache/storage mode for this batch
-        const useCache = options.cache ?? true;
-        const useStorage = options.storageMode ?? false;
-        // Run each question through rlmLoop
-        const result = await rlmLoop(question, context, config, {
-            maxIterations: options.maxIterations,
-            timeout: options.timeout,
-            verbose: options.verbose,
-            output: "text", // batch always captures text internally
-            cache: useCache,
-            storageMode: useStorage,
-        });
-        totalCost += result.usage.totalCost;
-        totalCacheReadTokens += result.usage.cacheReadTokens;
-        completed++;
-        // Output JSONL line for this question
-        const line = {
-            question,
-            answer: result.answer,
-            stats: {
-                iterations: result.iterations,
-                inputTokens: result.usage.inputTokens,
-                outputTokens: result.usage.outputTokens,
-                cost: result.usage.totalCost,
-            },
-        };
-        console.log(JSON.stringify(line));
+    };
+    const workerCount = Math.min(concurrency, questions.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+        while (true) {
+            if (budgetStopped || (hasMaxCost && totalCost >= options.maxCost)) {
+                if (!budgetStopped && hasMaxCost && totalCost >= options.maxCost) {
+                    budgetStopped = true;
+                    console.error(`mikro batch: budget exceeded ($${totalCost.toFixed(4)} >= $${options.maxCost.toFixed(4)}), stopping after ${completed}/${questions.length} questions`);
+                }
+                break;
+            }
+            const idx = nextIndex++;
+            if (idx >= questions.length)
+                break;
+            const question = questions[idx];
+            const result = await loopFn(question, context, config, {
+                maxIterations: options.maxIterations ?? 30,
+                timeout: options.timeout ?? 300_000,
+                verbose: options.verbose ?? false,
+                output: "text",
+                cache: useCache,
+                storageMode: useStorage,
+            });
+            const timedOut = result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
+            const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
+            totalCost += result.usage.totalCost;
+            totalCacheReadTokens += result.usage.cacheReadTokens;
+            if (timedOut)
+                timedOutCount++;
+            if (failed)
+                failedCount++;
+            else
+                completed++;
+            slots[idx] = {
+                question,
+                answer: result.answer,
+                status: timedOut ? "timed_out" : failed ? "failed" : "completed",
+                ...(failed ? { failed: true } : {}),
+                ...(timedOut ? { timed_out: true } : {}),
+                stats: {
+                    iterations: result.iterations,
+                    inputTokens: result.usage.inputTokens,
+                    outputTokens: result.usage.outputTokens,
+                    cost: result.usage.totalCost,
+                },
+            };
+            flushReady();
+        }
+    });
+    await Promise.all(workers);
+    // Flush any remaining populated slots after budget stop leaves earlier/later indices skipped
+    while (flushCursor < questions.length) {
+        const slot = slots[flushCursor];
+        if (slot) {
+            console.log(JSON.stringify(slot));
+        }
+        flushCursor++;
     }
-    // Estimate cache savings: cache read tokens are ~10x cheaper than regular input tokens
-    // Savings = cacheReadTokens * 0.9 * (costPerInputToken)
-    // Simplified: we report the raw cache read tokens and let the user interpret
-    const cacheSavings = totalCacheReadTokens > 0
-        ? totalCost * (totalCacheReadTokens / (totalCacheReadTokens + 1)) * 0.9
-        : 0;
-    // Final aggregate line
+    // Final aggregate line: report raw cache_read_tokens honestly; per-model
+    // uncached vs cache-read tariff rates are not carried in UsageStats.
     const aggregate = {
         type: "aggregate",
         total_questions: questions.length,
         completed,
+        failed: failedCount,
+        timed_out: timedOutCount,
         total_cost: totalCost,
-        cache_savings: Math.round(cacheSavings * 10000) / 10000,
+        cache_read_tokens: totalCacheReadTokens,
+        cache_savings: null,
     };
     console.log(JSON.stringify(aggregate));
+    return aggregate;
 }
 //# sourceMappingURL=batch.js.map

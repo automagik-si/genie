@@ -5,16 +5,41 @@
  * with cache enabled, and outputs JSONL to stdout with per-question results
  * and a final aggregate stats line.
  */
-import { type RLMOptions } from "./rlm.js";
+import { rlmLoop, type RLMOptions } from "./rlm.js";
 import type { MikroConfig } from "./config.js";
 import type { LoadedContext } from "./context.js";
+export interface BatchResult {
+    question: string;
+    answer: string;
+    status: "completed" | "failed" | "timed_out";
+    timed_out?: boolean;
+    failed?: boolean;
+    stats: {
+        iterations: number;
+        inputTokens: number;
+        outputTokens: number;
+        cost: number;
+    };
+}
+export interface BatchAggregate {
+    type: "aggregate";
+    total_questions: number;
+    completed: number;
+    failed: number;
+    timed_out: number;
+    total_cost: number;
+    cache_read_tokens: number;
+    cache_savings: number | null;
+}
 export interface BatchOptions extends Partial<RLMOptions> {
     maxCost?: number;
     parallel?: number;
-    /** Use Gemini Batch API for 50% cost reduction. Requires provider: google. */
+    /** Use Gemini Batch API for 50% cost reduction. Currently unimplemented (fails closed). */
     batchApi?: boolean;
     /** When true, use pgserve storage for large context handling. */
     storageMode?: boolean;
+    /** Test seam for injecting a stub loop implementation. */
+    loop?: typeof rlmLoop;
 }
 /**
  * Run a batch of questions from a file against the RLM loop.
@@ -23,5 +48,5 @@ export interface BatchOptions extends Partial<RLMOptions> {
  * questions via provider-level prompt caching. Results are emitted as JSONL
  * to stdout (one JSON object per line), with a final aggregate stats line.
  */
-export declare function runBatch(questionsFile: string, context: LoadedContext | null, config: MikroConfig, options?: BatchOptions): Promise<void>;
+export declare function runBatch(questionsFile: string, context: LoadedContext | null, config: MikroConfig, options?: BatchOptions): Promise<BatchAggregate>;
 //# sourceMappingURL=batch.d.ts.map

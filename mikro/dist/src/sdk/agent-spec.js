@@ -58,10 +58,19 @@ function parseBudget(raw) {
     if (!raw || typeof raw !== "object")
         return undefined;
     const b = raw;
+    const rawMaxDepth = b.max_depth ?? b.maxDepth;
+    let maxDepth;
+    if (rawMaxDepth !== undefined && rawMaxDepth !== null) {
+        const parsed = asNumber(rawMaxDepth);
+        if (parsed === undefined || !Number.isInteger(parsed) || parsed < 0) {
+            throw new Error(`agent.yaml: budget.max_depth must be a non-negative integer, got ${JSON.stringify(rawMaxDepth)}`);
+        }
+        maxDepth = parsed;
+    }
     const out = {
         maxCost: asNumber(b.max_cost ?? b.maxCost),
         maxIterations: asNumber(b.max_iterations ?? b.maxIterations),
-        maxDepth: asNumber(b.max_depth ?? b.maxDepth),
+        maxDepth,
     };
     if (out.maxCost === undefined &&
         out.maxIterations === undefined &&

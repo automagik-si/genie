@@ -89,8 +89,26 @@ import type {
 /** `budgetHit` set by the consecutive-empty-response abort. */
 export const EMPTY_RESPONSES_BUDGET_HIT = "empty_responses";
 
+/** `budgetHit` set by wall-clock-timeout or caller abort when no prior budget hit occurred. */
+export const TIMEOUT_BUDGET_HIT = "timeout";
+
 /** Exact `answer` returned by the wall-clock-timeout abort. */
 export const TIMEOUT_ANSWER = "Error: RLM query timed out";
+
+/**
+ * True only when `rlmLoop("warmup", ..., { maxIterations: 1 })` ended solely
+ * because maxIterations was reached after at least one LLM call succeeded
+ * (not due to an LLM/auth/network failure, budget exhaustion, or timeout).
+ */
+export function isTolerableWarmupError(err: unknown): err is RLMRunError {
+  return (
+    err instanceof RLMRunError &&
+    err.cause === undefined &&
+    err.budgetHit === null &&
+    err.usage !== undefined &&
+    err.usage.llmCalls > 0
+  );
+}
 
 /** Terminal run failure carrying observed cumulative subtotals, not inferred totals. */
 export class RLMRunError extends Error {
@@ -1327,7 +1345,7 @@ export async function rlmLoop(
         usage,
         actualIterations,
         config,
-        budget.getState().budgetHit,
+        budget.getState().budgetHit ?? TIMEOUT_BUDGET_HIT,
         geminiCounts,
         repl.getGeminiBatteriesUsed(),
         buildUsageBreakdown(usage, childUsage)
