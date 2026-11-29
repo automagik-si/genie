@@ -1446,3 +1446,17 @@ describe('release major (drift guard across the two authorities)', () => {
     expect(() => collectReleaseMajorSites(gutted)).toThrow(/release-major site not found/);
   });
 });
+
+describe('retired npm @next audit and workflow continue-on-error hygiene', () => {
+  test('retired audit-next-tag workflow and script are removed', () => {
+    expect(existsSync(join(ROOT, '.github/workflows/audit-next-tag.yml'))).toBe(false);
+    expect(existsSync(join(ROOT, 'scripts/audit-next-tag-pinning.sh'))).toBe(false);
+  });
+
+  test('no GitHub workflow sets continue-on-error: true', () => {
+    for (const name of readdirSync(join(ROOT, '.github/workflows')).filter((entry) => entry.endsWith('.yml'))) {
+      const workflow = read(`.github/workflows/${name}`);
+      expect(workflow, name).not.toMatch(/continue-on-error:\s*true/);
+    }
+  });
+});
