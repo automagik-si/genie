@@ -1455,10 +1455,11 @@ describe('retired npm @next audit and workflow continue-on-error hygiene', () =>
     expect(existsSync(join(ROOT, 'scripts/audit-next-tag-pinning.sh'))).toBe(false);
   });
 
-  test('no GitHub workflow sets continue-on-error: true', () => {
+  test('no GitHub workflow tolerates failure via continue-on-error', () => {
+    const continueOnErrorTrue = new RegExp(['continue-on-error', 'true'].join(':\\s*'));
     for (const name of readdirSync(join(ROOT, '.github/workflows')).filter((entry) => entry.endsWith('.yml'))) {
       const workflow = read(`.github/workflows/${name}`);
-      expect(workflow, name).not.toMatch(/continue-on-error:\s*true/);
+      expect(workflow, name).not.toMatch(continueOnErrorTrue);
     }
   });
 });

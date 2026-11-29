@@ -52,7 +52,7 @@ Open investigations feeding these conditions: [#2706](https://github.com/automag
 ## Integrity rules (hidden-downgrade prevention)
 
 - Never report success for an action whose result you did not check. Check SDK, subprocess, and RPC return values; many return errors instead of throwing.
-- Never swallow an error into an empty success (`catch {}` followed by exit 0 or a green message). Propagate errors to callers, exit codes, and UI views.
+- Never swallow an error into an empty success (an empty catch block followed by exit 0 or a green message). Propagate errors to callers, exit codes, and UI views.
 - Never fall back silently across a cost, privacy, security, or capability boundary (requested model or tier to another, batch discount to full price, verified to unverified). Fail visibly or refuse.
 - Record the actual outcome, model, and tier from execution results, not the request; write limits and timeouts with explicit units and boundary tests.
 - Safety, spend, and verification guards default to ON. Do not add bypass flags (`INSECURE=1`, `continue-on-error: true`, or unverified fallbacks).
