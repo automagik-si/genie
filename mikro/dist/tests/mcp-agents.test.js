@@ -1095,4 +1095,37 @@ describe("isFailedRun", () => {
         }
     });
 });
+describe("genie-F8: applyAgent budget.maxDepth", () => {
+    const ambient = () => ({
+        model: {
+            provider: "google",
+            model: "gemini-3.1-flash-lite-preview",
+            subCallModel: "gemini-3.1-flash-lite-preview",
+        },
+        budget: { maxCost: null, maxTokens: null, maxDepth: null },
+        gemini: { thinkingLevel: null, googleSearch: false },
+        temperature: null,
+    });
+    const agentWith = (spec) => ({
+        name: "recurse-agent",
+        toolName: "mikro_recurse-agent",
+        dir: "/tmp/recurse-agent",
+        summary: "recurse-agent",
+        spec: { dir: "/tmp/recurse-agent", schemaVersion: 1, toolsApi: 1, shape: "recurse", tools: [], extras: {}, ...spec },
+    });
+    it("copies budget.maxDepth onto next.budget without mutating ambient config", () => {
+        const base = ambient();
+        const next = applyAgent(base, agentWith({ budget: { maxCost: 0.25, maxDepth: 1 } }));
+        assert.deepEqual(next.budget, { maxCost: 0.25, maxTokens: null, maxDepth: 1 });
+        assert.equal(base.budget.maxDepth, null);
+    });
+    it("preserves explicit budget.maxDepth: 0", () => {
+        const next = applyAgent(ambient(), agentWith({ budget: { maxDepth: 0 } }));
+        assert.equal(next.budget.maxDepth, 0);
+    });
+    it("rejects invalid budget.maxDepth (negative or fractional)", () => {
+        assert.throws(() => applyAgent(ambient(), agentWith({ budget: { maxDepth: -1 } })), /max_depth|maxDepth/i);
+        assert.throws(() => applyAgent(ambient(), agentWith({ budget: { maxDepth: 1.5 } })), /max_depth|maxDepth/i);
+    });
+});
 //# sourceMappingURL=mcp-agents.test.js.map

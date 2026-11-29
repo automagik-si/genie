@@ -350,3 +350,23 @@ describe("loadAgentSpec — filesystem wrapper (G3a)", () => {
 		await assert.rejects(loadAgentSpec(missing));
 	});
 });
+
+describe("genie-F8: parseAgentSpec — budget.max_depth validation", () => {
+	const DIR = "/tmp/fake-agent";
+
+	it("accepts non-negative integers including 0 for budget.max_depth", () => {
+		assert.equal(parseAgentSpec("budget:\n  max_depth: 0\n", DIR).budget?.maxDepth, 0);
+		assert.equal(parseAgentSpec("budget:\n  max_depth: 2\n", DIR).budget?.maxDepth, 2);
+		assert.equal(parseAgentSpec("budget:\n  maxDepth: 1\n", DIR).budget?.maxDepth, 1);
+	});
+
+	it("rejects negative, fractional, or non-numeric budget.max_depth", () => {
+		for (const raw of ["-1", "1.5", '"bad"', "true"]) {
+			assert.throws(
+				() => parseAgentSpec(`budget:\n  max_depth: ${raw}\n`, DIR),
+				/max_depth/,
+				`expected budget.max_depth=${raw} to be rejected`,
+			);
+		}
+	});
+});

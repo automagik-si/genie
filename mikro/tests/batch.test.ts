@@ -1,10 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runBatch } from "../src/batch.js";
 import type { BatchOptions } from "../src/batch.js";
+import type { MikroConfig } from "../src/config.js";
+import { parseCustomProviders } from "../src/custom-providers.js";
 
 describe("runBatch", () => {
   it("exports runBatch as a function", () => {
@@ -173,5 +176,295 @@ describe("BatchOptions interface", () => {
     assert.equal(opts.maxIterations, 5);
     assert.equal(opts.timeout, 30000);
     assert.equal(opts.verbose, true);
+  });
+});
+
+async function withBatchServer(
+  onRequest: (index: number) => {
+    text: string;
+    usage?: {
+      prompt_tokens: number;
+      completion_tokens: number;
+      total_tokens: number;
+      prompt_tokens_details?: { cached_tokens: number };
+    };
+  }
+) {
+  let requests = 0;
+  const server = createServer(async (req, res) => {
+    for await (const _chunk of req) {
+      // drain
+    }
+    const idx = ++requests;
+    const reply = onRequest(idx);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(
+      `data: ${JSON.stringify({
+        id: `batch-${idx}`,
+        object: "chat.completion.chunk",
+        model: "batch-control",
+        choices: [{ index: 0, delta: { role: "assistant", content: reply.text }, finish_reason: "stop" }],
+        usage: reply.usage ?? { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+      })}\n\ndata: [DONE]\n\n`
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const addr = server.address();
+  if (!addr || typeof addr === "string") throw new Error("TCP address required");
+  const keyEnv = "MIKRO_BATCH_TEST_KEY";
+  process.env[keyEnv] = "fixture-key";
+  const providers = parseCustomProviders(
+    {
+      "batch-fixture": {
+        "base-url": `http://127.0.0.1:${addr.port}/v1`,
+        "api-key-env": keyEnv,
+        models: {
+          control: { cost: { input: 10, output: 10, cacheRead: 1, cacheWrite: 0 } },
+        },
+      },
+    },
+    "batch fixture"
+  );
+  const config: MikroConfig = {
+    system: null,
+    tools: [],
+    criteria: null,
+    model: { provider: "batch-fixture", model: "control", providers },
+    configDir: process.cwd(),
+    budget: { maxCost: null, maxTokens: null, maxDepth: null },
+    contextConfig: { extensions: [".md"], exclude: [] },
+    toolsLevel: "core",
+    cache: { enabled: true, strategy: "full", retention: "long" },
+    gemini: {
+      thinkingLevel: null,
+      googleSearch: false,
+      urlContext: false,
+      codeExecution: false,
+      mediaResolution: null,
+      computerUse: false,
+      mapsGrounding: false,
+      fileSearch: false,
+    },
+    output: { schema: null },
+    storage: {
+      enabled: "never",
+      mode: "memory",
+      dataDir: "~/.mikro/data",
+      port: 0,
+      chunkSize: null,
+      chunkUtilization: 0.6,
+      charsPerToken: 4,
+    },
+    prompt: { appendStopProtocol: true },
+    temperature: null,
+    providers,
+    configSource: "defaults",
+    validate: null,
+  };
+  return {
+    config,
+    get requests() {
+      return requests;
+    },
+    async close() {
+      delete process.env[keyEnv];
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+    },
+  };
+}
+
+describe("genie-F3: runBatch fail-closed batchApi, maxCost: 0, parallel, and cache_savings", () => {
+  it("fails closed with exitCode 2 when batchApi is true before any loop call", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-f3-"));
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Q1\n");
+    let spyCalls = 0;
+    const spyLoop = async () => {
+      spyCalls++;
+      throw new Error("should not be called");
+    };
+    const googleConfig: MikroConfig = {
+      system: null,
+      tools: [],
+      criteria: null,
+      model: { provider: "google", model: "gemini-3.1-flash-lite-preview" },
+      configDir: dir,
+      budget: { maxCost: null, maxTokens: null, maxDepth: null },
+      contextConfig: { extensions: [".md"], exclude: [] },
+      toolsLevel: "core",
+      cache: { enabled: true, strategy: "full", retention: "long" },
+      gemini: {
+        thinkingLevel: null,
+        googleSearch: false,
+        urlContext: false,
+        codeExecution: false,
+        mediaResolution: null,
+        computerUse: false,
+        mapsGrounding: false,
+        fileSearch: false,
+      },
+      output: { schema: null },
+      storage: {
+        enabled: "never",
+        mode: "memory",
+        dataDir: "~/.mikro/data",
+        port: 0,
+        chunkSize: null,
+        chunkUtilization: 0.6,
+        charsPerToken: 4,
+      },
+      prompt: { appendStopProtocol: true },
+      temperature: null,
+      providers: [],
+      configSource: "defaults",
+      validate: null,
+    };
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevGoogle = process.env.GOOGLE_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+    try {
+      await assert.rejects(
+        () =>
+          runBatch(qFile, null, googleConfig, {
+            batchApi: true,
+            loop: spyLoop,
+          } as unknown as BatchOptions),
+        (err: unknown) => {
+          assert.ok(err instanceof Error);
+          assert.equal((err as Error & { exitCode?: number }).exitCode, 2);
+          assert.match(err.message, /--batch-api/i);
+          assert.match(err.message, /not implemented/i);
+          return true;
+        }
+      );
+      assert.equal(spyCalls, 0);
+    } finally {
+      if (prevGemini !== undefined) process.env.GEMINI_API_KEY = prevGemini;
+      if (prevGoogle !== undefined) process.env.GOOGLE_API_KEY = prevGoogle;
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops immediately when maxCost is 0 without executing any questions", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-max0-"));
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Q1\nQ2\n");
+    const srv = await withBatchServer(() => ({ text: 'FINAL("ok")' }));
+    let spyCalls = 0;
+    const spyLoop = async () => {
+      spyCalls++;
+      return {
+        answer: "ok",
+        references: [],
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0.01, llmCalls: 1 },
+        iterations: 1,
+        model: "batch-fixture/control",
+        budgetHit: null,
+      };
+    };
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      await runBatch(qFile, null, srv.config, {
+        maxIterations: 2,
+        maxCost: 0,
+        loop: spyLoop,
+      } as unknown as BatchOptions);
+      assert.equal(spyCalls, 0);
+      assert.equal(srv.requests, 0);
+      const agg = JSON.parse(logs[logs.length - 1] ?? "{}") as Record<string, unknown>;
+      assert.equal(agg.type, "aggregate");
+      assert.equal(agg.completed, 0);
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("executes questions with bounded concurrency when parallel > 1", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-par-"));
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Q1\nQ2\nQ3\nQ4\n");
+    const srv = await withBatchServer(() => ({ text: 'FINAL("ok")' }));
+    let active = 0;
+    let maxConcurrent = 0;
+    const spyLoop = async (q: string) => {
+      active++;
+      if (active > maxConcurrent) maxConcurrent = active;
+      await new Promise((r) => setTimeout(r, 40));
+      active--;
+      return {
+        answer: `ans:${q}`,
+        references: [],
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0.01, llmCalls: 1 },
+        iterations: 1,
+        model: "batch-fixture/control",
+        budgetHit: null,
+      };
+    };
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      await runBatch(qFile, null, srv.config, {
+        maxIterations: 2,
+        parallel: 2,
+        loop: spyLoop,
+      } as unknown as BatchOptions);
+      assert.equal(maxConcurrent, 2);
+      const itemLines = logs.slice(0, 4).map((l) => JSON.parse(l) as { question: string });
+      assert.deepEqual(
+        itemLines.map((l) => l.question),
+        ["Q1", "Q2", "Q3", "Q4"]
+      );
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports raw cache_read_tokens and cache_savings: null instead of fabricated math", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-cache-"));
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Q1\n");
+    const srv = await withBatchServer(() => ({
+      text: 'FINAL("ok")',
+      usage: {
+        prompt_tokens: 500_000,
+        completion_tokens: 10,
+        total_tokens: 500_010,
+        prompt_tokens_details: { cached_tokens: 10 },
+      },
+    }));
+    const spyLoop = async () => ({
+      answer: "ok",
+      references: [],
+      usage: { inputTokens: 500_000, outputTokens: 10, cacheReadTokens: 10, cacheWriteTokens: 0, totalCost: 5.0, llmCalls: 1 },
+      iterations: 1,
+      model: "batch-fixture/control",
+      budgetHit: null,
+    });
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      await runBatch(qFile, null, srv.config, {
+        maxIterations: 2,
+        loop: spyLoop,
+      } as unknown as BatchOptions);
+      const agg = JSON.parse(logs[logs.length - 1] ?? "{}") as Record<string, unknown>;
+      assert.equal(agg.type, "aggregate");
+      assert.equal(agg.cache_read_tokens, 10);
+      assert.equal(agg.cache_savings, null);
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
