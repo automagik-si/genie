@@ -736,4 +736,145 @@ describe("genie-F3: runBatch fail-closed batchApi, maxCost: 0, parallel, and cac
         }
     });
 });
+describe("genie-F3: runBatch --max-cost x --parallel in-flight bound", () => {
+    function makeStubConfig(configDir) {
+        return {
+            system: null,
+            tools: [],
+            criteria: null,
+            model: { provider: "batch-fixture", model: "control" },
+            configDir,
+            budget: { maxCost: null, maxTokens: null, maxDepth: null },
+            contextConfig: { extensions: [".md"], exclude: [] },
+            toolsLevel: "core",
+            cache: { enabled: true, strategy: "full", retention: "long" },
+            gemini: {
+                thinkingLevel: null,
+                googleSearch: false,
+                urlContext: false,
+                codeExecution: false,
+                mediaResolution: null,
+                computerUse: false,
+                mapsGrounding: false,
+                fileSearch: false,
+            },
+            output: { schema: null },
+            storage: {
+                enabled: "never",
+                mode: "memory",
+                dataDir: "~/.mikro/data",
+                port: 0,
+                chunkSize: null,
+                chunkUtilization: 0.6,
+                charsPerToken: 4,
+            },
+            prompt: { appendStopProtocol: true },
+            temperature: null,
+            providers: [],
+            configSource: "defaults",
+            validate: null,
+        };
+    }
+    async function runMaxCostBoundCase(parallel, totalQuestions = 12) {
+        const dir = await mkdtemp(join(tmpdir(), `mikro-batch-bound-p${parallel}-`));
+        const qFile = join(dir, "questions.txt");
+        const questions = Array.from({ length: totalQuestions }, (_, i) => `Q${i + 1}`);
+        await writeFile(qFile, `${questions.join("\n")}\n`);
+        const perItemCost = 0.06;
+        const maxCost = 0.05;
+        const dispatched = [];
+        let active = 0;
+        let maxConcurrent = 0;
+        const spyLoop = async (q) => {
+            const order = dispatched.push(q);
+            active++;
+            if (active > maxConcurrent)
+                maxConcurrent = active;
+            // First item finishes earlier so it crosses maxCost while sibling workers
+            // are still in flight; remaining in-flight workers settle afterwards and
+            // must observe budgetStopped without dispatching any next item.
+            await new Promise((r) => setTimeout(r, order === 1 ? 15 : 40));
+            active--;
+            return {
+                answer: `ans:${q}`,
+                references: [],
+                usage: {
+                    inputTokens: 100,
+                    outputTokens: 20,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                    totalCost: perItemCost,
+                    llmCalls: 1,
+                },
+                iterations: 1,
+                model: "batch-fixture/control",
+                budgetHit: null,
+            };
+        };
+        const logs = [];
+        const errors = [];
+        const origLog = console.log;
+        const origErr = console.error;
+        console.log = (...args) => logs.push(args.map(String).join(" "));
+        console.error = (...args) => errors.push(args.map(String).join(" "));
+        try {
+            const aggregate = await runBatch(qFile, null, makeStubConfig(dir), {
+                maxIterations: 2,
+                maxCost,
+                parallel,
+                loop: spyLoop,
+            });
+            return { aggregate, dispatched, maxConcurrent, logs, errors, perItemCost, totalQuestions };
+        }
+        finally {
+            console.log = origLog;
+            console.error = origErr;
+            await rm(dir, { recursive: true, force: true });
+        }
+    }
+    it("caps --parallel 1 at 1 dispatched item ($0.06) and stops before item 2", async () => {
+        const res = await runMaxCostBoundCase(1, 12);
+        assert.equal(res.dispatched.length, 1);
+        assert.deepEqual(res.dispatched, ["Q1"]);
+        assert.equal(res.aggregate.total_questions, 12);
+        assert.equal(res.aggregate.completed, 1);
+        assert.equal(res.aggregate.failed, 0);
+        assert.ok(Math.abs(res.aggregate.total_cost - 0.06) < 1e-9, `expected exact $0.06 spend under --parallel 1, got ${res.aggregate.total_cost}`);
+        assert.ok(res.aggregate.total_cost < res.totalQuestions * res.perItemCost);
+        assert.equal(res.logs.length, 2, "expected 1 item JSONL line + 1 aggregate line");
+        assert.ok(res.errors.some((line) => /budget exceeded/i.test(line)), `expected budget exceeded stderr notice, got: ${JSON.stringify(res.errors)}`);
+    });
+    it("bounds --parallel 3 to at most 3 in-flight items (<= $0.18) and dispatches no 4th+ item", async () => {
+        const res = await runMaxCostBoundCase(3, 12);
+        assert.ok(res.dispatched.length >= 1 && res.dispatched.length <= 3, `expected 1..3 dispatched items under --parallel 3, got ${res.dispatched.length}: ${JSON.stringify(res.dispatched)}`);
+        assert.equal(res.maxConcurrent, 3, "expected all 3 parallel workers in flight before cap stop");
+        assert.equal(res.aggregate.total_questions, 12);
+        assert.equal(res.aggregate.completed, res.dispatched.length);
+        assert.equal(res.aggregate.failed, 0);
+        assert.ok(res.aggregate.total_cost <= 0.18 + 1e-9, `expected total_cost <= $0.18 under --parallel 3, got ${res.aggregate.total_cost}`);
+        assert.ok(res.aggregate.total_cost < res.totalQuestions * res.perItemCost, `expected total_cost strictly < full batch $${(res.totalQuestions * res.perItemCost).toFixed(2)}, got ${res.aggregate.total_cost}`);
+        for (const q of res.dispatched) {
+            const num = Number(q.slice(1));
+            assert.ok(num <= 3, `4th+ item ${q} must not dispatch once cap is crossed`);
+        }
+        assert.equal(res.logs.length, res.dispatched.length + 1);
+        assert.ok(res.errors.some((line) => /budget exceeded/i.test(line)), `expected budget exceeded stderr notice, got: ${JSON.stringify(res.errors)}`);
+    });
+    it("bounds --parallel 8 to at most 8 in-flight items (<= $0.48) and dispatches no 9th+ item", async () => {
+        const res = await runMaxCostBoundCase(8, 12);
+        assert.ok(res.dispatched.length >= 1 && res.dispatched.length <= 8, `expected 1..8 dispatched items under --parallel 8, got ${res.dispatched.length}: ${JSON.stringify(res.dispatched)}`);
+        assert.equal(res.maxConcurrent, 8, "expected all 8 parallel workers in flight before cap stop");
+        assert.equal(res.aggregate.total_questions, 12);
+        assert.equal(res.aggregate.completed, res.dispatched.length);
+        assert.equal(res.aggregate.failed, 0);
+        assert.ok(res.aggregate.total_cost <= 0.48 + 1e-9, `expected total_cost <= $0.48 under --parallel 8, got ${res.aggregate.total_cost}`);
+        assert.ok(res.aggregate.total_cost < res.totalQuestions * res.perItemCost, `expected total_cost strictly < full batch $${(res.totalQuestions * res.perItemCost).toFixed(2)}, got ${res.aggregate.total_cost}`);
+        for (const q of res.dispatched) {
+            const num = Number(q.slice(1));
+            assert.ok(num <= 8, `9th+ item ${q} must not dispatch once cap is crossed`);
+        }
+        assert.equal(res.logs.length, res.dispatched.length + 1);
+        assert.ok(res.errors.some((line) => /budget exceeded/i.test(line)), `expected budget exceeded stderr notice, got: ${JSON.stringify(res.errors)}`);
+    });
+});
 //# sourceMappingURL=batch.test.js.map

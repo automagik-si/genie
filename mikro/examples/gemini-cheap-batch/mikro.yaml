@@ -1,11 +1,10 @@
-# Gemini Cheap Batch — maximum cost stacking: cache + batch + minimal thinking
+# Gemini Cheap Batch — low-cost bulk Q&A using context caching + minimal thinking
 # Usage: mikro batch questions.txt --context ./corpus/ --cache --max-cost 2.00
 #
-# Cost stacking:
+# Cost profile (interactive API with context caching):
 #   Base:    $0.075/M input + $0.30/M output (flash-lite)
-#   Cache:   90% discount on cached context tokens
-#   Batch:   50% discount (when --batch-api is available)
-#   Effective: ~$0.0125/M tokens with cache + batch
+#   Cache:   90% discount on cached context tokens (~$0.0075/M cached input)
+#   Note:    --batch-api (Gemini Batch API) is not yet implemented and exits 2.
 
 model:
   provider: google

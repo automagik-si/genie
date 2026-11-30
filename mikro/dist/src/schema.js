@@ -89,7 +89,7 @@ export const MIKRO_CLI_SCHEMA = {
             name: "--max-cost",
             type: "number",
             default: null,
-            description: "Maximum USD spend per run.",
+            description: "Maximum USD spend per run. In batch mode, checked between items: under --parallel N up to N in-flight items may finish and cross the cap (use --parallel 1 for a single-item bound).",
             appliesTo: ["query", "batch"],
         },
         {
@@ -167,7 +167,7 @@ export const MIKRO_CLI_SCHEMA = {
             name: "--batch-api",
             type: "boolean",
             default: false,
-            description: "Use Gemini Batch API for batch runs where available.",
+            description: "Reserved for Gemini Batch API (not yet implemented; exits 2).",
             appliesTo: ["batch"],
         },
         {

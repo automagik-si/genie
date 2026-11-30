@@ -57,7 +57,9 @@ Options:
   --stats                 Emit JSON stats to stderr (or include in --output json)
   --log <path>            Write structured JSONL log to file
   --tools <level>         Tool level: core (default), standard, full
-  --max-cost <n>          Maximum USD spend per run
+  --max-cost <n>          Maximum USD spend per run (in batch mode, checked between items:
+                          under --parallel N up to N in-flight items may finish and cross
+                          the cap; use --parallel 1 for a single-item bound)
   --max-tokens <n>        Maximum total tokens per run
   --max-depth <n>         Maximum recursive rlm_query depth
   --model <ref>           Model for this run: "provider/model" or a bare model id
