@@ -247,17 +247,56 @@ describe("genie-F2: CLI config validation and settings wiring", () => {
 describe("genie-F3: CLI --batch-api and --parallel validation", () => {
   it("mikro batch --batch-api fails closed with exit code 2 before any LLM call", async () => {
     const dir = await mkdtemp(join(tmpdir(), "mikro-f3-cli-"));
+    let requests = 0;
+    const server = createServer(async (req, res) => {
+      requests++;
+      for await (const _c of req) {
+        // drain
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({
+          id: "f3-batch-api-unexpected",
+          object: "chat.completion.chunk",
+          model: "control",
+          choices: [{ index: 0, delta: { role: "assistant", content: 'FINAL("should-not-run")' }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        })}\n\ndata: [DONE]\n\n`
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
     try {
+      await mkdir(join(dir, ".mikro"), { recursive: true });
+      await writeFile(
+        join(dir, ".mikro", "mikro.yaml"),
+        [
+          "model:",
+          "  provider: f3-batch-api-fixture",
+          "  model: control",
+          "providers:",
+          "  f3-batch-api-fixture:",
+          `    base-url: http://127.0.0.1:${addr.port}/v1`,
+          "    api-key-env: MIKRO_TEST_BATCH_API_ENV",
+          "    models:",
+          "      control:",
+          "        cost: { input: 1, output: 1 }",
+        ].join("\n") + "\n"
+      );
       const qFile = join(dir, "q.txt");
       await writeFile(qFile, "Q1\n");
       const res = await runCliAsync(["batch", qFile, "--batch-api"], {
         cwd: dir,
-        env: { PATH: process.env.PATH ?? "", HOME: dir },
+        env: { ...process.env, HOME: dir, MIKRO_TEST_BATCH_API_ENV: "fixture-val" },
       });
       assert.equal(res.code, 2, `expected exit code 2, got ${res.code}; stderr=${res.stderr}`);
+      assert.equal(requests, 0, "batch --batch-api must fail closed before making any LLM HTTP call");
       assert.match(res.stderr, /--batch-api/i);
       assert.match(res.stderr, /not.*implement/i);
     } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
       await rm(dir, { recursive: true, force: true });
     }
   });
@@ -313,6 +352,164 @@ describe("genie-F6: mikro cache warmup fails non-zero on errors", () => {
       assert.notEqual(res.code, 0, `expected non-zero exit code; stderr=${res.stderr}`);
       assert.doesNotMatch(res.stderr, /cache warmup complete/i);
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("genie-F2 & genie-F3: CLI --model override on batch/cache and parallel error isolation", () => {
+  it("mikro batch --model and mikro cache --model override settings.json model", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-f2-model-cli-"));
+    const urls: string[] = [];
+    const server = createServer(async (req, res) => {
+      urls.push(req.url ?? "");
+      for await (const _c of req) {
+        // drain
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({
+          id: `f2-model-${urls.length}`,
+          object: "chat.completion.chunk",
+          model: "m-cli",
+          choices: [{ index: 0, delta: { role: "assistant", content: 'FINAL("ok")' }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+        })}\n\ndata: [DONE]\n\n`
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    try {
+      await mkdir(join(dir, ".mikro"), { recursive: true });
+      await writeFile(
+        join(dir, ".mikro", "mikro.yaml"),
+        [
+          "providers:",
+          "  prov-settings:",
+          `    base-url: http://127.0.0.1:${addr.port}/settings/v1`,
+          "    api-key-env: MIKRO_TEST_MODEL_ENV",
+          "    models:",
+          "      m-settings:",
+          "        cost: { input: 1, output: 1 }",
+          "  prov-cli:",
+          `    base-url: http://127.0.0.1:${addr.port}/cli/v1`,
+          "    api-key-env: MIKRO_TEST_MODEL_ENV",
+          "    models:",
+          "      m-cli:",
+          "        cost: { input: 1, output: 1 }",
+        ].join("\n") + "\n"
+      );
+      const qFile = join(dir, "q.txt");
+      const ctxFile = join(dir, "ctx.md");
+      await writeFile(qFile, "Hello\n");
+      await writeFile(ctxFile, "Cacheable context content\n");
+
+      const env = { ...process.env, HOME: dir, MIKRO_TEST_MODEL_ENV: "fixture-val" };
+      const setProv = await runCliAsync(["config", "set", "model.provider", "prov-settings"], { cwd: dir, env });
+      assert.equal(setProv.code, 0, setProv.stderr);
+      const setMod = await runCliAsync(["config", "set", "model.model", "m-settings"], { cwd: dir, env });
+      assert.equal(setMod.code, 0, setMod.stderr);
+
+      const batchRes = await runCliAsync(["batch", qFile, "--model", "prov-cli/m-cli"], {
+        cwd: dir,
+        env,
+        timeout: 30_000,
+      });
+      assert.equal(batchRes.code, 0, batchRes.stderr);
+
+      const cacheRes = await runCliAsync(["cache", "--context", ctxFile, "--model", "prov-cli/m-cli"], {
+        cwd: dir,
+        env,
+        timeout: 30_000,
+      });
+      assert.equal(cacheRes.code, 0, cacheRes.stderr);
+
+      assert.deepEqual(urls, ["/cli/v1/chat/completions", "/cli/v1/chat/completions"]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("mikro batch --parallel 3 --max-iterations 1 emits all 3 JSONL items + aggregate and exits 1 when one item exhausts maxIterations", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-f3-par-cli-"));
+    let requests = 0;
+    const server = createServer(async (req, res) => {
+      requests++;
+      const chunks: Buffer[] = [];
+      for await (const c of req) {
+        chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      }
+      const body = Buffer.concat(chunks).toString("utf-8");
+      const isBad = body.includes("BAD_Q");
+      const content = isBad ? "```repl\nx = 1 + 1\nprint(x)\n```" : 'FINAL("ok")';
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({
+          id: "f3-par-cli",
+          object: "chat.completion.chunk",
+          model: "control",
+          choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
+        })}\n\ndata: [DONE]\n\n`
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    try {
+      await mkdir(join(dir, ".mikro"), { recursive: true });
+      await writeFile(
+        join(dir, ".mikro", "mikro.yaml"),
+        [
+          "model:",
+          "  provider: f3-fixture",
+          "  model: control",
+          "providers:",
+          "  f3-fixture:",
+          `    base-url: http://127.0.0.1:${addr.port}/v1`,
+          "    api-key-env: MIKRO_TEST_BATCH_ENV",
+          "    models:",
+          "      control:",
+          "        cost: { input: 1, output: 1 }",
+        ].join("\n") + "\n"
+      );
+      const qFile = join(dir, "q.txt");
+      await writeFile(qFile, "GOOD_1\nBAD_Q\nGOOD_2\n");
+
+      const env = { ...process.env, HOME: dir, MIKRO_TEST_BATCH_ENV: "fixture-val" };
+      const res = await runCliAsync(["batch", qFile, "--parallel", "3", "--max-iterations", "1"], {
+        cwd: dir,
+        env,
+        timeout: 30_000,
+      });
+
+      assert.equal(res.code, 1, `expected exit code 1, got ${res.code}; stderr=${res.stderr}`);
+      assert.equal(requests, 3, "each of the 3 parallel items must make exactly 1 bounded LLM HTTP call");
+      const lines = res.stdout
+        .trim()
+        .split("\n")
+        .filter((l) => l.trim().length > 0)
+        .map((l) => JSON.parse(l) as Record<string, unknown>);
+      assert.equal(lines.length, 4, `expected 3 item lines + 1 aggregate line, got ${lines.length}: ${res.stdout}`);
+      assert.equal(lines[0].question, "GOOD_1");
+      assert.equal(lines[0].status, "completed");
+      assert.equal(lines[1].question, "BAD_Q");
+      assert.equal(lines[1].status, "failed");
+      assert.equal(lines[1].failed, true);
+      assert.match(String(lines[1].error ?? lines[1].answer), /maxIterations/i);
+      assert.equal(lines[2].question, "GOOD_2");
+      assert.equal(lines[2].status, "completed");
+      assert.equal(lines[3].type, "aggregate");
+      assert.equal(lines[3].total_questions, 3);
+      assert.equal(lines[3].completed, 2);
+      assert.equal(lines[3].failed, 1);
+      assert.equal(lines[3].timed_out, 0);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
       await rm(dir, { recursive: true, force: true });
     }
   });

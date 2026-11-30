@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,7 +125,31 @@ describe("genie-F7: timeout accounting, non-zero exit, session save, and batch s
   });
 
   it("mikro CLI exits 1 on timeout and does not persist TIMEOUT_ANSWER session", async () => {
-    const srv = await withHangingServer();
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) {
+        chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      }
+      const body = Buffer.concat(chunks).toString("utf-8");
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (body.includes("FAST_COMPLETE_CONTROL")) {
+        res.end(
+          `data: ${JSON.stringify({
+            id: "f7-fast-control",
+            object: "chat.completion.chunk",
+            model: "control",
+            choices: [{ index: 0, delta: { role: "assistant", content: 'FINAL("normal-ok")' }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+          })}\n\ndata: [DONE]\n\n`
+        );
+        return;
+      }
+      res.write(": hang\n\n");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+
     const dir = await mkdtemp(join(tmpdir(), "mikro-f7-cli-"));
     const home = await mkdtemp(join(tmpdir(), "mikro-f7-home-"));
     try {
@@ -138,24 +162,48 @@ describe("genie-F7: timeout accounting, non-zero exit, session save, and batch s
           "  model: control",
           "providers:",
           "  timeout-cli:",
-          `    base-url: http://127.0.0.1:${srv.port}/v1`,
+          `    base-url: http://127.0.0.1:${addr.port}/v1`,
           "    api-key-env: MIKRO_TIMEOUT_CLI_KEY",
           "    models:",
           "      control:",
           "        cost: { input: 1, output: 2 }",
         ].join("\n") + "\n"
       );
+      const env = { ...process.env, HOME: home, MIKRO_TIMEOUT_CLI_KEY: "fixture-key" };
+      const sessionsRoot = join(home, ".mikro", "sessions");
+
       const res = await runCliAsync(["hang", "--timeout", "50", "--output", "json"], {
         cwd: dir,
-        env: { ...process.env, HOME: home, MIKRO_TIMEOUT_CLI_KEY: "fixture-key" },
+        env,
       });
       assert.equal(res.code, 1, `expected exit 1 on timeout, got ${res.code}; stdout=${res.stdout}`);
       const parsed = JSON.parse(res.stdout) as { answer: string; budgetHit: string | null };
       assert.equal(parsed.answer, TIMEOUT_ANSWER);
       assert.equal(parsed.budgetHit, "timeout");
-      await assert.rejects(readFile(join(home, ".mikro", "sessions", "index.json"), "utf-8"), { code: "ENOENT" });
+      // saveSession writes ~/.mikro/sessions/<runId>/{meta.json,usage.json,answer.txt,...};
+      // on timeout, no session directory or file may be created.
+      await assert.rejects(readdir(sessionsRoot), { code: "ENOENT" });
+
+      // Positive control: a normal non-timeout run under the exact same HOME MUST write a session directory
+      // in sessionsRoot, proving the ENOENT assertion above checks the real saveSession location.
+      const okRes = await runCliAsync(["FAST_COMPLETE_CONTROL", "--output", "json"], {
+        cwd: dir,
+        env,
+      });
+      assert.equal(okRes.code, 0, `expected exit 0 on normal run, got ${okRes.code}; stderr=${okRes.stderr}`);
+      const okParsed = JSON.parse(okRes.stdout) as { answer: string };
+      assert.equal(okParsed.answer, "normal-ok");
+      const sessionDirs = await readdir(sessionsRoot);
+      assert.equal(sessionDirs.length, 1, `expected 1 persisted session dir after normal run, got ${sessionDirs.length}`);
+      const savedAnswer = await readFile(join(sessionsRoot, sessionDirs[0], "answer.txt"), "utf-8");
+      assert.equal(savedAnswer, "normal-ok");
+      const savedMeta = JSON.parse(await readFile(join(sessionsRoot, sessionDirs[0], "meta.json"), "utf-8")) as {
+        query: string;
+      };
+      assert.equal(savedMeta.query, "FAST_COMPLETE_CONTROL");
     } finally {
-      await srv.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
       await rm(dir, { recursive: true, force: true });
       await rm(home, { recursive: true, force: true });
     }

@@ -26,9 +26,14 @@
 
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { mkdtempSync, rmSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
   discoverAgents,
   isProposedDir,
@@ -1508,5 +1513,116 @@ describe("genie-F8: applyAgent budget.maxDepth", () => {
   it("rejects invalid budget.maxDepth (negative or fractional)", () => {
     assert.throws(() => applyAgent(ambient(), agentWith({ budget: { maxDepth: -1 } })), /max_depth|maxDepth/i);
     assert.throws(() => applyAgent(ambient(), agentWith({ budget: { maxDepth: 1.5 } })), /max_depth|maxDepth/i);
+  });
+
+  it("enforces agent.yaml budget.max_depth end-to-end in MCP execution by stopping nested rlm_query calls", async () => {
+    const seenPrompts: string[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) {
+        chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      }
+      const body = Buffer.concat(chunks).toString("utf-8");
+      seenPrompts.push(body);
+
+      let content: string;
+      if (body.includes("GRANDCHILD_DEPTH_PROBE")) {
+        content = 'FINAL("grandchild-should-not-run")';
+      } else if (body.includes("CHILD_DEPTH_PROBE")) {
+        content = '```repl\nres = rlm_query("GRANDCHILD_DEPTH_PROBE")\nFINAL("child:" + res)\n```';
+      } else {
+        content = '```repl\nres = rlm_query("CHILD_DEPTH_PROBE")\nFINAL("root:" + res)\n```';
+      }
+
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({
+          id: `f8-depth-${seenPrompts.length}`,
+          object: "chat.completion.chunk",
+          model: "control",
+          choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+        })}\n\ndata: [DONE]\n\n`
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+
+    const cwd = await mkdtemp(join(tmpdir(), "mikro-f8-depth-cwd-"));
+    const home = await mkdtemp(join(tmpdir(), "mikro-f8-depth-home-"));
+    const agentsDir = await mkdtemp(join(tmpdir(), "mikro-f8-depth-agents-"));
+    let transport: StdioClientTransport | undefined;
+
+    try {
+      await mkdir(join(cwd, ".mikro"), { recursive: true });
+      await writeFile(
+        join(cwd, ".mikro", "mikro.yaml"),
+        [
+          "model:",
+          "  provider: depth-fixture",
+          "  model: control",
+          "providers:",
+          "  depth-fixture:",
+          `    base-url: http://127.0.0.1:${addr.port}/v1`,
+          "    api-key-env: MIKRO_TEST_DEPTH_ENV",
+          "    models:",
+          "      control:",
+          "        cost: { input: 1, output: 1 }",
+        ].join("\n") + "\n"
+      );
+
+      await mkdir(join(agentsDir, "bounded-recurse"), { recursive: true });
+      await writeFile(
+        join(agentsDir, "bounded-recurse", "agent.yaml"),
+        [
+          "shape: recurse",
+          "model: depth-fixture/control",
+          "budget:",
+          "  max_depth: 1",
+        ].join("\n") + "\n"
+      );
+
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(process.env)) {
+        if (v !== undefined) env[k] = v;
+      }
+      env.HOME = home;
+      env.MIKRO_TEST_DEPTH_ENV = "fixture-val";
+      env.MIKRO_AGENTS_DIR = agentsDir;
+
+      transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [fileURLToPath(new URL("../src/cli.js", import.meta.url)), "mcp", "--dir", cwd],
+        env,
+        stderr: "pipe",
+      });
+      const client = new Client({ name: "f8-depth-test", version: "1" });
+      await client.connect(transport);
+
+      const res = await client.callTool({
+        name: "mikro_bounded-recurse",
+        arguments: { prompt: "ROOT_DEPTH_PROBE" },
+      });
+      assert.equal(res.isError, false, `unexpected MCP error: ${JSON.stringify(res)}`);
+      const text = (res.content as Array<{ type: string; text?: string }>)
+        .map((c) => c.text ?? "")
+        .join("\n");
+      assert.match(text, /max recursive rlm_query depth 1 reached/i, `expected max_depth 1 error in result, got: ${text}`);
+      assert.doesNotMatch(text, /grandchild-should-not-run/i, "nested grandchild call must be stopped by budget.max_depth");
+      assert.equal(seenPrompts.length, 2, `expected exactly 2 LLM HTTP calls (root + depth-1 child), got ${seenPrompts.length}`);
+      assert.equal(
+        seenPrompts.some((p) => p.includes("GRANDCHILD_DEPTH_PROBE")),
+        false,
+        "mock provider must never receive depth-2 GRANDCHILD_DEPTH_PROBE request"
+      );
+    } finally {
+      await transport?.close().catch(() => {});
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+      await rm(cwd, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+      await rm(agentsDir, { recursive: true, force: true });
+    }
   });
 });

@@ -51,8 +51,6 @@ describe("genie-F8: settings.json propagation to MCP and ACP", () => {
         JSON.stringify({
           "model.provider": "fixture-settings",
           "model.model": "settings-model",
-          "budget.max_cost": 0.42,
-          "budget.max_depth": 2,
         })
       );
 
@@ -146,6 +144,146 @@ describe("genie-F8: settings.json propagation to MCP and ACP", () => {
       else process.env.HOME = prevHome;
       if (prevKey === undefined) delete process.env.MIKRO_F8_KEY;
       else process.env.MIKRO_F8_KEY = prevKey;
+      if (prevAcpSessions === undefined) delete process.env.MIKRO_ACP_SESSIONS_DIR;
+      else process.env.MIKRO_ACP_SESSIONS_DIR = prevAcpSessions;
+      server.closeAllConnections();
+      await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
+      await rm(cwd, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+      await rm(agentsDir, { recursive: true, force: true });
+      await rm(acpSessionsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("enforces budget.max_cost from settings.json in both MCP and ACP execution", async () => {
+    let mcpHits = 0;
+    let acpHits = 0;
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) {
+        chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c));
+      }
+      const body = Buffer.concat(chunks).toString("utf-8");
+      const isAcp = body.includes("ACP_COST_CAP_PROBE");
+      const turn = isAcp ? ++acpHits : ++mcpHits;
+      // Turn 1 incurs $0.06 (10k input * $5/1M + 1k output * $10/1M), crossing settings.json budget.max_cost ($0.05)
+      // without finalizing. If budget.max_cost is NOT propagated, turn 2 would run and return FINAL("over-budget").
+      const content =
+        turn === 1 ? "```repl\nx = 1 + 1\nprint(x)\n```" : 'FINAL("over-budget")';
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        `data: ${JSON.stringify({
+          id: `f8-cost-${isAcp ? "acp" : "mcp"}-${turn}`,
+          object: "chat.completion.chunk",
+          model: "cost-model",
+          choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10000, completion_tokens: 1000, total_tokens: 11000 },
+        })}\n\ndata: [DONE]\n\n`
+      );
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+
+    const cwd = await mkdtemp(join(tmpdir(), "mikro-f8-cost-cwd-"));
+    const home = await mkdtemp(join(tmpdir(), "mikro-f8-cost-home-"));
+    const agentsDir = await mkdtemp(join(tmpdir(), "mikro-f8-cost-agents-"));
+    const acpSessionsDir = await mkdtemp(join(tmpdir(), "mikro-f8-cost-acpsess-"));
+
+    const prevHome = process.env.HOME;
+    const prevAuth = process.env.MIKRO_TEST_BUDGET_ENV;
+    const prevAcpSessions = process.env.MIKRO_ACP_SESSIONS_DIR;
+    let transport: StdioClientTransport | undefined;
+
+    try {
+      await mkdir(join(home, ".mikro"), { recursive: true });
+      await writeFile(
+        join(home, ".mikro", "settings.json"),
+        JSON.stringify({
+          "budget.max_cost": 0.05,
+        })
+      );
+
+      await mkdir(join(cwd, ".mikro"), { recursive: true });
+      // Deliberately omit budget.max-cost from mikro.yaml so ONLY settings.json supplies the cap.
+      await writeFile(
+        join(cwd, ".mikro", "mikro.yaml"),
+        [
+          "model:",
+          "  provider: fixture-cost",
+          "  model: cost-model",
+          "providers:",
+          "  fixture-cost:",
+          `    base-url: http://127.0.0.1:${addr.port}/cost/v1`,
+          "    api-key-env: MIKRO_TEST_BUDGET_ENV",
+          "    models:",
+          "      cost-model:",
+          "        cost: { input: 5, output: 10 }",
+        ].join("\n") + "\n"
+      );
+
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(process.env)) {
+        if (v !== undefined) env[k] = v;
+      }
+      env.HOME = home;
+      env.MIKRO_TEST_BUDGET_ENV = "fixture-val";
+      env.MIKRO_AGENTS_DIR = agentsDir;
+
+      transport = new StdioClientTransport({
+        command: process.execPath,
+        args: [fileURLToPath(new URL("../src/cli.js", import.meta.url)), "mcp", "--dir", cwd],
+        env,
+        stderr: "pipe",
+      });
+      const client = new Client({ name: "f8-cost-test", version: "1" });
+      await client.connect(transport);
+
+      const mcpRes = await client.callTool({
+        name: "mikro_query",
+        arguments: { prompt: "MCP_COST_CAP_PROBE" },
+      });
+      assert.equal(mcpRes.isError, true, "MCP mikro_query must stop with error when settings.json budget.max_cost is exceeded");
+      const mcpText = (mcpRes.content as Array<{ type: string; text?: string }>)
+        .map((c) => c.text ?? "")
+        .join("\n");
+      assert.match(mcpText, /max-cost/i, `expected max-cost stop reason in MCP output, got: ${mcpText}`);
+      assert.doesNotMatch(mcpText, /over-budget/i, "MCP must not continue to iteration 2 after exceeding budget.max_cost");
+      assert.equal(mcpHits, 1, "MCP must stop after 1 LLM call once settings.json budget.max_cost is exceeded");
+
+      await transport.close();
+      transport = undefined;
+
+      // Verify ACP enforces budget.max_cost from settings.json on prompt execution
+      process.env.HOME = home;
+      process.env.MIKRO_TEST_BUDGET_ENV = "fixture-val";
+      process.env.MIKRO_ACP_SESSIONS_DIR = acpSessionsDir;
+
+      const acpAgent = new MikroAcpAgent({
+        sessionUpdate: async () => {},
+      } as unknown as AgentSideConnection);
+      const { sessionId } = await acpAgent.newSession({ cwd, mcpServers: [] });
+
+      await assert.rejects(
+        () =>
+          acpAgent.prompt({
+            sessionId,
+            prompt: [{ type: "text", text: "ACP_COST_CAP_PROBE" }],
+          }),
+        (err: unknown) => {
+          const msg = err instanceof Error ? err.message : "";
+          const serialized = `${msg} ${JSON.stringify(err)}`;
+          assert.match(serialized, /max-cost/i, `expected max-cost error from ACP prompt, got: ${serialized}`);
+          return true;
+        }
+      );
+      assert.equal(acpHits, 1, "ACP must stop after 1 LLM call once settings.json budget.max_cost is exceeded");
+    } finally {
+      await transport?.close().catch(() => {});
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevAuth === undefined) delete process.env.MIKRO_TEST_BUDGET_ENV;
+      else process.env.MIKRO_TEST_BUDGET_ENV = prevAuth;
       if (prevAcpSessions === undefined) delete process.env.MIKRO_ACP_SESSIONS_DIR;
       else process.env.MIKRO_ACP_SESSIONS_DIR = prevAcpSessions;
       server.closeAllConnections();

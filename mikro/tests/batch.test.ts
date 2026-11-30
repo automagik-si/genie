@@ -8,6 +8,7 @@ import { runBatch } from "../src/batch.js";
 import type { BatchOptions } from "../src/batch.js";
 import type { MikroConfig } from "../src/config.js";
 import { parseCustomProviders } from "../src/custom-providers.js";
+import { RLMRunError } from "../src/rlm.js";
 
 describe("runBatch", () => {
   it("exports runBatch as a function", () => {
@@ -461,6 +462,142 @@ describe("genie-F3: runBatch fail-closed batchApi, maxCost: 0, parallel, and cac
       assert.equal(agg.type, "aggregate");
       assert.equal(agg.cache_read_tokens, 10);
       assert.equal(agg.cache_savings, null);
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("isolates per-item RLMRunError under parallel: 3, settles all workers, emits deterministic JSONL + aggregate, and accounts partial usage", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-err-iso-"));
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Q1\nQ2\nQ3\n");
+    const srv = await withBatchServer(() => ({ text: 'FINAL("ok")' }));
+    let q1Finished = false;
+    let q3Finished = false;
+    const spyLoop = async (q: string) => {
+      if (q === "Q1") {
+        await new Promise((r) => setTimeout(r, 80));
+        q1Finished = true;
+        return {
+          answer: "ans:Q1",
+          references: [],
+          usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 0, totalCost: 0.1, llmCalls: 1 },
+          iterations: 1,
+          model: "batch-fixture/control",
+          budgetHit: null,
+        };
+      }
+      if (q === "Q2") {
+        await new Promise((r) => setTimeout(r, 15));
+        throw new RLMRunError(
+          "HTTP 500 Internal Server Error",
+          2,
+          null,
+          { inputTokens: 120, outputTokens: 30, cacheReadTokens: 40, cacheWriteTokens: 0, totalCost: 0.25, llmCalls: 2 }
+        );
+      }
+      await new Promise((r) => setTimeout(r, 25));
+      q3Finished = true;
+      return {
+        answer: "ans:Q3",
+        references: [],
+        usage: { inputTokens: 20, outputTokens: 10, cacheReadTokens: 5, cacheWriteTokens: 0, totalCost: 0.05, llmCalls: 1 },
+        iterations: 1,
+        model: "batch-fixture/control",
+        budgetHit: null,
+      };
+    };
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      const aggregate = await runBatch(qFile, null, srv.config, {
+        maxIterations: 2,
+        parallel: 3,
+        loop: spyLoop,
+      } as unknown as BatchOptions);
+
+      assert.equal(q1Finished, true, "parallel sibling Q1 must settle before runBatch resolves");
+      assert.equal(q3Finished, true, "parallel sibling Q3 must settle before runBatch resolves");
+      assert.equal(aggregate.total_questions, 3);
+      assert.equal(aggregate.completed, 2);
+      assert.equal(aggregate.failed, 1);
+      assert.equal(aggregate.timed_out, 0);
+      assert.ok(Math.abs(aggregate.total_cost - 0.4) < 1e-9, `expected total_cost 0.4, got ${aggregate.total_cost}`);
+      assert.equal(aggregate.cache_read_tokens, 55);
+
+      assert.equal(logs.length, 4, `expected 3 items + 1 aggregate, got ${logs.length}`);
+      const parsed = logs.map((l) => JSON.parse(l) as Record<string, unknown>);
+      assert.deepEqual(
+        parsed.slice(0, 3).map((r) => r.question),
+        ["Q1", "Q2", "Q3"]
+      );
+      assert.equal(parsed[0].status, "completed");
+      assert.equal(parsed[1].status, "failed");
+      assert.equal(parsed[1].failed, true);
+      assert.equal(parsed[1].error, "HTTP 500 Internal Server Error");
+      assert.equal(parsed[1].answer, "HTTP 500 Internal Server Error");
+      assert.deepEqual(parsed[1].stats, {
+        iterations: 2,
+        inputTokens: 120,
+        outputTokens: 30,
+        cost: 0.25,
+      });
+      assert.equal(parsed[2].status, "completed");
+      assert.equal(parsed[3].type, "aggregate");
+      assert.equal(parsed[3].failed, 1);
+      assert.equal(parsed[3].completed, 2);
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("isolates non-RLMRunError exceptions with zeroed stats under parallel execution", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-err-plain-"));
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Q1\nQ2\n");
+    const srv = await withBatchServer(() => ({ text: 'FINAL("ok")' }));
+    const spyLoop = async (q: string) => {
+      if (q === "Q1") {
+        throw new Error("unexpected network reset");
+      }
+      return {
+        answer: "ans:Q2",
+        references: [],
+        usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalCost: 0.02, llmCalls: 1 },
+        iterations: 1,
+        model: "batch-fixture/control",
+        budgetHit: null,
+      };
+    };
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      const aggregate = await runBatch(qFile, null, srv.config, {
+        maxIterations: 2,
+        parallel: 2,
+        loop: spyLoop,
+      } as unknown as BatchOptions);
+      assert.equal(aggregate.completed, 1);
+      assert.equal(aggregate.failed, 1);
+      assert.equal(aggregate.timed_out, 0);
+      assert.equal(logs.length, 3);
+      const item1 = JSON.parse(logs[0]) as Record<string, unknown>;
+      assert.equal(item1.question, "Q1");
+      assert.equal(item1.status, "failed");
+      assert.equal(item1.failed, true);
+      assert.equal(item1.error, "unexpected network reset");
+      assert.deepEqual(item1.stats, {
+        iterations: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cost: 0,
+      });
     } finally {
       console.log = origLog;
       await srv.close();
