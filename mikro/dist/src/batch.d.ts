@@ -14,6 +14,7 @@ export interface BatchResult {
     status: "completed" | "failed" | "timed_out";
     timed_out?: boolean;
     failed?: boolean;
+    error?: string;
     stats: {
         iterations: number;
         inputTokens: number;
@@ -34,7 +35,7 @@ export interface BatchAggregate {
 export interface BatchOptions extends Partial<RLMOptions> {
     maxCost?: number;
     parallel?: number;
-    /** Use Gemini Batch API for 50% cost reduction. Currently unimplemented (fails closed). */
+    /** Reserved for Gemini Batch API. Currently unimplemented (fails closed with exit code 2). */
     batchApi?: boolean;
     /** When true, use pgserve storage for large context handling. */
     storageMode?: boolean;

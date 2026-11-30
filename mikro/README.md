@@ -736,7 +736,7 @@ mikro "Research latest AI developments" --context ./notes/ --tools standard --th
 | Code Execution | `gemini.code-execution` | — | Server-side Python alongside local REPL |
 | Image Generation | `gemini.image-gen` | — | `generate_image()` via Nano Banana |
 | Media Resolution | `gemini.media-resolution` | — | Per-type token cost control |
-| Batch API | — | `--batch-api` | 50% cost reduction for bulk operations |
+| Batch API | — | `--batch-api` | Reserved for Gemini Batch API (not yet implemented; exits 2) |
 | Context Caching | `cache.enabled` | `--cache` | 90% discount on cached tokens |
 | Function + Tools | automatic | — | Custom functions + built-in tools in one API call |
 
@@ -962,7 +962,7 @@ Options:
   --no-session            Disable auto-save of session data
   --estimate              Show context size and cost estimate without caching (cache)
   --parallel <n>          Concurrent questions for batch command (default: 1)
-  --batch-api             Use Gemini Batch API for 50% cost reduction (batch)
+  --batch-api             Reserved for Gemini Batch API (not yet implemented; exits 2)
   --template <name>       Template for init: default or code
 ```
 

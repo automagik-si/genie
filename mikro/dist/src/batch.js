@@ -6,7 +6,7 @@
  * and a final aggregate stats line.
  */
 import { readFile } from "node:fs/promises";
-import { EMPTY_RESPONSES_BUDGET_HIT, rlmLoop, TIMEOUT_ANSWER, TIMEOUT_BUDGET_HIT, } from "./rlm.js";
+import { EMPTY_RESPONSES_BUDGET_HIT, rlmLoop, RLMRunError, TIMEOUT_ANSWER, TIMEOUT_BUDGET_HIT, } from "./rlm.js";
 /**
  * Run a batch of questions from a file against the RLM loop.
  *
@@ -78,37 +78,73 @@ export async function runBatch(questionsFile, context, config, options = {}) {
             if (idx >= questions.length)
                 break;
             const question = questions[idx];
-            const result = await loopFn(question, context, config, {
-                maxIterations: options.maxIterations ?? 30,
-                timeout: options.timeout ?? 300_000,
-                verbose: options.verbose ?? false,
-                output: "text",
-                cache: useCache,
-                storageMode: useStorage,
-            });
-            const timedOut = result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
-            const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
-            totalCost += result.usage.totalCost;
-            totalCacheReadTokens += result.usage.cacheReadTokens;
-            if (timedOut)
-                timedOutCount++;
-            if (failed)
+            try {
+                const result = await loopFn(question, context, config, {
+                    maxIterations: options.maxIterations ?? 30,
+                    timeout: options.timeout ?? 300_000,
+                    verbose: options.verbose ?? false,
+                    output: "text",
+                    cache: useCache,
+                    storageMode: useStorage,
+                });
+                const timedOut = result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
+                const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
+                totalCost += result.usage.totalCost;
+                totalCacheReadTokens += result.usage.cacheReadTokens;
+                if (timedOut)
+                    timedOutCount++;
+                if (failed)
+                    failedCount++;
+                else
+                    completed++;
+                slots[idx] = {
+                    question,
+                    answer: result.answer,
+                    status: timedOut ? "timed_out" : failed ? "failed" : "completed",
+                    ...(failed ? { failed: true } : {}),
+                    ...(timedOut ? { timed_out: true } : {}),
+                    stats: {
+                        iterations: result.iterations,
+                        inputTokens: result.usage.inputTokens,
+                        outputTokens: result.usage.outputTokens,
+                        cost: result.usage.totalCost,
+                    },
+                };
+            }
+            catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                const runErr = err instanceof RLMRunError ? err : null;
+                const timedOut = runErr?.budgetHit === TIMEOUT_BUDGET_HIT;
+                const errUsage = runErr?.usage;
+                if (errUsage) {
+                    totalCost += errUsage.totalCost;
+                    totalCacheReadTokens += errUsage.cacheReadTokens;
+                }
+                if (timedOut)
+                    timedOutCount++;
                 failedCount++;
-            else
-                completed++;
-            slots[idx] = {
-                question,
-                answer: result.answer,
-                status: timedOut ? "timed_out" : failed ? "failed" : "completed",
-                ...(failed ? { failed: true } : {}),
-                ...(timedOut ? { timed_out: true } : {}),
-                stats: {
-                    iterations: result.iterations,
-                    inputTokens: result.usage.inputTokens,
-                    outputTokens: result.usage.outputTokens,
-                    cost: result.usage.totalCost,
-                },
-            };
+                slots[idx] = {
+                    question,
+                    answer: message,
+                    status: timedOut ? "timed_out" : "failed",
+                    failed: true,
+                    ...(timedOut ? { timed_out: true } : {}),
+                    error: message,
+                    stats: errUsage
+                        ? {
+                            iterations: runErr.iterations,
+                            inputTokens: errUsage.inputTokens,
+                            outputTokens: errUsage.outputTokens,
+                            cost: errUsage.totalCost,
+                        }
+                        : {
+                            iterations: runErr?.iterations ?? 0,
+                            inputTokens: 0,
+                            outputTokens: 0,
+                            cost: 0,
+                        },
+                };
+            }
             flushReady();
         }
     });

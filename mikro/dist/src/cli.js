@@ -68,7 +68,7 @@ Options:
   --no-session            Disable auto-save of session data
   --estimate              Show context size and cost estimate without caching (cache command)
   --parallel <n>          Concurrent questions for batch command (default: 1)
-  --batch-api             Use Gemini Batch API for 50% cost reduction (batch command)
+  --batch-api             Reserved for Gemini Batch API (not yet implemented; exits 2)
 
 Config:
   .mikro/                   Config directory (run "mikro init" to create)
@@ -486,7 +486,13 @@ async function runCache(opts) {
     // Load config & apply global settings + CLI overrides
     const configDir = process.cwd();
     const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings, {
+        model: opts.model,
+        thinking: opts.thinking,
+        temperature: opts.temperature,
         tools: opts.tools,
+        maxCost: opts.maxCost,
+        maxTokens: opts.maxTokens,
+        maxDepth: opts.maxDepth,
     });
     const provider = config.model.provider;
     const model = config.model.model;
@@ -573,6 +579,9 @@ async function runBatchCommand(opts) {
     const configDir = process.cwd();
     // Load config & apply global settings + CLI overrides
     const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings, {
+        model: opts.model,
+        thinking: opts.thinking,
+        temperature: opts.temperature,
         cache: true,
         tools: opts.tools,
         maxCost: opts.maxCost,
@@ -724,7 +733,13 @@ async function runBenchmarkCommand(opts, args) {
     const mode = args[0];
     const configDir = process.cwd();
     const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings, {
+        model: opts.model,
+        thinking: opts.thinking,
+        temperature: opts.temperature,
         tools: opts.tools,
+        maxCost: opts.maxCost,
+        maxTokens: opts.maxTokens,
+        maxDepth: opts.maxDepth,
     });
     if (mode === "cost") {
         const { runCostBenchmark, formatBenchmarkTable, saveBenchmarkResults } = await import("./benchmark.js");

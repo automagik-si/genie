@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 import {
   EMPTY_RESPONSES_BUDGET_HIT,
   rlmLoop,
+  RLMRunError,
   TIMEOUT_ANSWER,
   TIMEOUT_BUDGET_HIT,
   type RLMOptions,
@@ -23,6 +24,7 @@ export interface BatchResult {
   status: "completed" | "failed" | "timed_out";
   timed_out?: boolean;
   failed?: boolean;
+  error?: string;
   stats: {
     iterations: number;
     inputTokens: number;
@@ -45,7 +47,7 @@ export interface BatchAggregate {
 export interface BatchOptions extends Partial<RLMOptions> {
   maxCost?: number;
   parallel?: number;
-  /** Use Gemini Batch API for 50% cost reduction. Currently unimplemented (fails closed). */
+  /** Reserved for Gemini Batch API. Currently unimplemented (fails closed with exit code 2). */
   batchApi?: boolean;
   /** When true, use pgserve storage for large context handling. */
   storageMode?: boolean;
@@ -150,38 +152,73 @@ export async function runBatch(
       if (idx >= questions.length) break;
 
       const question = questions[idx];
-      const result = await loopFn(question, context, config, {
-        maxIterations: options.maxIterations ?? 30,
-        timeout: options.timeout ?? 300_000,
-        verbose: options.verbose ?? false,
-        output: "text",
-        cache: useCache,
-        storageMode: useStorage,
-      });
+      try {
+        const result = await loopFn(question, context, config, {
+          maxIterations: options.maxIterations ?? 30,
+          timeout: options.timeout ?? 300_000,
+          verbose: options.verbose ?? false,
+          output: "text",
+          cache: useCache,
+          storageMode: useStorage,
+        });
 
-      const timedOut =
-        result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
-      const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
+        const timedOut =
+          result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
+        const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
 
-      totalCost += result.usage.totalCost;
-      totalCacheReadTokens += result.usage.cacheReadTokens;
-      if (timedOut) timedOutCount++;
-      if (failed) failedCount++;
-      else completed++;
+        totalCost += result.usage.totalCost;
+        totalCacheReadTokens += result.usage.cacheReadTokens;
+        if (timedOut) timedOutCount++;
+        if (failed) failedCount++;
+        else completed++;
 
-      slots[idx] = {
-        question,
-        answer: result.answer,
-        status: timedOut ? "timed_out" : failed ? "failed" : "completed",
-        ...(failed ? { failed: true } : {}),
-        ...(timedOut ? { timed_out: true } : {}),
-        stats: {
-          iterations: result.iterations,
-          inputTokens: result.usage.inputTokens,
-          outputTokens: result.usage.outputTokens,
-          cost: result.usage.totalCost,
-        },
-      };
+        slots[idx] = {
+          question,
+          answer: result.answer,
+          status: timedOut ? "timed_out" : failed ? "failed" : "completed",
+          ...(failed ? { failed: true } : {}),
+          ...(timedOut ? { timed_out: true } : {}),
+          stats: {
+            iterations: result.iterations,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            cost: result.usage.totalCost,
+          },
+        };
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err);
+        const runErr = err instanceof RLMRunError ? err : null;
+        const timedOut = runErr?.budgetHit === TIMEOUT_BUDGET_HIT;
+        const errUsage = runErr?.usage;
+        if (errUsage) {
+          totalCost += errUsage.totalCost;
+          totalCacheReadTokens += errUsage.cacheReadTokens;
+        }
+        if (timedOut) timedOutCount++;
+        failedCount++;
+
+        slots[idx] = {
+          question,
+          answer: message,
+          status: timedOut ? "timed_out" : "failed",
+          failed: true,
+          ...(timedOut ? { timed_out: true } : {}),
+          error: message,
+          stats: errUsage
+            ? {
+                iterations: runErr!.iterations,
+                inputTokens: errUsage.inputTokens,
+                outputTokens: errUsage.outputTokens,
+                cost: errUsage.totalCost,
+              }
+            : {
+                iterations: runErr?.iterations ?? 0,
+                inputTokens: 0,
+                outputTokens: 0,
+                cost: 0,
+              },
+        };
+      }
 
       flushReady();
     }
