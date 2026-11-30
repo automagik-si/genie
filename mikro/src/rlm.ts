@@ -706,7 +706,7 @@ export async function rlmLoop(
     removeCallerAbort?.();
     if (recorder) {
       recorder.recordError(err instanceof Error ? err.message : String(err));
-      await recorder.flush().catch(() => {});
+      await recorder.flush();
     }
     if (storage) await storage.stop().catch(() => {});
     emitter.emit(makeEvent<ErrorEvent>("Error", {
@@ -827,7 +827,7 @@ export async function rlmLoop(
       await langfuse.flush().catch((err) => {
         if (opts.verbose) process.stderr.write(`mikro: Langfuse flush failed: ${err instanceof Error ? err.message : String(err)}\n`);
       });
-      if (recorder) await recorder.flush().catch(() => {});
+      if (recorder) await recorder.flush();
       if (storage) await storage.stop();
       emitter.emit(makeEvent<EmitDoneEvent>("EmitDone", {
         sessionId: selfCorrelationId,
@@ -1298,7 +1298,7 @@ export async function rlmLoop(
       removeCallerAbort?.();
       if (recorder) recorder.recordError(EMPTY_RESPONSES_BUDGET_HIT);
       await repl.stop();
-      if (recorder) await recorder.flush().catch(() => {});
+      if (recorder) await recorder.flush();
       if (storage) await storage.stop();
 
       emitter.emit(makeEvent<ErrorEvent>("Error", {
@@ -1344,7 +1344,7 @@ export async function rlmLoop(
     removeCallerAbort?.();
     if (recorder) recorder.recordError(err instanceof Error ? err.message : String(err));
     await repl.stop().catch(() => {});
-    if (recorder) await recorder.flush().catch(() => {});
+    if (recorder) await recorder.flush();
     if (storage) await storage.stop().catch(() => {});
 
     const aborted = (err instanceof Error && err.name === "AbortError") || abortController.signal.aborted;

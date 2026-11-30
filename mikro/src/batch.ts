@@ -254,7 +254,12 @@ export async function runBatch(
     await Promise.all(workers);
   } finally {
     if (ownedStorage) {
-      await ownedStorage.stop().catch(() => {});
+      try {
+        await ownedStorage.stop();
+      } catch (stopErr: unknown) {
+        const msg = stopErr instanceof Error ? stopErr.message : String(stopErr);
+        process.stderr.write(`mikro batch: failed to stop shared pgserve storage: ${msg}\n`);
+      }
     }
   }
 

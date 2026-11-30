@@ -175,7 +175,13 @@ export async function runBatch(questionsFile, context, config, options = {}) {
     }
     finally {
         if (ownedStorage) {
-            await ownedStorage.stop().catch(() => { });
+            try {
+                await ownedStorage.stop();
+            }
+            catch (stopErr) {
+                const msg = stopErr instanceof Error ? stopErr.message : String(stopErr);
+                process.stderr.write(`mikro batch: failed to stop shared pgserve storage: ${msg}\n`);
+            }
         }
     }
     // Flush any remaining populated slots after budget stop leaves earlier/later indices skipped
