@@ -152,7 +152,7 @@ for (const kind of ['branch', 'stash', 'detached HEAD', 'tag', 'failed fetch-bac
         if (kind === 'tag') expected = 'unpublished:refs/tags/side';
       }
     }
-    await end(h, entry, kind === 'failed fetch-back' ? 'local-only' : 'no-change');
+    await end(h, entry, kind === 'failed fetch-back' ? 'failed' : 'no-change');
     await sweep(h);
     if (expected) assert.deepEqual(reasons(h, folder), [expected]);
     assert.equal(existsSync(folder), expected !== undefined);

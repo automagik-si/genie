@@ -8,12 +8,10 @@
 # ~/.genie/ is never touched.
 #
 # Modes:
-#   default            — INSECURE=1 positive path. Asserts:
-#                          • exit 0
-#                          • banner printed to stderr
-#                          • $HOME/.local/bin/genie symlink exists & resolves
-#                          • $HOME/.genie/audit/install.jsonl entry written
-#                          • extracted genie binary present in $HOME/.genie/bin
+#   default            — INSECURE=1 fail-closed path. Asserts:
+#                          • exit 4
+#                          • INSECURE refusal printed to stderr
+#                          • no symlink, binary, or audit log created
 #   --tamper           — runs WITHOUT INSECURE. The fake tarball has no
 #                        cosign attestation in Sigstore Rekor and no .bundle
 #                        file is provided, so both verifiers must reject.
@@ -139,14 +137,15 @@ EOF
 jq -e --arg p "$PLATFORM" '.platforms | index($p)' "$WORK/latest.json" >/dev/null \
   || { echo "FAIL: platform $PLATFORM missing from latest.json.platforms (drift)" >&2; exit 1; }
 
-# Copy install.sh and rewrite LATEST_URL to file://. Production install.sh is
+# Copy install.sh and rewrite MANIFEST_BASE / MANIFEST_API_BASE to file://. Production install.sh is
 # never modified; the test owns its mutated copy under $WORK.
 sed \
-  -e "s|^LATEST_URL=.*|LATEST_URL=\"file://${WORK}/latest.json\"|" \
+  -e "s|^MANIFEST_BASE=.*|MANIFEST_BASE=\"file://${WORK}\"|" \
+  -e "s|^MANIFEST_API_BASE=.*|MANIFEST_API_BASE=\"file://${WORK}/no-api\"|" \
   "$INSTALL_SH" > "$WORK/install.sh"
 chmod +x "$WORK/install.sh"
-grep -q "^LATEST_URL=\"file://" "$WORK/install.sh" \
-  || { echo "FAIL: LATEST_URL rewrite did not stick" >&2; exit 1; }
+grep -q "^MANIFEST_BASE=\"file://" "$WORK/install.sh" \
+  || { echo "FAIL: MANIFEST_BASE rewrite did not stick" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 # Tamper case: no INSECURE, no .bundle, no Sigstore attestation. install.sh
@@ -171,10 +170,10 @@ if [[ "$TAMPER" == "1" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Default case: INSECURE=1 positive. SHA256 floor only; install.sh must
-# extract, symlink, and emit the audit-log + red banner.
+# Default case: INSECURE=1 fail-closed. Verification bypass is unsupported;
+# install.sh must die with exit 4 before touching $HOME or extracting anything.
 # ---------------------------------------------------------------------------
-echo "==> running insecure positive case (expect exit 0)"
+echo "==> running insecure fail-closed case (expect exit 4)"
 set +e
 output="$(env -i \
   HOME="$FAKE_HOME" \
@@ -185,28 +184,15 @@ rc=$?
 set -e
 printf '%s\n' "$output"
 
-[[ "$rc" -eq 0 ]] \
-  || { echo "FAIL: positive install rc=$rc (expected 0)" >&2; exit 1; }
-printf '%s\n' "$output" | grep -q "INSECURE=1" \
-  || { echo "FAIL: missing INSECURE banner" >&2; exit 1; }
-[[ -L "$FAKE_HOME/.local/bin/genie" ]] \
-  || { echo "FAIL: $FAKE_HOME/.local/bin/genie symlink missing" >&2; exit 1; }
-[[ -x "$FAKE_HOME/.genie/bin/genie" ]] \
-  || { echo "FAIL: extracted genie binary not in $FAKE_HOME/.genie/bin" >&2; exit 1; }
-target="$(readlink "$FAKE_HOME/.local/bin/genie")"
-[[ "$target" == "$FAKE_HOME/.genie/bin/genie" ]] \
-  || { echo "FAIL: symlink resolves to '$target', expected $FAKE_HOME/.genie/bin/genie" >&2; exit 1; }
-[[ -f "$FAKE_HOME/.genie/audit/install.jsonl" ]] \
-  || { echo "FAIL: audit log missing" >&2; exit 1; }
-grep -q '"event":"insecure_install"' "$FAKE_HOME/.genie/audit/install.jsonl" \
-  || { echo "FAIL: audit log entry missing insecure_install event" >&2; exit 1; }
-grep -q "\"version\":\"${VERSION}\"" "$FAKE_HOME/.genie/audit/install.jsonl" \
-  || { echo "FAIL: audit log entry missing version field" >&2; exit 1; }
-grep -q "\"platform\":\"${PLATFORM}\"" "$FAKE_HOME/.genie/audit/install.jsonl" \
-  || { echo "FAIL: audit log entry missing platform field" >&2; exit 1; }
+[[ "$rc" -eq 4 ]] \
+  || { echo "FAIL: INSECURE=1 expected exit 4, got $rc" >&2; exit 1; }
+printf '%s\n' "$output" | grep -qi "INSECURE verification bypass is not supported" \
+  || { echo "FAIL: stderr did not refuse INSECURE=1 bypass" >&2; exit 1; }
+[[ ! -e "$FAKE_HOME/.local/bin/genie" ]] \
+  || { echo "FAIL: $FAKE_HOME/.local/bin/genie symlink should not exist" >&2; exit 1; }
+[[ ! -e "$FAKE_HOME/.genie/bin/genie" ]] \
+  || { echo "FAIL: extracted genie binary should not exist in $FAKE_HOME/.genie/bin" >&2; exit 1; }
+[[ ! -e "$FAKE_HOME/.genie/audit/install.jsonl" ]] \
+  || { echo "FAIL: audit log should not be created" >&2; exit 1; }
 
-# Sanity: the symlinked fake genie actually executes.
-"$FAKE_HOME/.local/bin/genie" --version >/dev/null \
-  || { echo "FAIL: symlinked genie did not run --version" >&2; exit 1; }
-
-echo "PASS: insecure positive (rc=0, symlink, audit log, banner all present)"
+echo "PASS: insecure fail-closed (rc=4, no symlink, no binary, no audit log)"

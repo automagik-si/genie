@@ -89,7 +89,7 @@ export const MIKRO_CLI_SCHEMA = {
             name: "--max-cost",
             type: "number",
             default: null,
-            description: "Maximum USD spend per run.",
+            description: "Maximum USD spend per run. In batch mode, checked between items: under --parallel N up to N in-flight items may finish and cross the cap (use --parallel 1 for a single-item bound).",
             appliesTo: ["query", "batch"],
         },
         {
@@ -304,7 +304,7 @@ export const MIKRO_CLI_SCHEMA = {
     },
     exitCodes: [
         { code: 0, meaning: "success" },
-        { code: 1, meaning: "general error, validation error, missing query, missing provider key warning, or empty-response abort" },
+        { code: 1, meaning: "general error, validation error, missing query, missing provider key warning, empty-response abort, or timeout" },
         { code: 130, meaning: "terminated by SIGINT" },
         { code: 143, meaning: "terminated by SIGTERM" },
     ],

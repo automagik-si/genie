@@ -114,6 +114,7 @@ export function workflowRunTool(ctx: ToolContext, config: LoaderConfig) {
           ok?: boolean;
           name?: string;
           agentsStarted?: number;
+          stoppedEffort?: number;
           journalPath?: string;
           truncated?: boolean;
           warning?: string;
@@ -127,10 +128,14 @@ export function workflowRunTool(ctx: ToolContext, config: LoaderConfig) {
         // it when the value was too big to show.
         const bounded = value.truncated ? ' (bounded projection)' : '';
         const note = value.warning ? `\nNote: ${value.warning}` : '';
+        const effortNote =
+          typeof value.stoppedEffort === 'number' && value.stoppedEffort > 0
+            ? `\nNote: ${value.stoppedEffort} effort option${value.stoppedEffort === 1 ? '' : 's'} stripped because this engine does not support effort (recorded in journal).`
+            : '';
         return [
           {
             type: 'text',
-            text: `workflow "${value.name}" completed (${agents} agent${agents === 1 ? '' : 's'}).\nFull result in the journal: ${value.journalPath}${bounded}${note}\nReturn value:\n${value.preview ?? ''}`,
+            text: `workflow "${value.name}" completed (${agents} agent${agents === 1 ? '' : 's'}).\nFull result in the journal: ${value.journalPath}${bounded}${note}${effortNote}\nReturn value:\n${value.preview ?? ''}`,
           },
         ];
       },
@@ -201,7 +206,7 @@ export function workflowRunTool(ctx: ToolContext, config: LoaderConfig) {
  * has two ways to run a workflow and no rule for choosing — a live council run
  * raised exactly that.
  */
-export const USAGE_GUIDANCE = `Use the {tool} tool to run a SAVED workflow from a repository's \`.claude/workflows/\` catalog by name — council, docs-audit, wish, workfly, research-sweep, skill-intake, skill-audit-sweep, observability-review, pm-ledger-verify. It keeps the script out of your context, so a large workflow costs no more than a small one, and it refuses anything the engine cannot honour instead of running a weaker script. Write an ad-hoc orchestration script with the \`workflow\` tool only when no saved workflow fits the task. A name carried by both the project and the personal root runs the project copy only when the two files are byte-identical; divergent copies are refused by name.`;
+export const USAGE_GUIDANCE = `Use the {tool} tool to run a SAVED workflow from a repository's \`.claude/workflows/\` catalog by name — council, docs-audit, wish, workfly, research-sweep, skill-intake, skill-audit-sweep, observability-review, pm-ledger-verify. It keeps the script out of your context, so a large workflow costs no more than a small one, and it refuses unsupported workflow hooks or unknown \`agent()\` options (while stripping deferred \`effort\` directives from \`agent()\` calls and reporting the stripped count in the result and journal). Write an ad-hoc orchestration script with the \`workflow\` tool only when no saved workflow fits the task. A name carried by both the project and the personal root runs the project copy only when the two files are byte-identical; divergent copies are refused by name.`;
 
 export function apply(ctx: ToolContext, rawConfig?: unknown): () => void {
   const config = resolveLoaderConfig(rawConfig);

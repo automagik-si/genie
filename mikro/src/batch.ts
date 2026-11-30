@@ -7,15 +7,25 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { rlmLoop, type RLMOptions } from "./rlm.js";
+import {
+  EMPTY_RESPONSES_BUDGET_HIT,
+  rlmLoop,
+  RLMRunError,
+  TIMEOUT_ANSWER,
+  TIMEOUT_BUDGET_HIT,
+  type RLMOptions,
+} from "./rlm.js";
 import type { MikroConfig } from "./config.js";
 import type { LoadedContext } from "./context.js";
-import { isGoogleProvider } from "./gemini.js";
-import { validateContextSize } from "./cache.js";
+import { PgStorage } from "./storage.js";
 
-interface BatchResult {
+export interface BatchResult {
   question: string;
   answer: string;
+  status: "completed" | "failed" | "timed_out";
+  timed_out?: boolean;
+  failed?: boolean;
+  error?: string;
   stats: {
     iterations: number;
     inputTokens: number;
@@ -24,21 +34,26 @@ interface BatchResult {
   };
 }
 
-interface BatchAggregate {
+export interface BatchAggregate {
   type: "aggregate";
   total_questions: number;
   completed: number;
+  failed: number;
+  timed_out: number;
   total_cost: number;
-  cache_savings: number;
+  cache_read_tokens: number;
+  cache_savings: number | null;
 }
 
 export interface BatchOptions extends Partial<RLMOptions> {
   maxCost?: number;
   parallel?: number;
-  /** Use Gemini Batch API for 50% cost reduction. Requires provider: google. */
+  /** Reserved for Gemini Batch API. Currently unimplemented (fails closed with exit code 2). */
   batchApi?: boolean;
   /** When true, use pgserve storage for large context handling. */
   storageMode?: boolean;
+  /** Test seam for injecting a stub loop implementation. */
+  loop?: typeof rlmLoop;
 }
 
 /**
@@ -53,7 +68,35 @@ export async function runBatch(
   context: LoadedContext | null,
   config: MikroConfig,
   options: BatchOptions = {}
-): Promise<void> {
+): Promise<BatchAggregate> {
+  // Fail closed when --batch-api is requested rather than billing full-price interactive API calls.
+  if (options.batchApi) {
+    const err = new Error(
+      "mikro batch: --batch-api (Gemini Batch API) is not implemented; standard execution declined to prevent full-price interactive billing."
+    ) as Error & { exitCode?: number };
+    err.exitCode = 2;
+    throw err;
+  }
+
+  const concurrency = options.parallel ?? 1;
+  if (!Number.isInteger(concurrency) || concurrency < 1) {
+    throw Object.assign(
+      new Error(`mikro batch: --parallel must be an integer >= 1 (got ${options.parallel})`),
+      { exitCode: 1 }
+    );
+  }
+
+  if (
+    options.maxCost !== undefined &&
+    options.maxCost !== null &&
+    (typeof options.maxCost !== "number" || !Number.isFinite(options.maxCost) || options.maxCost < 0)
+  ) {
+    throw Object.assign(
+      new Error(`mikro batch: --max-cost must be a finite number >= 0 (got ${options.maxCost})`),
+      { exitCode: 1 }
+    );
+  }
+
   // Read questions from file (one per line, skip empty lines and comments)
   const content = await readFile(questionsFile, "utf-8");
   const questions = content
@@ -66,85 +109,181 @@ export async function runBatch(
     process.exit(1);
   }
 
-  // Gemini Batch API mode — uses server-side batching for 50% cost reduction
-  if (options.batchApi) {
-    if (!isGoogleProvider(config.model.provider)) {
-      console.error(
-        `mikro batch: --batch-api requires provider: google. Current provider: ${config.model.provider}`
-      );
-      process.exit(1);
-    }
-    console.error(
-      `mikro batch: Gemini Batch API mode — ${questions.length} questions will be submitted as a batch job`
-    );
-    // TODO: Implement Gemini Batch API integration via @google/genai BatchClient
-    // The Batch API submits all questions as a single job and polls for results,
-    // providing 50% cost reduction on input/output tokens.
-    // For now, fall through to standard batching with a cost discount note.
-    console.error(
-      "mikro batch: Gemini Batch API is not yet fully implemented. Using standard batching."
-    );
-  }
+  const loopFn = options.loop ?? rlmLoop;
+  const useCache = options.cache ?? true;
+  const useStorage = options.storageMode ?? false;
+  const hasMaxCost = options.maxCost !== undefined && options.maxCost !== null;
 
   let totalCost = 0;
   let totalCacheReadTokens = 0;
   let completed = 0;
+  let failedCount = 0;
+  let timedOutCount = 0;
+  let nextIndex = 0;
+  let budgetStopped = false;
+  let flushCursor = 0;
 
-  for (const question of questions) {
-    // Check budget — stop if cumulative cost exceeds maxCost
-    if (options.maxCost && totalCost >= options.maxCost) {
-      console.error(
-        `mikro batch: budget exceeded ($${totalCost.toFixed(4)} >= $${options.maxCost.toFixed(4)}), stopping after ${completed}/${questions.length} questions`
-      );
-      break;
+  const slots: Array<BatchResult | null | undefined> = new Array(questions.length).fill(undefined);
+
+  const flushReady = (): void => {
+    while (flushCursor < questions.length) {
+      const slot = slots[flushCursor];
+      if (slot === undefined) break;
+      if (slot !== null) {
+        console.log(JSON.stringify(slot));
+      }
+      flushCursor++;
+    }
+  };
+
+  // When storage mode is enabled, start and ingest a single batch-owned PgStorage
+  // before spawning workers so concurrent questions share one pgserve server and
+  // one ingested `records` table while each loop attaches its own pg.Client.
+  const willExecute = !(hasMaxCost && totalCost >= options.maxCost!);
+  let ownedStorage: PgStorage | undefined;
+  let sharedStorage: PgStorage | undefined = options.sharedStorage;
+  let sharedStorageRecordCount: number | undefined = options.storageRecordCount;
+
+  try {
+    if (useStorage && !sharedStorage && !options.loop && willExecute) {
+      ownedStorage = new PgStorage();
+      await ownedStorage.start(config.storage);
+      if (context) {
+        sharedStorageRecordCount = await ownedStorage.ingest(context);
+        if (options.verbose) {
+          process.stderr.write(
+            `mikro batch: ingested ${sharedStorageRecordCount} records into shared pgserve storage\n`
+          );
+        }
+      }
+      sharedStorage = ownedStorage;
     }
 
-    // Determine cache/storage mode for this batch
-    const useCache = options.cache ?? true;
-    const useStorage = options.storageMode ?? false;
+    const workerCount = Math.min(concurrency, questions.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (true) {
+        if (budgetStopped || (hasMaxCost && totalCost >= options.maxCost!)) {
+          if (!budgetStopped && hasMaxCost && totalCost >= options.maxCost!) {
+            budgetStopped = true;
+            console.error(
+              `mikro batch: budget exceeded ($${totalCost.toFixed(4)} >= $${options.maxCost!.toFixed(4)}), stopping after ${completed}/${questions.length} questions`
+            );
+          }
+          break;
+        }
 
-    // Run each question through rlmLoop
-    const result = await rlmLoop(question, context, config, {
-      maxIterations: options.maxIterations,
-      timeout: options.timeout,
-      verbose: options.verbose,
-      output: "text", // batch always captures text internally
-      cache: useCache,
-      storageMode: useStorage,
+        const idx = nextIndex++;
+        if (idx >= questions.length) break;
+
+        const question = questions[idx];
+        try {
+          const result = await loopFn(question, context, config, {
+            maxIterations: options.maxIterations ?? 30,
+            timeout: options.timeout ?? 300_000,
+            verbose: options.verbose ?? false,
+            output: "text",
+            cache: useCache,
+            storageMode: useStorage,
+            ...(sharedStorage
+              ? { sharedStorage, storageRecordCount: sharedStorageRecordCount }
+              : {}),
+          });
+
+          const timedOut =
+            result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
+          const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
+
+          totalCost += result.usage.totalCost;
+          totalCacheReadTokens += result.usage.cacheReadTokens;
+          if (timedOut) timedOutCount++;
+          if (failed) failedCount++;
+          else completed++;
+
+          slots[idx] = {
+            question,
+            answer: result.answer,
+            status: timedOut ? "timed_out" : failed ? "failed" : "completed",
+            ...(failed ? { failed: true } : {}),
+            ...(timedOut ? { timed_out: true } : {}),
+            stats: {
+              iterations: result.iterations,
+              inputTokens: result.usage.inputTokens,
+              outputTokens: result.usage.outputTokens,
+              cost: result.usage.totalCost,
+            },
+          };
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : String(err);
+          const runErr = err instanceof RLMRunError ? err : null;
+          const timedOut = runErr?.budgetHit === TIMEOUT_BUDGET_HIT;
+          const errUsage = runErr?.usage;
+          if (errUsage) {
+            totalCost += errUsage.totalCost;
+            totalCacheReadTokens += errUsage.cacheReadTokens;
+          }
+          if (timedOut) timedOutCount++;
+          failedCount++;
+
+          slots[idx] = {
+            question,
+            answer: message,
+            status: timedOut ? "timed_out" : "failed",
+            failed: true,
+            ...(timedOut ? { timed_out: true } : {}),
+            error: message,
+            stats: errUsage
+              ? {
+                  iterations: runErr!.iterations,
+                  inputTokens: errUsage.inputTokens,
+                  outputTokens: errUsage.outputTokens,
+                  cost: errUsage.totalCost,
+                }
+              : {
+                  iterations: runErr?.iterations ?? 0,
+                  inputTokens: 0,
+                  outputTokens: 0,
+                  cost: 0,
+                },
+          };
+        }
+
+        flushReady();
+      }
     });
 
-    totalCost += result.usage.totalCost;
-    totalCacheReadTokens += result.usage.cacheReadTokens;
-    completed++;
-
-    // Output JSONL line for this question
-    const line: BatchResult = {
-      question,
-      answer: result.answer,
-      stats: {
-        iterations: result.iterations,
-        inputTokens: result.usage.inputTokens,
-        outputTokens: result.usage.outputTokens,
-        cost: result.usage.totalCost,
-      },
-    };
-    console.log(JSON.stringify(line));
+    await Promise.all(workers);
+  } finally {
+    if (ownedStorage) {
+      try {
+        await ownedStorage.stop();
+      } catch (stopErr: unknown) {
+        const msg = stopErr instanceof Error ? stopErr.message : String(stopErr);
+        process.stderr.write(`mikro batch: failed to stop shared pgserve storage: ${msg}\n`);
+      }
+    }
   }
 
-  // Estimate cache savings: cache read tokens are ~10x cheaper than regular input tokens
-  // Savings = cacheReadTokens * 0.9 * (costPerInputToken)
-  // Simplified: we report the raw cache read tokens and let the user interpret
-  const cacheSavings = totalCacheReadTokens > 0
-    ? totalCost * (totalCacheReadTokens / (totalCacheReadTokens + 1)) * 0.9
-    : 0;
+  // Flush any remaining populated slots after budget stop leaves earlier/later indices skipped
+  while (flushCursor < questions.length) {
+    const slot = slots[flushCursor];
+    if (slot) {
+      console.log(JSON.stringify(slot));
+    }
+    flushCursor++;
+  }
 
-  // Final aggregate line
+  // Final aggregate line: report raw cache_read_tokens honestly; per-model
+  // uncached vs cache-read tariff rates are not carried in UsageStats.
   const aggregate: BatchAggregate = {
     type: "aggregate",
     total_questions: questions.length,
     completed,
+    failed: failedCount,
+    timed_out: timedOutCount,
     total_cost: totalCost,
-    cache_savings: Math.round(cacheSavings * 10000) / 10000,
+    cache_read_tokens: totalCacheReadTokens,
+    cache_savings: null,
   };
   console.log(JSON.stringify(aggregate));
+  return aggregate;
 }

@@ -1082,22 +1082,7 @@ export async function handleLLMRequest(request, config, usage, signal, geminiCou
                 return [fuResp.text];
             }
             case "generate_image": {
-                if (!isGoogleProvider(config.model.provider)) {
-                    return [
-                        `Error: generate_image() requires provider: google. Current provider: ${config.model.provider}`,
-                    ];
-                }
-                if (geminiCounts)
-                    geminiCounts.generateImage++;
-                // Image generation via Gemini: send prompt to model with image generation instruction.
-                // The model returns a text description or URL depending on capabilities.
-                const igResp = await llmComplete([{ role: "user", content: `Generate an image based on this description: ${request.prompts[0]}` }], config.model, {
-                    signal,
-                    maxRetries: recursiveOptions.maxRetries,
-                    geminiConfig: config.gemini,
-                });
-                mergeUsage(usage, igResp.usage);
-                return [igResp.text];
+                throw new Error("generate_image() is not implemented: mikro does not have image generation wired");
             }
             case "pg_search": {
                 if (!storage)

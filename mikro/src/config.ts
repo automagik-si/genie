@@ -397,9 +397,20 @@ async function readOptionalFile(path: string): Promise<string | null> {
  * Validate a budget value is a positive number or null.
  */
 function validatePositiveBudget(value: unknown, field: string): void {
-  if (value !== null && (typeof value !== "number" || value <= 0)) {
+  if (value !== null && (typeof value !== "number" || !Number.isFinite(value) || value <= 0)) {
     throw new Error(
       `Invalid ${field}: must be a positive number or null, got ${value}.`
+    );
+  }
+}
+
+/**
+ * Validate budget.max-depth is a non-negative integer or null.
+ */
+function validateMaxDepth(value: unknown, field: string): void {
+  if (value !== null && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) {
+    throw new Error(
+      `Invalid ${field}: must be a non-negative integer or null, got ${value}.`
     );
   }
 }
@@ -578,7 +589,7 @@ function parseYamlConfig(
   // Validate budget values
   validatePositiveBudget(budget.maxCost, "budget.max-cost");
   validatePositiveBudget(budget.maxTokens, "budget.max-tokens");
-  validatePositiveBudget(budget.maxDepth, "budget.max-depth");
+  validateMaxDepth(budget.maxDepth, "budget.max-depth");
 
   // Parse tools-level
   const rawLevel = cfg["tools-level"] ?? "core";

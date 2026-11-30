@@ -20,8 +20,7 @@
 # Default flow (gh attestation verify, falls back to cosign verify-blob):
 #   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
 #
-# INSECURE=1 (audit-logged bypass; SHA256 floor only — DO NOT USE in production):
-#   INSECURE=1 curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
+# Release verification is mandatory; INSECURE bypasses are rejected with exit 4 (see SECURITY.md).
 #
 # Exit codes: 0 ok | 1 generic | 2 unsupported platform | 3 missing prereq | 4 verification failed | 5 download failed
 #
@@ -711,11 +710,6 @@ fetch_latest() {
   printf '%s\n' "$payload"
 }
 
-audit_log() {
-  mkdir -p "$GENIE_HOME/audit"
-  printf '%s\n' "$1" >> "$GENIE_HOME/audit/install.jsonl"
-}
-
 # Map a detected platform to the gh release asset infix + archive extension.
 # gh publishes Linux as .tar.gz and macOS ONLY as .zip (there is no macOS
 # tarball), so the extension travels with the slug and bootstrap_gh picks the
@@ -783,9 +777,7 @@ bootstrap_gh() {
 }
 
 # Resolve a gh capable of `gh attestation`. Prefer an attestation-capable system
-# gh (no download); otherwise bootstrap the pinned official gh. INSECURE=1 skips
-# all attestation upstream in download_and_verify, so this is never reached under
-# the bypass — consistent with how cosign is only bootstrapped when verifying.
+# gh (no download); otherwise bootstrap the pinned official gh.
 ensure_gh_verifier() {
   local platform="$1"
   if [[ -n "$GH_BIN" ]]; then
@@ -891,17 +883,14 @@ verify_with_cosign() {
   return 1
 }
 
-emit_insecure_banner() {
-  printf '\033[1;31m'
-  printf '!! ============================================================\n'
-  printf '!! INSECURE=1 — cosign + attestation verification SKIPPED.\n'
-  printf '!! SHA256 logged; signing identity NOT cross-checked.\n'
-  printf '!! Bypass audit-logged to %s/audit/install.jsonl.\n' "$GENIE_HOME"
-  printf '!! ============================================================\n'
-  printf '\033[0m'
+reject_insecure_bypass() {
+  if [[ -n "${INSECURE:-}" && "${INSECURE}" != "0" ]]; then
+    die "INSECURE verification bypass is not supported; release signature verification is mandatory (see SECURITY.md)" 4
+  fi
 }
 
 download_and_verify() {
+  reject_insecure_bypass
   local version="$1" platform="$2" tarball_base="$3"
   local fname="genie-${version}-${platform}.tar.gz"
   local tarball="$TMP_DIR/$fname"
@@ -912,11 +901,7 @@ download_and_verify() {
   curl -fsSL -o "$bundle"  "${tarball_base}/${fname}.bundle" 2>/dev/null || true
   local sha
   sha="$(sha256_file "$tarball")"
-  if [[ "${INSECURE:-0}" == "1" ]]; then
-    emit_insecure_banner >&2
-    audit_log "$(printf '{"ts":"%s","event":"insecure_install","version":"%s","platform":"%s","sha256":"%s","expected_identity":"%s"}' \
-      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$version" "$platform" "$sha" "$EXPECTED_COSIGN_IDENTITY")"
-  elif verify_with_gh_attestation "$tarball" "$platform"; then
+  if verify_with_gh_attestation "$tarball" "$platform"; then
     log "gh attestation: OK (sha256=${sha:0:12}...)"
   elif ensure_cosign_verifier "$platform"; then
     if verify_with_cosign "$tarball" "$bundle"; then
@@ -1207,6 +1192,7 @@ verify_installation() {
 }
 
 main() {
+  reject_insecure_bypass
   need curl; need tar; need uname; need ln
   local platform channel payload version tarball_base tarball
   platform="$(detect_platform)"
@@ -1222,9 +1208,9 @@ main() {
   # The home is materialized first so a relocated GENIE_HOME on a fresh host is
   # an ordinary install rather than a refusal (dogfood r2 §3.3 #1).
   ensure_genie_home_root
-  # Acquire before download verification because INSECURE=1 records its audit
-  # event under GENIE_HOME. Ownership then remains continuous through every
-  # extraction, PATH, child-finisher, and final-verification mutation.
+  # Acquire before download verification so lease ownership remains continuous
+  # through every extraction, PATH, child-finisher, and final-verification
+  # mutation.
   acquire_lifecycle_lock
   tarball="$(download_and_verify "$version" "$platform" "$tarball_base")"
   extract_and_link "$tarball" "$version"

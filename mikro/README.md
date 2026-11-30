@@ -668,7 +668,9 @@ mikro batch questions.txt --context ./docs/
 mikro batch questions.txt --context ./docs/ --output json
 ```
 
-Each question in the file is run sequentially, reusing the cached context. The first question pays full cost; subsequent questions benefit from the cache. `--parallel <n>` runs them concurrently.
+Each question in the file is run sequentially by default (`--parallel 1`), reusing the cached context. The first question pays full cost; subsequent questions benefit from the cache. `--parallel <n>` runs up to `n` questions concurrently.
+
+**Budget bound (`--max-cost` × `--parallel`):** In `mikro batch`, `--max-cost` is checked between items before dispatching the next question. Once cumulative spend reaches or exceeds `--max-cost`, no new items are dispatched, but items already in flight finish running — so in the worst case up to `--parallel` in-flight items may complete after the cap is crossed. Use the default `--parallel 1` for a single-item bound.
 
 ### Cache warmup and estimation
 
@@ -736,7 +738,7 @@ mikro "Research latest AI developments" --context ./notes/ --tools standard --th
 | Code Execution | `gemini.code-execution` | — | Server-side Python alongside local REPL |
 | Image Generation | `gemini.image-gen` | — | `generate_image()` via Nano Banana |
 | Media Resolution | `gemini.media-resolution` | — | Per-type token cost control |
-| Batch API | — | `--batch-api` | 50% cost reduction for bulk operations |
+| Batch API | — | `--batch-api` | Reserved for Gemini Batch API (not yet implemented; exits 2) |
 | Context Caching | `cache.enabled` | `--cache` | 90% discount on cached tokens |
 | Function + Tools | automatic | — | Custom functions + built-in tools in one API call |
 
@@ -749,11 +751,9 @@ prints a "planned" warning; nothing is wired up behind it.
 | Mode | Cost (per 1M tokens) | Savings |
 |------|---------------------|---------|
 | Base (flash-lite) | $0.075 input / $0.30 output | — |
-| + Context caching | ~$0.0075 input (cached) | 90% on input |
-| + Batch API | ~$0.0375 input / $0.15 output | 50% on all |
-| Cache + Batch | ~$0.00375 input (cached+batch) | 95% on cached input |
+| + Context caching | ~$0.0075 input (cached) | 90% on cached input |
 
-**100 queries over 500K context: < $2.00** with cache + batch stacking.
+`--batch-api` (Gemini Batch API) is not yet implemented and exits `2` rather than falling back to interactive billing.
 
 ### Provider Compatibility
 
@@ -765,7 +765,7 @@ prints a "planned" warning; nothing is wired up behind it.
 | Web search/URL | native | error msg | error msg | error msg |
 | Code execution | native | local only | local only | local only |
 | Media resolution | native | ignored | ignored | ignored |
-| Batch API | native | standard batch | standard batch | standard batch |
+| Batch API | not yet implemented (`--batch-api` exits 2) | not yet implemented | not yet implemented | not yet implemented |
 | Context caching | native | native | native | provider-dependent |
 
 ### Gemini Batteries (REPL Functions)
@@ -951,7 +951,9 @@ Options:
   --stats                 Emit JSON stats to stderr (or include in --output json)
   --log <path>            Write structured JSONL log to file
   --tools <level>         Tool level: core (default), standard, full
-  --max-cost <n>          Maximum USD spend per run
+  --max-cost <n>          Maximum USD spend per run (in batch mode, checked between items:
+                          under --parallel N up to N in-flight items may finish and cross
+                          the cap; use --parallel 1 for a single-item bound)
   --max-tokens <n>        Maximum total tokens per run
   --max-depth <n>         Maximum recursive rlm_query depth
   --model <ref>           Model for this run: "provider/model" or a bare model id
@@ -962,7 +964,7 @@ Options:
   --no-session            Disable auto-save of session data
   --estimate              Show context size and cost estimate without caching (cache)
   --parallel <n>          Concurrent questions for batch command (default: 1)
-  --batch-api             Use Gemini Batch API for 50% cost reduction (batch)
+  --batch-api             Reserved for Gemini Batch API (not yet implemented; exits 2)
   --template <name>       Template for init: default or code
 ```
 

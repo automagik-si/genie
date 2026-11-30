@@ -5,8 +5,6 @@ import { resolve } from "node:path";
 import { mkdir, open } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
-  applyModelRef,
-  applyTemperatureOverride,
   loadConfig,
   parseTemperatureFlag,
   type ToolsLevel,
@@ -14,17 +12,31 @@ import {
 import { isValidThinkingLevel, checkFutureFlags, type ThinkingLevel } from "./gemini.js";
 import { scaffold, needsScaffold } from "./scaffold.js";
 import { loadContext, loadContextFromStdin } from "./context.js";
-import { EMPTY_RESPONSES_BUDGET_HIT, rlmLoop } from "./rlm.js";
+import {
+  EMPTY_RESPONSES_BUDGET_HIT,
+  isTolerableWarmupError,
+  rlmLoop,
+  TIMEOUT_ANSWER,
+  TIMEOUT_BUDGET_HIT,
+} from "./rlm.js";
 import { outputResult, buildStats, emitStats } from "./output.js";
 import { createLogger } from "./logger.js";
 import { checkPythonVersion } from "./detect.js";
 import { estimateTokens, validateContextSize } from "./cache.js";
 import { runBatch } from "./batch.js";
-import { loadSettings, saveSettings, injectApiKeysToEnv, formatValue, parseSettingValue, getSettingsPath, type GlobalSettings } from "./settings.js";
+import {
+  applyGlobalSettings,
+  loadSettings,
+  saveSettings,
+  injectApiKeysToEnv,
+  formatValue,
+  parseAndValidateSetting,
+  getSettingsPath,
+  type GlobalSettings,
+} from "./settings.js";
 import { printMikroCliSchema } from "./schema.js";
 import { checkModelConfig, formatModelRef } from "./llm.js";
 import { customProviderKeySource } from "./custom-providers.js";
-import type { MikroConfig } from "./config.js";
 import { createHash } from "node:crypto";
 import {
   fetchJuiceCatalog, fetchKeeperSnapshot, parseJuiceProject, provisionJuiceProject,
@@ -32,38 +44,8 @@ import {
 } from "./juice.js";
 import { extractWithJev, JevExtractionError, type JevCandidate, type JevNoulQuestion, type JevScoreQuestion } from "./jev.js";
 
-/**
- * Apply model overrides from global settings (~/.mikro/settings.json).
- * Priority: CLI flags > settings.json > mikro.yaml > hardcoded defaults.
- *
- * This ensures `mikro config set model.provider openai` actually takes effect
- * even when a local mikro.yaml exists with its own model defaults.
- */
-/** Module-level ref so helper functions can apply overrides without re-loading. */
+/** Module-level ref so helper functions can apply global settings without re-loading. */
 let _globalSettings: GlobalSettings = {};
-
-/**
- * Apply model overrides from global settings (~/.mikro/settings.json).
- * Priority: CLI flags > settings.json > mikro.yaml > hardcoded defaults.
- *
- * This ensures `mikro config set model.provider openai` actually takes effect
- * even when a local mikro.yaml exists with its own model defaults.
- */
-function applySettingsModelOverrides(config: MikroConfig, settings?: GlobalSettings): void {
-  const s = settings ?? _globalSettings;
-  const provider = s["model.provider"];
-  const model = s["model.model"];
-  const subCallModel = s["model.sub-call-model"];
-  if (typeof provider === "string" && provider) {
-    config.model.provider = provider;
-  }
-  if (typeof model === "string" && model) {
-    config.model.model = model;
-  }
-  if (typeof subCallModel === "string" && subCallModel) {
-    config.model.subCallModel = subCallModel;
-  }
-}
 
 const HELP = `mikro — RLM algorithm CLI for coding agents
 
@@ -100,7 +82,9 @@ Options:
   --stats                 Emit JSON stats to stderr (or include in --output json)
   --log <path>            Write structured JSONL log to file
   --tools <level>         Tool level: core (default), standard, full
-  --max-cost <n>          Maximum USD spend per run
+  --max-cost <n>          Maximum USD spend per run (in batch mode, checked between items:
+                          under --parallel N up to N in-flight items may finish and cross
+                          the cap; use --parallel 1 for a single-item bound)
   --max-tokens <n>        Maximum total tokens per run
   --max-depth <n>         Maximum recursive rlm_query depth
   --model <ref>           Model for this run: "provider/model" or a bare model id
@@ -111,7 +95,7 @@ Options:
   --no-session            Disable auto-save of session data
   --estimate              Show context size and cost estimate without caching (cache command)
   --parallel <n>          Concurrent questions for batch command (default: 1)
-  --batch-api             Use Gemini Batch API for 50% cost reduction (batch command)
+  --batch-api             Reserved for Gemini Batch API (not yet implemented; exits 2)
 
 Config:
   .mikro/                   Config directory (run "mikro init" to create)
@@ -280,6 +264,48 @@ function parseCliArgs(args: string[]): CliOptions {
     process.exit(1);
   }
 
+  // Validate --parallel
+  const parallelRaw = (values.parallel as string).trim();
+  const parallelParsed = Number(parallelRaw);
+  if (parallelRaw === "" || !Number.isInteger(parallelParsed) || parallelParsed < 1) {
+    console.error(`Error: --parallel must be an integer >= 1 (got "${values.parallel}")`);
+    process.exit(1);
+  }
+
+  // Validate budget flags if provided
+  let maxCost: number | null = null;
+  if (values["max-cost"] !== undefined) {
+    const raw = (values["max-cost"] as string).trim();
+    const parsed = Number(raw);
+    if (raw === "" || !Number.isFinite(parsed) || parsed <= 0) {
+      console.error(`Error: --max-cost must be a finite number > 0 (got "${values["max-cost"]}")`);
+      process.exit(1);
+    }
+    maxCost = parsed;
+  }
+
+  let maxTokens: number | null = null;
+  if (values["max-tokens"] !== undefined) {
+    const raw = (values["max-tokens"] as string).trim();
+    const parsed = Number(raw);
+    if (raw === "" || !Number.isInteger(parsed) || parsed <= 0) {
+      console.error(`Error: --max-tokens must be a positive integer (got "${values["max-tokens"]}")`);
+      process.exit(1);
+    }
+    maxTokens = parsed;
+  }
+
+  let maxDepth: number | null = null;
+  if (values["max-depth"] !== undefined) {
+    const raw = (values["max-depth"] as string).trim();
+    const parsed = Number(raw);
+    if (raw === "" || !Number.isInteger(parsed) || parsed < 0) {
+      console.error(`Error: --max-depth must be a non-negative integer (got "${values["max-depth"]}")`);
+      process.exit(1);
+    }
+    maxDepth = parsed;
+  }
+
   // Parse --ext
   const extRaw = values.ext as string | undefined;
   const ext = extRaw
@@ -298,9 +324,9 @@ function parseCliArgs(args: string[]): CliOptions {
     stats: values.stats as boolean,
     log: (values.log as string) || null,
     tools: (toolsRaw as ToolsLevel) || null,
-    maxCost: values["max-cost"] ? parseFloat(values["max-cost"] as string) : null,
-    maxTokens: values["max-tokens"] ? parseInt(values["max-tokens"] as string, 10) : null,
-    maxDepth: values["max-depth"] ? parseInt(values["max-depth"] as string, 10) : null,
+    maxCost,
+    maxTokens,
+    maxDepth,
     model: (values.model as string) || null,
     ext,
     thinking: (thinkingRaw as ThinkingLevel) || null,
@@ -308,7 +334,7 @@ function parseCliArgs(args: string[]): CliOptions {
     cache: values.cache as boolean,
     estimate: values.estimate as boolean,
     batchFile,
-    parallel: parseInt(values.parallel as string, 10) || 1,
+    parallel: parallelParsed,
     batchApi: values["batch-api"] as boolean,
     noSession: values["no-session"] as boolean,
     template: (values.template as string) || "default",
@@ -360,48 +386,22 @@ async function runQuery(opts: CliOptions): Promise<void> {
     }
   }
 
-  // Load config
-  const config = await loadConfig(configDir);
-  applySettingsModelOverrides(config);
-
-  // --model outranks settings.json and mikro.yaml. This is also how a parent
-  // pins a recursive child: buildRlmChildArgs emits --model on the child argv,
-  // so rlm_query() no longer depends on the child re-deriving a model from
-  // whatever config happens to sit at its cwd or in its inherited HOME.
-  if (opts.model) {
-    config.model = applyModelRef(config.model, opts.model);
-  }
-
-  // Apply CLI overrides to config
-  if (opts.thinking) {
-    config.gemini.thinkingLevel = opts.thinking;
-  }
-  // `--temperature` outranks both `agent.yaml` and mikro.yaml's top-level
-  // `temperature:`. Routed through the shared helper so the `!= null` guard —
-  // the one that keeps `--temperature 0` from being dropped as falsy — has a
-  // single definition rather than a copy per surface.
-  applyTemperatureOverride(config, opts.temperature);
-  if (opts.cache) {
-    config.cache.enabled = true;
-  }
-  if (opts.tools) {
-    config.toolsLevel = opts.tools;
-  }
+  // Load config & apply global settings + CLI overrides (CLI > settings.json > mikro.yaml > defaults)
+  const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings, {
+    model: opts.model,
+    thinking: opts.thinking,
+    temperature: opts.temperature,
+    cache: opts.cache,
+    tools: opts.tools,
+    maxCost: opts.maxCost,
+    maxTokens: opts.maxTokens,
+    maxDepth: opts.maxDepth,
+  });
 
   // Warn about future flags
   const futureWarnings = checkFutureFlags(config.gemini);
   for (const w of futureWarnings) {
     console.error(`mikro: ${w}`);
-  }
-
-  if (opts.maxCost !== null) {
-    config.budget.maxCost = opts.maxCost;
-  }
-  if (opts.maxTokens !== null) {
-    config.budget.maxTokens = opts.maxTokens;
-  }
-  if (opts.maxDepth !== null) {
-    config.budget.maxDepth = opts.maxDepth;
   }
 
   // Set up logger
@@ -525,8 +525,11 @@ async function runQuery(opts: CliOptions): Promise<void> {
     outputResult(result, opts.output);
   }
 
-  // Save session (unless --no-session)
-  if (!opts.noSession) {
+  const isTimeout =
+    result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
+
+  // Save session (unless --no-session or timed out)
+  if (!opts.noSession && !isTimeout) {
     try {
       const { saveSession } = await import("./session.js");
       await saveSession({
@@ -552,8 +555,8 @@ async function runQuery(opts: CliOptions): Promise<void> {
     }
   }
 
-  // Exit with non-zero code on empty response abort (issue #14)
-  if (result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT) {
+  // Exit with non-zero code on empty response abort or timeout
+  if (result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT || isTimeout) {
     process.exit(1);
   }
 }
@@ -573,15 +576,17 @@ async function runCache(opts: CliOptions): Promise<void> {
     process.exit(1);
   }
 
-  // Load config
+  // Load config & apply global settings + CLI overrides
   const configDir = process.cwd();
-  const config = await loadConfig(configDir);
-  applySettingsModelOverrides(config);
-
-  // Apply CLI overrides
-  if (opts.tools) {
-    config.toolsLevel = opts.tools;
-  }
+  const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings, {
+    model: opts.model,
+    thinking: opts.thinking,
+    temperature: opts.temperature,
+    tools: opts.tools,
+    maxCost: opts.maxCost,
+    maxTokens: opts.maxTokens,
+    maxDepth: opts.maxDepth,
+  });
 
   const provider = config.model.provider;
   const model = config.model.model;
@@ -630,17 +635,34 @@ async function runCache(opts: CliOptions): Promise<void> {
   config.cache.enabled = true;
   signalCliReady();
 
+  let timedOut = false;
+  let llmCalls = 0;
   try {
-    await rlmLoop("warmup", context, config, {
+    const result = await rlmLoop("warmup", context, config, {
       maxIterations: 1,
       timeout: opts.timeout,
       verbose: opts.verbose,
       output: "text",
       cache: true,
     });
-  } catch {
-    // Warmup may produce a minimal/empty result — that's OK
-    // The goal is just to prime the provider's cache
+    timedOut = result.answer === TIMEOUT_ANSWER || result.budgetHit === TIMEOUT_BUDGET_HIT;
+    llmCalls = result.usage.llmCalls;
+  } catch (err: unknown) {
+    if (!isTolerableWarmupError(err)) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`mikro: cache warmup failed: ${msg}`);
+      process.exit(1);
+    }
+    llmCalls = err.usage!.llmCalls;
+  }
+
+  if (timedOut || llmCalls === 0) {
+    console.error(
+      timedOut
+        ? "mikro: cache warmup timed out before completion"
+        : "mikro: cache warmup failed: no LLM call succeeded"
+    );
+    process.exit(1);
   }
 
   console.error("mikro: cache warmup complete");
@@ -658,26 +680,28 @@ async function runBatchCommand(opts: CliOptions): Promise<void> {
     process.exit(1);
   }
 
+  if (opts.batchApi) {
+    throw Object.assign(
+      new Error(
+        "mikro batch: --batch-api (Gemini Batch API) is not implemented; standard execution declined to prevent full-price interactive billing."
+      ),
+      { exitCode: 2 }
+    );
+  }
+
   const configDir = process.cwd();
 
-  // Load config
-  const config = await loadConfig(configDir);
-  applySettingsModelOverrides(config);
-
-  // Apply CLI overrides to config
-  config.cache.enabled = true; // batch always uses cache
-  if (opts.tools) {
-    config.toolsLevel = opts.tools;
-  }
-  if (opts.maxCost !== null) {
-    config.budget.maxCost = opts.maxCost;
-  }
-  if (opts.maxTokens !== null) {
-    config.budget.maxTokens = opts.maxTokens;
-  }
-  if (opts.maxDepth !== null) {
-    config.budget.maxDepth = opts.maxDepth;
-  }
+  // Load config & apply global settings + CLI overrides
+  const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings, {
+    model: opts.model,
+    thinking: opts.thinking,
+    temperature: opts.temperature,
+    cache: true,
+    tools: opts.tools,
+    maxCost: opts.maxCost,
+    maxTokens: opts.maxTokens,
+    maxDepth: opts.maxDepth,
+  });
 
   // Load context if provided
   let context = null;
@@ -723,15 +747,19 @@ async function runBatchCommand(opts: CliOptions): Promise<void> {
   }
 
   signalCliReady();
-  await runBatch(resolve(opts.batchFile), context, config, {
+  const aggregate = await runBatch(resolve(opts.batchFile), context, config, {
     maxIterations: opts.maxIterations,
     timeout: opts.timeout,
     verbose: opts.verbose,
     cache: batchCache,
     storageMode: batchStorageMode,
-    maxCost: opts.maxCost ?? undefined,
+    maxCost: config.budget.maxCost ?? undefined,
     parallel: opts.parallel,
+    batchApi: opts.batchApi,
   });
+  if (aggregate.failed > 0 || aggregate.timed_out > 0) {
+    process.exit(1);
+  }
 }
 
 const CONFIG_HELP = `mikro config — manage global settings
@@ -764,8 +792,15 @@ async function runConfig(args: string[]): Promise<void> {
         console.error("Usage: mikro config set <key> <value>");
         process.exit(1);
       }
+      let parsed: unknown;
+      try {
+        parsed = parseAndValidateSetting(key, value);
+      } catch (err: unknown) {
+        console.error(err instanceof Error ? err.message : String(err));
+        process.exit(1);
+      }
       const settings = await loadSettings();
-      settings[key] = parseSettingValue(value);
+      settings[key] = parsed;
       await saveSettings(settings);
       console.log(`Set ${key} = ${formatValue(key, settings[key])}`);
       break;
@@ -827,10 +862,15 @@ async function runConfig(args: string[]): Promise<void> {
 async function runBenchmarkCommand(opts: CliOptions, args: string[]): Promise<void> {
   const mode = args[0];
   const configDir = process.cwd();
-  const config = await loadConfig(configDir);
-  applySettingsModelOverrides(config);
-
-  if (opts.tools) config.toolsLevel = opts.tools;
+  const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings, {
+    model: opts.model,
+    thinking: opts.thinking,
+    temperature: opts.temperature,
+    tools: opts.tools,
+    maxCost: opts.maxCost,
+    maxTokens: opts.maxTokens,
+    maxDepth: opts.maxDepth,
+  });
 
   if (mode === "cost") {
     const { runCostBenchmark, formatBenchmarkTable, saveBenchmarkResults } = await import("./benchmark.js");
@@ -877,8 +917,7 @@ async function runDoctor(): Promise<void> {
 
   // Load config from cwd (falls back to defaults if no .mikro/mikro.yaml)
   const configDir = process.cwd();
-  const config = await loadConfig(configDir);
-  applySettingsModelOverrides(config);
+  const config = applyGlobalSettings(await loadConfig(configDir), _globalSettings);
 
   // Settings file presence
   const settingsPath = getSettingsPath();
