@@ -143,6 +143,14 @@ export interface RLMOptions {
   cache: boolean;
   /** When true, route context through pgserve storage instead of REPL variable. */
   storageMode?: boolean;
+  /**
+   * Pre-started, pre-ingested PgStorage owned by an outer coordinator (e.g. runBatch).
+   * When set with `storageMode: true`, rlmLoop attaches an isolated non-owning client
+   * instead of spawning pgserve, re-ingesting `records`, or stopping the shared server.
+   */
+  sharedStorage?: PgStorage;
+  /** Pre-ingested record count corresponding to `sharedStorage`. */
+  storageRecordCount?: number;
   logger?: Logger;
   /**
    * Live SDK event bus (Wish B live-tui G2). Optional — pass a
@@ -613,14 +621,23 @@ export async function rlmLoop(
       throw new Error("maxIterations must be a positive integer");
     }
     if (opts.storageMode) {
-      storage = new PgStorage();
-      await storage.start(config.storage);
+      if (opts.sharedStorage) {
+        storage = await opts.sharedStorage.attachClient();
+        if (opts.storageRecordCount !== undefined) {
+          storageRecordCount = opts.storageRecordCount;
+        } else if (context) {
+          storageRecordCount = await storage.count();
+        }
+      } else {
+        storage = new PgStorage();
+        await storage.start(config.storage);
 
-      // Ingest context into Postgres
-      if (context) {
-        storageRecordCount = await storage.ingest(context);
-        if (opts.verbose) {
-          process.stderr.write(`mikro: ingested ${storageRecordCount} records into pgserve storage\n`);
+        // Ingest context into Postgres
+        if (context) {
+          storageRecordCount = await storage.ingest(context);
+          if (opts.verbose) {
+            process.stderr.write(`mikro: ingested ${storageRecordCount} records into pgserve storage\n`);
+          }
         }
       }
 
@@ -687,7 +704,10 @@ export async function rlmLoop(
   } catch (err: unknown) {
     if (timeoutHandle) clearTimeout(timeoutHandle);
     removeCallerAbort?.();
-    if (recorder) recorder.recordError(err instanceof Error ? err.message : String(err));
+    if (recorder) {
+      recorder.recordError(err instanceof Error ? err.message : String(err));
+      await recorder.flush().catch(() => {});
+    }
     if (storage) await storage.stop().catch(() => {});
     emitter.emit(makeEvent<ErrorEvent>("Error", {
       sessionId: selfCorrelationId,
@@ -807,6 +827,7 @@ export async function rlmLoop(
       await langfuse.flush().catch((err) => {
         if (opts.verbose) process.stderr.write(`mikro: Langfuse flush failed: ${err instanceof Error ? err.message : String(err)}\n`);
       });
+      if (recorder) await recorder.flush().catch(() => {});
       if (storage) await storage.stop();
       emitter.emit(makeEvent<EmitDoneEvent>("EmitDone", {
         sessionId: selfCorrelationId,
@@ -1277,6 +1298,7 @@ export async function rlmLoop(
       removeCallerAbort?.();
       if (recorder) recorder.recordError(EMPTY_RESPONSES_BUDGET_HIT);
       await repl.stop();
+      if (recorder) await recorder.flush().catch(() => {});
       if (storage) await storage.stop();
 
       emitter.emit(makeEvent<ErrorEvent>("Error", {
@@ -1322,6 +1344,7 @@ export async function rlmLoop(
     removeCallerAbort?.();
     if (recorder) recorder.recordError(err instanceof Error ? err.message : String(err));
     await repl.stop().catch(() => {});
+    if (recorder) await recorder.flush().catch(() => {});
     if (storage) await storage.stop().catch(() => {});
 
     const aborted = (err instanceof Error && err.name === "AbortError") || abortController.signal.aborted;

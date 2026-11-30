@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { existsSync } from "node:fs";
 import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -9,6 +10,7 @@ import type { BatchOptions } from "../src/batch.js";
 import type { MikroConfig } from "../src/config.js";
 import { parseCustomProviders } from "../src/custom-providers.js";
 import { RLMRunError } from "../src/rlm.js";
+import { PgStorage } from "../src/storage.js";
 
 describe("runBatch", () => {
   it("exports runBatch as a function", () => {
@@ -181,23 +183,45 @@ describe("BatchOptions interface", () => {
 });
 
 async function withBatchServer(
-  onRequest: (index: number) => {
-    text: string;
-    usage?: {
-      prompt_tokens: number;
-      completion_tokens: number;
-      total_tokens: number;
-      prompt_tokens_details?: { cached_tokens: number };
-    };
-  }
+  onRequest: (
+    index: number,
+    body: string
+  ) =>
+    | {
+        text: string;
+        status?: number;
+        usage?: {
+          prompt_tokens: number;
+          completion_tokens: number;
+          total_tokens: number;
+          prompt_tokens_details?: { cached_tokens: number };
+        };
+      }
+    | Promise<{
+        text: string;
+        status?: number;
+        usage?: {
+          prompt_tokens: number;
+          completion_tokens: number;
+          total_tokens: number;
+          prompt_tokens_details?: { cached_tokens: number };
+        };
+      }>
 ) {
   let requests = 0;
   const server = createServer(async (req, res) => {
-    for await (const _chunk of req) {
-      // drain
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     }
+    const body = Buffer.concat(chunks).toString("utf-8");
     const idx = ++requests;
-    const reply = onRequest(idx);
+    const reply = await onRequest(idx, body);
+    if (reply.status && reply.status >= 400) {
+      res.writeHead(reply.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { message: reply.text } }));
+      return;
+    }
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(
       `data: ${JSON.stringify({
@@ -598,6 +622,214 @@ describe("genie-F3: runBatch fail-closed batchApi, maxCost: 0, parallel, and cac
         outputTokens: 0,
         cost: 0,
       });
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("shares batch-owned persistent PgStorage cleanly across parallel workers without startup/truncate/stop collisions", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-pg-par-"));
+    const dataDir = join(dir, "pgdata");
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Find alpha\nFind beta\nFind gamma\n");
+
+    const context = {
+      type: "string" as const,
+      content: [
+        "alpha record value=101",
+        "beta record value=202",
+        "gamma record value=303",
+        "delta filler line",
+      ].join("\n"),
+      metadata: "4 lines",
+    };
+
+    let activeRequests = 0;
+    let maxConcurrentRequests = 0;
+    const srv = await withBatchServer(async (_idx, body) => {
+      activeRequests++;
+      if (activeRequests > maxConcurrentRequests) maxConcurrentRequests = activeRequests;
+      await new Promise((r) => setTimeout(r, 40));
+      activeRequests--;
+      const term = body.includes("Find alpha")
+        ? "alpha"
+        : body.includes("Find beta")
+          ? "beta"
+          : "gamma";
+      // Stagger worker durations so one worker finishes while siblings are still querying Postgres.
+      const sleepSec = term === "alpha" ? "0.02" : term === "beta" ? "0.25" : "0.4";
+      return {
+        text: [
+          "```repl",
+          "import json, time",
+          "c1 = pg_count()",
+          `hits = json.loads(pg_search(${JSON.stringify(term)}))`,
+          `time.sleep(${sleepSec})`,
+          'rows = json.loads(pg_query("SELECT COUNT(*)::int AS cnt FROM records"))',
+          'c2 = rows[0]["cnt"]',
+          `answer = f"${term}:{c1}:{c2}:{hits[0]['content']}"`,
+          'FINAL_VAR("answer")',
+          "```",
+        ].join("\n"),
+      };
+    });
+
+    const config: MikroConfig = {
+      ...srv.config,
+      storage: {
+        ...srv.config.storage,
+        enabled: "always",
+        mode: "persistent",
+        dataDir,
+        port: 0,
+      },
+    };
+
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      const aggregate = await runBatch(qFile, context, config, {
+        maxIterations: 2,
+        timeout: 30_000,
+        parallel: 3,
+        cache: false,
+        storageMode: true,
+      });
+
+      assert.ok(
+        maxConcurrentRequests >= 2,
+        `expected real concurrent execution under storageMode + parallel: 3, got maxConcurrentRequests=${maxConcurrentRequests}`
+      );
+      assert.equal(aggregate.total_questions, 3);
+      assert.equal(aggregate.completed, 3, `expected all 3 parallel storage questions to complete; logs=${JSON.stringify(logs)}`);
+      assert.equal(aggregate.failed, 0);
+      assert.equal(aggregate.timed_out, 0);
+
+      assert.equal(logs.length, 4);
+      const items = logs.slice(0, 3).map((l) => JSON.parse(l) as Record<string, unknown>);
+      assert.deepEqual(
+        items.map((i) => ({ question: i.question, status: i.status, answer: i.answer })),
+        [
+          { question: "Find alpha", status: "completed", answer: "alpha:4:4:alpha record value=101" },
+          { question: "Find beta", status: "completed", answer: "beta:4:4:beta record value=202" },
+          { question: "Find gamma", status: "completed", answer: "gamma:4:4:gamma record value=303" },
+        ]
+      );
+
+      // Batch-owned server must be stopped and sidecar cleaned up after all workers finish.
+      assert.equal(existsSync(join(dataDir, ".mikro-server.json")), false);
+
+      // All 3 worker sessions must be persisted cleanly in persistent storage.
+      const verifyStorage = new PgStorage();
+      try {
+        await verifyStorage.start(config.storage);
+        const sessions = await verifyStorage.query(
+          "SELECT query, status FROM mikro_sessions ORDER BY query"
+        ) as Array<{ query: string; status: string }>;
+        assert.deepEqual(sessions, [
+          { query: "Find alpha", status: "completed" },
+          { query: "Find beta", status: "completed" },
+          { query: "Find gamma", status: "completed" },
+        ]);
+      } finally {
+        await verifyStorage.stop();
+      }
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps shared persistent PgStorage alive for sibling workers when one parallel worker fails", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-pg-err-"));
+    const dataDir = join(dir, "pgdata");
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Find alpha\nFind beta\nFind gamma\n");
+
+    const context = {
+      type: "string" as const,
+      content: [
+        "alpha record value=101",
+        "beta record value=202",
+        "gamma record value=303",
+      ].join("\n"),
+      metadata: "3 lines",
+    };
+
+    const srv = await withBatchServer((_idx, body) => {
+      if (body.includes("Find beta")) {
+        return { status: 500, text: "simulated upstream 500" };
+      }
+      const term = body.includes("Find alpha") ? "alpha" : "gamma";
+      return {
+        text: [
+          "```repl",
+          "import json, time",
+          "time.sleep(0.25)",
+          `hits = json.loads(pg_search(${JSON.stringify(term)}))`,
+          `answer = f"${term}:{pg_count()}:{hits[0]['content']}"`,
+          'FINAL_VAR("answer")',
+          "```",
+        ].join("\n"),
+      };
+    });
+
+    const config: MikroConfig = {
+      ...srv.config,
+      storage: {
+        ...srv.config.storage,
+        enabled: "always",
+        mode: "persistent",
+        dataDir,
+        port: 0,
+      },
+    };
+
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      const aggregate = await runBatch(qFile, context, config, {
+        maxIterations: 2,
+        timeout: 30_000,
+        parallel: 3,
+        cache: false,
+        storageMode: true,
+      });
+
+      assert.equal(aggregate.total_questions, 3);
+      assert.equal(aggregate.completed, 2);
+      assert.equal(aggregate.failed, 1);
+      assert.equal(aggregate.timed_out, 0);
+
+      const items = logs.slice(0, 3).map((l) => JSON.parse(l) as Record<string, unknown>);
+      assert.equal(items[0].status, "completed");
+      assert.equal(items[0].answer, "alpha:3:alpha record value=101");
+      assert.equal(items[1].status, "failed");
+      assert.equal(items[1].failed, true);
+      assert.equal(items[2].status, "completed");
+      assert.equal(items[2].answer, "gamma:3:gamma record value=303");
+
+      assert.equal(existsSync(join(dataDir, ".mikro-server.json")), false);
+
+      const verifyStorage = new PgStorage();
+      try {
+        await verifyStorage.start(config.storage);
+        const sessions = await verifyStorage.query(
+          "SELECT query, status FROM mikro_sessions ORDER BY query"
+        ) as Array<{ query: string; status: string }>;
+        assert.deepEqual(sessions, [
+          { query: "Find alpha", status: "completed" },
+          { query: "Find beta", status: "failed" },
+          { query: "Find gamma", status: "completed" },
+        ]);
+      } finally {
+        await verifyStorage.stop();
+      }
     } finally {
       console.log = origLog;
       await srv.close();

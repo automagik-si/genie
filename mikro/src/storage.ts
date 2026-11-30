@@ -173,6 +173,24 @@ export class PgStorage {
   }
 
   /**
+   * Open an independent, non-owning PgStorage handle connected to this
+   * running pgserve instance. Each handle owns its own pg.Client so concurrent
+   * workers can run read-only transactions and observability writes in parallel
+   * without sharing a client or stopping the owner's pgserve process on `stop()`.
+   */
+  async attachClient(): Promise<PgStorage> {
+    if (!this.client || this.port <= 0) {
+      throw new Error("PgStorage not started");
+    }
+    const handle = new PgStorage();
+    const connected = await handle.tryConnectAt(this.port);
+    if (!connected) {
+      throw new Error(`Failed to attach client to pgserve on port ${this.port}`);
+    }
+    return handle;
+  }
+
+  /**
    * Start pgserve and connect to it. For persistent-mode dataDirs where
    * another PgStorage instance already spawned pgserve (discovered via
    * `.mikro-server.json` sidecar), we attach as a second client instead of
@@ -580,6 +598,7 @@ export class PgStorage {
     }
 
     this.process = null;
+    this.port = 0;
     this.attached = false;
     this.stopping = false;
   }

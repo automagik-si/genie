@@ -17,6 +17,7 @@ import {
 } from "./rlm.js";
 import type { MikroConfig } from "./config.js";
 import type { LoadedContext } from "./context.js";
+import { PgStorage } from "./storage.js";
 
 export interface BatchResult {
   question: string;
@@ -135,96 +136,127 @@ export async function runBatch(
     }
   };
 
-  const workerCount = Math.min(concurrency, questions.length);
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (true) {
-      if (budgetStopped || (hasMaxCost && totalCost >= options.maxCost!)) {
-        if (!budgetStopped && hasMaxCost && totalCost >= options.maxCost!) {
-          budgetStopped = true;
-          console.error(
-            `mikro batch: budget exceeded ($${totalCost.toFixed(4)} >= $${options.maxCost!.toFixed(4)}), stopping after ${completed}/${questions.length} questions`
+  // When storage mode is enabled, start and ingest a single batch-owned PgStorage
+  // before spawning workers so concurrent questions share one pgserve server and
+  // one ingested `records` table while each loop attaches its own pg.Client.
+  const willExecute = !(hasMaxCost && totalCost >= options.maxCost!);
+  let ownedStorage: PgStorage | undefined;
+  let sharedStorage: PgStorage | undefined = options.sharedStorage;
+  let sharedStorageRecordCount: number | undefined = options.storageRecordCount;
+
+  try {
+    if (useStorage && !sharedStorage && !options.loop && willExecute) {
+      ownedStorage = new PgStorage();
+      await ownedStorage.start(config.storage);
+      if (context) {
+        sharedStorageRecordCount = await ownedStorage.ingest(context);
+        if (options.verbose) {
+          process.stderr.write(
+            `mikro batch: ingested ${sharedStorageRecordCount} records into shared pgserve storage\n`
           );
         }
-        break;
       }
-
-      const idx = nextIndex++;
-      if (idx >= questions.length) break;
-
-      const question = questions[idx];
-      try {
-        const result = await loopFn(question, context, config, {
-          maxIterations: options.maxIterations ?? 30,
-          timeout: options.timeout ?? 300_000,
-          verbose: options.verbose ?? false,
-          output: "text",
-          cache: useCache,
-          storageMode: useStorage,
-        });
-
-        const timedOut =
-          result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
-        const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
-
-        totalCost += result.usage.totalCost;
-        totalCacheReadTokens += result.usage.cacheReadTokens;
-        if (timedOut) timedOutCount++;
-        if (failed) failedCount++;
-        else completed++;
-
-        slots[idx] = {
-          question,
-          answer: result.answer,
-          status: timedOut ? "timed_out" : failed ? "failed" : "completed",
-          ...(failed ? { failed: true } : {}),
-          ...(timedOut ? { timed_out: true } : {}),
-          stats: {
-            iterations: result.iterations,
-            inputTokens: result.usage.inputTokens,
-            outputTokens: result.usage.outputTokens,
-            cost: result.usage.totalCost,
-          },
-        };
-      } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : String(err);
-        const runErr = err instanceof RLMRunError ? err : null;
-        const timedOut = runErr?.budgetHit === TIMEOUT_BUDGET_HIT;
-        const errUsage = runErr?.usage;
-        if (errUsage) {
-          totalCost += errUsage.totalCost;
-          totalCacheReadTokens += errUsage.cacheReadTokens;
-        }
-        if (timedOut) timedOutCount++;
-        failedCount++;
-
-        slots[idx] = {
-          question,
-          answer: message,
-          status: timedOut ? "timed_out" : "failed",
-          failed: true,
-          ...(timedOut ? { timed_out: true } : {}),
-          error: message,
-          stats: errUsage
-            ? {
-                iterations: runErr!.iterations,
-                inputTokens: errUsage.inputTokens,
-                outputTokens: errUsage.outputTokens,
-                cost: errUsage.totalCost,
-              }
-            : {
-                iterations: runErr?.iterations ?? 0,
-                inputTokens: 0,
-                outputTokens: 0,
-                cost: 0,
-              },
-        };
-      }
-
-      flushReady();
+      sharedStorage = ownedStorage;
     }
-  });
 
-  await Promise.all(workers);
+    const workerCount = Math.min(concurrency, questions.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (true) {
+        if (budgetStopped || (hasMaxCost && totalCost >= options.maxCost!)) {
+          if (!budgetStopped && hasMaxCost && totalCost >= options.maxCost!) {
+            budgetStopped = true;
+            console.error(
+              `mikro batch: budget exceeded ($${totalCost.toFixed(4)} >= $${options.maxCost!.toFixed(4)}), stopping after ${completed}/${questions.length} questions`
+            );
+          }
+          break;
+        }
+
+        const idx = nextIndex++;
+        if (idx >= questions.length) break;
+
+        const question = questions[idx];
+        try {
+          const result = await loopFn(question, context, config, {
+            maxIterations: options.maxIterations ?? 30,
+            timeout: options.timeout ?? 300_000,
+            verbose: options.verbose ?? false,
+            output: "text",
+            cache: useCache,
+            storageMode: useStorage,
+            ...(sharedStorage
+              ? { sharedStorage, storageRecordCount: sharedStorageRecordCount }
+              : {}),
+          });
+
+          const timedOut =
+            result.budgetHit === TIMEOUT_BUDGET_HIT || result.answer === TIMEOUT_ANSWER;
+          const failed = timedOut || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT;
+
+          totalCost += result.usage.totalCost;
+          totalCacheReadTokens += result.usage.cacheReadTokens;
+          if (timedOut) timedOutCount++;
+          if (failed) failedCount++;
+          else completed++;
+
+          slots[idx] = {
+            question,
+            answer: result.answer,
+            status: timedOut ? "timed_out" : failed ? "failed" : "completed",
+            ...(failed ? { failed: true } : {}),
+            ...(timedOut ? { timed_out: true } : {}),
+            stats: {
+              iterations: result.iterations,
+              inputTokens: result.usage.inputTokens,
+              outputTokens: result.usage.outputTokens,
+              cost: result.usage.totalCost,
+            },
+          };
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : String(err);
+          const runErr = err instanceof RLMRunError ? err : null;
+          const timedOut = runErr?.budgetHit === TIMEOUT_BUDGET_HIT;
+          const errUsage = runErr?.usage;
+          if (errUsage) {
+            totalCost += errUsage.totalCost;
+            totalCacheReadTokens += errUsage.cacheReadTokens;
+          }
+          if (timedOut) timedOutCount++;
+          failedCount++;
+
+          slots[idx] = {
+            question,
+            answer: message,
+            status: timedOut ? "timed_out" : "failed",
+            failed: true,
+            ...(timedOut ? { timed_out: true } : {}),
+            error: message,
+            stats: errUsage
+              ? {
+                  iterations: runErr!.iterations,
+                  inputTokens: errUsage.inputTokens,
+                  outputTokens: errUsage.outputTokens,
+                  cost: errUsage.totalCost,
+                }
+              : {
+                  iterations: runErr?.iterations ?? 0,
+                  inputTokens: 0,
+                  outputTokens: 0,
+                  cost: 0,
+                },
+          };
+        }
+
+        flushReady();
+      }
+    });
+
+    await Promise.all(workers);
+  } finally {
+    if (ownedStorage) {
+      await ownedStorage.stop().catch(() => {});
+    }
+  }
 
   // Flush any remaining populated slots after budget stop leaves earlier/later indices skipped
   while (flushCursor < questions.length) {

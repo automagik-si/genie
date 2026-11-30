@@ -433,13 +433,24 @@ export async function rlmLoop(query, context, config, options = {}) {
             throw new Error("maxIterations must be a positive integer");
         }
         if (opts.storageMode) {
-            storage = new PgStorage();
-            await storage.start(config.storage);
-            // Ingest context into Postgres
-            if (context) {
-                storageRecordCount = await storage.ingest(context);
-                if (opts.verbose) {
-                    process.stderr.write(`mikro: ingested ${storageRecordCount} records into pgserve storage\n`);
+            if (opts.sharedStorage) {
+                storage = await opts.sharedStorage.attachClient();
+                if (opts.storageRecordCount !== undefined) {
+                    storageRecordCount = opts.storageRecordCount;
+                }
+                else if (context) {
+                    storageRecordCount = await storage.count();
+                }
+            }
+            else {
+                storage = new PgStorage();
+                await storage.start(config.storage);
+                // Ingest context into Postgres
+                if (context) {
+                    storageRecordCount = await storage.ingest(context);
+                    if (opts.verbose) {
+                        process.stderr.write(`mikro: ingested ${storageRecordCount} records into pgserve storage\n`);
+                    }
                 }
             }
             // Set up observability recorder
@@ -496,8 +507,10 @@ export async function rlmLoop(query, context, config, options = {}) {
         if (timeoutHandle)
             clearTimeout(timeoutHandle);
         removeCallerAbort?.();
-        if (recorder)
+        if (recorder) {
             recorder.recordError(err instanceof Error ? err.message : String(err));
+            await recorder.flush().catch(() => { });
+        }
         if (storage)
             await storage.stop().catch(() => { });
         emitter.emit(makeEvent("Error", {
@@ -598,6 +611,8 @@ export async function rlmLoop(query, context, config, options = {}) {
                 if (opts.verbose)
                     process.stderr.write(`mikro: Langfuse flush failed: ${err instanceof Error ? err.message : String(err)}\n`);
             });
+            if (recorder)
+                await recorder.flush().catch(() => { });
             if (storage)
                 await storage.stop();
             emitter.emit(makeEvent("EmitDone", {
@@ -1023,6 +1038,8 @@ export async function rlmLoop(query, context, config, options = {}) {
             if (recorder)
                 recorder.recordError(EMPTY_RESPONSES_BUDGET_HIT);
             await repl.stop();
+            if (recorder)
+                await recorder.flush().catch(() => { });
             if (storage)
                 await storage.stop();
             emitter.emit(makeEvent("Error", {
@@ -1054,6 +1071,8 @@ export async function rlmLoop(query, context, config, options = {}) {
         if (recorder)
             recorder.recordError(err instanceof Error ? err.message : String(err));
         await repl.stop().catch(() => { });
+        if (recorder)
+            await recorder.flush().catch(() => { });
         if (storage)
             await storage.stop().catch(() => { });
         const aborted = (err instanceof Error && err.name === "AbortError") || abortController.signal.aborted;

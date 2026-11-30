@@ -10,6 +10,7 @@
  */
 import type { MikroConfig, ValidateConfig } from "./config.js";
 import type { LoadedContext } from "./context.js";
+import { PgStorage } from "./storage.js";
 import { type ChatMessage, type UsageStats } from "./llm.js";
 import { type RLMResult } from "./output.js";
 import type { Logger } from "./logger.js";
@@ -49,6 +50,14 @@ export interface RLMOptions {
     cache: boolean;
     /** When true, route context through pgserve storage instead of REPL variable. */
     storageMode?: boolean;
+    /**
+     * Pre-started, pre-ingested PgStorage owned by an outer coordinator (e.g. runBatch).
+     * When set with `storageMode: true`, rlmLoop attaches an isolated non-owning client
+     * instead of spawning pgserve, re-ingesting `records`, or stopping the shared server.
+     */
+    sharedStorage?: PgStorage;
+    /** Pre-ingested record count corresponding to `sharedStorage`. */
+    storageRecordCount?: number;
     logger?: Logger;
     /**
      * Live SDK event bus (Wish B live-tui G2). Optional — pass a
