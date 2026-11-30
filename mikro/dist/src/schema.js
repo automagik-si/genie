@@ -167,7 +167,7 @@ export const MIKRO_CLI_SCHEMA = {
             name: "--batch-api",
             type: "boolean",
             default: false,
-            description: "Reserved for Gemini Batch API (not yet implemented; exits 2).",
+            description: "Use Gemini Batch API for batch runs where available.",
             appliesTo: ["batch"],
         },
         {
