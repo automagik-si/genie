@@ -928,16 +928,19 @@ export function install(rt) {
   // returned) and is saved then.
   //
   // A v1 scoped record has no start commits, so its given branch's "before" is read from the
-  // project before the fetch-back. That reading is kept per record and turn end until a save
-  // writes the outcome: a replay of the same end after a refused save uses it, since the first
-  // fetch-back already moved the project's branch, and reading again would see no move.
+  // project before the first fetch-back. That reading is the recorded intention, kept per
+  // record (not per turn end) until a save writes an outcome: any later end after a refused
+  // save, the same one or another turn, compares against it, since the first fetch-back
+  // already moved the project's branch and reading again would see no move. It lives in this
+  // process's memory only: a host that restarts before a save writes reads it again (README).
   const firstBefore = new Map();
   async function classify(entry, outcome, end) {
     const evidence = copyOf(entry.evidence) ?? newEvidence();
-    const endId = end === undefined ? 'no-end' : `${end.turn}/${end.seq}`;
     let observed = firstBefore.get(keyOf(entry));
-    if (observed?.end !== endId) observed = { end: endId, before: {} };
-    firstBefore.set(keyOf(entry), observed);
+    if (observed === undefined) {
+      observed = { before: {} };
+      firstBefore.set(keyOf(entry), observed);
+    }
     const g = gitRunner({ note: (command) => noteCommand(evidence, command), wrap: rt.genieConfig?.git });
     const { repo, folder, branch } = entry;
     const remote = typeof entry.binding?.remote === 'string' ? entry.binding.remote : null;
