@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -23,7 +24,7 @@ import {
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { format } from 'node:util';
 import { gitIn, grant, savedWishes } from './team.js';
 import { commit, host, scratch } from './wish-fixture.js';
@@ -1558,6 +1559,70 @@ const CASE = {
         o.set('replay.classify-git-calls', classified.length);
       }),
     );
+    await t.test('h: a v1 scoped wish (no starts) whose save was refused keeps its first “before” for the replay', (st) =>
+      runCase(st, 'C20.h', async (o) => {
+        const root = variantRoot('h');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const base = gitIn(f.PROJECT, 'rev-parse', 'HEAD');
+        o.label('BASE', base);
+        // A copy as a v1 grant made it: given branch feature, no starts, no state, no evidence.
+        const folder = join(root, 'wishes', basename(f.PROJECT), 'old');
+        mkdirSync(dirname(folder), { recursive: true });
+        gitIn(root, 'clone', '-q', '--local', f.PROJECT, folder);
+        gitIn(folder, 'switch', '-q', '-c', 'wish/old');
+        gitIn(folder, 'branch', 'feature', 'origin/feature');
+        gitIn(folder, 'switch', '-q', 'feature');
+        commit(folder, 'feature work', 'feat.txt');
+        gitIn(folder, 'switch', '-q', 'wish/old');
+        const tip = refAt(folder, 'refs/heads/feature');
+        o.label('TIP', tip);
+        o.set('project.feature-before', refAt(f.PROJECT, 'refs/heads/feature'));
+        const v1 = {
+          slug: 'old',
+          title: 'Old',
+          branch: 'wish/old',
+          branches: ['feature'],
+          folder,
+          repo: f.PROJECT,
+          base,
+          sessionId: 'session-old',
+          botId: 'g',
+          at: 1,
+        };
+        const home = join(root, 'home');
+        mkdirSync(home, { recursive: true });
+        writeFileSync(join(home, 'genie.json'), JSON.stringify({ genieCreated: true, wishes: [v1] }));
+        const h = open(f.PROJECT, undefined, { config: { lockWaitMs: 300 } }, root);
+        await h.rt.genieReady;
+        const history = historyFile(h);
+        const lock = `${history}.lock`;
+        // Another live process holds the lock past this host's wait.
+        const holder = child('hold', lock, '2000', history);
+        o.set('holder.held', (await holder.next()) === 'held');
+        const end = h.turnEnd(v1.sessionId);
+        await quiesce(h);
+        o.raw('first.refusal', warningSentences(o, h));
+        // The first classification brought feature back before its save was refused.
+        o.set('first.project.feature', refAt(f.PROJECT, 'refs/heads/feature'));
+        o.set('first.disk.state', recordOf(h, 'old')?.state);
+        o.set('holder.exit', await holder.exited);
+        // The same end again, in the same process: no restart, no later grant.
+        h.warnings.length = 0;
+        h.emit(v1.sessionId, end);
+        await quiesce(h);
+        const disk = recordOf(h, 'old');
+        const given = disk?.evidence?.given?.feature;
+        o.set('replay.disk.state', disk?.state);
+        o.set('replay.disk.checkpoint', checkpointOf(disk));
+        o.set('replay.disk.given.feature.start', given?.start);
+        o.set('replay.disk.given.feature.head', given?.head);
+        o.set('replay.disk.given.feature.moved', given?.moved);
+        o.set('replay.disk.given.feature.returned', given?.returned);
+        o.set('replay.disk.error', disk?.error);
+        o.set('replay.project.feature', refAt(f.PROJECT, 'refs/heads/feature'));
+        o.raw('replay.refusal', warningSentences(o, h));
+      }),
+    );
   },
 };
 
@@ -1769,6 +1834,66 @@ test('sentence copy-only-root: the remote’s own refusal of the root, seen by t
   assert.ok(h.seam.calls.includes('back-probe-fetch'), 'the probe ran');
   assert.equal(ended.state, 'copy-only');
   assert.equal(sentenceOf(o, ended.error), 'copy-only-root', o.norm(ended.error));
+});
+
+test('the probe folder is removed best effort: one that cannot be leaves a local warning, and the outcome is the same', async () => {
+  const o = observer('sentence.copy-only-root-probe-left');
+  const f = o.fx('remote-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'Probe left');
+  fixture('advance.sh', join(dir, 'fx'));
+  fixture('advance.sh', join(dir, 'fx'));
+  o.fx('agent-own-shallow.sh', entry.folder, f.UPSTREAM_URL);
+  gitIn(f.UPSTREAM, 'update-ref', 'refs/heads/dev', f.BASE);
+  gitIn(f.UPSTREAM, 'reflog', 'expire', '--expire=now', '--all');
+  gitIn(f.UPSTREAM, 'gc', '-q', '--prune=now');
+  // Once the probe has fetched, its folder can no longer be emptied: its removal fails.
+  const probes = [];
+  h.seam.hook = async (call, next) => {
+    const result = await next();
+    if (call.step === 'back-probe-fetch') {
+      chmodSync(call.cwd, 0o500);
+      probes.push(call.cwd);
+    }
+    return result;
+  };
+  const ended = await turnEnd(h, entry);
+  h.seam.hook = undefined;
+  for (const probe of probes) chmodSync(probe, 0o700);
+  assert.equal(probes.length, 1, 'the probe ran');
+  assert.equal(existsSync(probes[0]), true, 'its folder was left');
+  assert.equal(ended.state, 'copy-only');
+  assert.equal(sentenceOf(o, ended.error), 'copy-only-root', o.norm(ended.error));
+  const warned = h.warnings.filter((w) => w.includes(probes[0]));
+  assert.equal(warned.length, 1, h.warnings.join('\n'));
+  assert.match(warned[0], /^genie: a probe folder was not removed: /);
+  rmSync(probes[0], { recursive: true, force: true });
+});
+
+test('lock format 2: the 089672f reader, and this one for format 1, cannot check a lock of the other format', async (t) => {
+  const OLD = '089672f';
+  const top = gitIn(import.meta.dirname, 'rev-parse', '--show-toplevel');
+  if (tryGit(top, 'cat-file', '-e', `${OLD}^{commit}`) === null) {
+    t.skip(`${OLD} is not in this clone`);
+    return;
+  }
+  // 089672f's reader, as that build ran it (history-lock.js imports only refusals.js).
+  const old = join(dir, `reader-${OLD}`);
+  mkdirSync(old, { recursive: true });
+  writeFileSync(join(old, 'package.json'), '{"type":"module"}\n');
+  for (const name of ['history-lock.js', 'refusals.js'])
+    writeFileSync(join(old, name), gitIn(top, 'show', `${OLD}:plugins/genie-dsh/src/host/${name}`));
+  const oldReader = await import(pathToFileURL(join(old, 'history-lock.js')).href);
+  const { lockOf, writerOf } = await import('../src/host/history-lock.js');
+  // The lock this build writes, naming a pid that is dead here.
+  const dead = JSON.parse(execFileSync(process.execPath, ['--import', RESOLVE, CHILD, 'lockinfo'], { encoding: 'utf8' }));
+  assert.equal(alive(dead.pid), false);
+  const written = { ...lockOf('new-format'), pid: dead.pid };
+  const asFormat1 = JSON.stringify({ ...written, v: 1 });
+  assert.equal(oldReader.writerOf(asFormat1), 'dead', 'control: the old reader proves this pid dead in a format-1 lock');
+  assert.equal(oldReader.writerOf(JSON.stringify(written)), 'unknown', 'the old reader cannot check a lock this build writes');
+  assert.equal(writerOf(JSON.stringify(written)), 'dead', 'this build proves its own format dead');
+  assert.equal(writerOf(asFormat1), 'unknown', 'this build never takes a format-1 lock, which names no namespace it trusts');
 });
 
 test('sentence missing-object-side-unknown: a missing object the probe cannot attribute', async () => {
