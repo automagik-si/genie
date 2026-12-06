@@ -1,0 +1,342 @@
+# genie-v7-copy-isolation phase A: GREEN run of tests/copy-isolation against the fix
+tested SHA: 03ad576a5baf902072f2d8f85bce60b31734c90d (branch wish/genie-v7-copy-isolation, clean work tree: yes)
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md = rfc 5cb2debec (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 600 node --import ./test/harness-resolve.mjs --test [--test-reporter=spec] test/<file>.test.js (one file at a time)
+src: git diff --stat 96ed73b 03ad576a5baf902072f2d8f85bce60b31734c90d -- plugins/genie-dsh/src
+   plugins/genie-dsh/src/host/genie.js      | 382 ++++++++++++++++++++++++++-----
+   plugins/genie-dsh/src/host/git.js        | 308 ++++++++++++++++++++-----
+   plugins/genie-dsh/src/host/reap-gates.js |  25 +-
+   plugins/genie-dsh/src/host/reap.js       |  11 +
+   plugins/genie-dsh/src/host/refusals.js   |  48 ++++
+   plugins/genie-dsh/src/host/wishes.js     |  23 +-
+   6 files changed, 664 insertions(+), 133 deletions(-)
+versions: node v22.23.1; git version 2.53.0; bun 1.4.3
+date: 2026-12-06T09:34:10-03:00; host: Linux 7.0.0-38-generic
+---- existing genie-dsh test files at this SHA (TAP summary; failing test names)
+cleanup.test.js rc=0 tests 19 pass 19 fail 0 
+copies.test.js rc=0 tests 13 pass 13 fail 0 
+foundations.test.js rc=1 tests 25 pass 24 fail 1 
+    not ok 9 - T3: local dev, else the remote default branch, else local — and the CLI agrees where it can
+genie.test.js rc=0 tests 37 pass 37 fail 0 
+reap.test.js rc=0 tests 54 pass 54 fail 0 
+setup-cleanup.test.js rc=0 tests 6 pass 6 fail 0 
+---- BEFORE (the same files at the tests-only SHA b2d6a89552360d4d600bf18a1768c1a0e02df2ed, src = 96ed73b) vs AFTER (this SHA)
+cleanup.test.js  before: tests 19 pass 19 fail 0 | after: tests 19 pass 19 fail 0 
+copies.test.js  before: tests 13 pass 13 fail 0 | after: tests 13 pass 13 fail 0 
+foundations.test.js  before: tests 25 pass 24 fail 1 | after: tests 25 pass 24 fail 1 
+genie.test.js  before: tests 37 pass 37 fail 0 | after: tests 37 pass 37 fail 0 
+reap.test.js  before: tests 54 pass 54 fail 0 | after: tests 54 pass 54 fail 0 
+setup-cleanup.test.js  before: tests 6 pass 6 fail 0 | after: tests 6 pass 6 fail 0 
+---- isolation.test.js rc=0 (spec reporter, normalized observations per case)
+✔ catalog: cases C1–C20, each run here; every expected row belongs to a case (4.597402ms)
+✔ C1 partial project [common] (501.035603ms)
+ℹ observed (normalized):
+C1	grant.granted	yes
+C1	at-start.history	complete
+C1	copy.ref.wish	@BASE
+C1	record.baseSha	@BASE
+C1	copy.files-identical	yes
+C1	copy.missing-objects	0
+✔ C2 a bad local branch [common] (558.407264ms)
+ℹ observed (normalized):
+C2	grant.granted	yes
+C2	copy.HEAD	@BASE
+C2	store.refs	refs/genie/grants/<id>/base
+✔ C3 project untouched [common] (384.683685ms)
+ℹ observed (normalized):
+C3	grant.granted	yes
+C3	record.baseSha	@TIP
+C3	project.refs	unchanged
+C3	project.HEAD	unchanged
+C3	project.FETCH_HEAD	unchanged
+C3	project.packed-refs	unchanged
+C3	project.config	unchanged
+C3	project.shallow	unchanged
+✔ C4 scoped breadth [common] (424.402738ms)
+ℹ observed (normalized):
+C4	grant.granted	yes
+C4	copy.refs	refs/heads/wish/a refs/heads/<BRANCH> refs/remotes/origin/dev refs/remotes/origin/wish/a
+C4	copy.ref.origin/dev	@BASE
+C4	copy.ref.wish/a	@A_SHA
+C4	copy.ref.origin/wish/a	@A_SHA
+C4	copy.reads.B_SHA	no
+✔ C5 base pinned per grant [common] (747.460624ms)
+ℹ observed (normalized):
+C5	A.granted	yes
+C5	B.granted	yes
+C5	A.baseSha	@BASE
+C5	A.origin/dev	@BASE
+C5	B.baseSha	@TIP
+C5	B.origin/dev	@TIP
+C5	A.pin	refs/genie/grants/<id>/base
+C5	B.pin	refs/genie/grants/<id>/base
+C5	pins.distinct	yes
+C5	store.A.pin	@BASE
+C5	store.B.pin	@TIP
+C5	A.copy-after-sweep	absent
+C5	store.A.pin-after-sweep	<none>
+C5	store.B.pin-after-sweep	@TIP
+✔ C6 legacy store upgrade [common] (525.854962ms)
+ℹ observed (normalized):
+C6	fresh.granted	yes
+C6	fresh.alternates	<HOME>/genie-stores/<STORE_KEY>.git/objects
+C6	fresh.store.refs	refs/genie/grants/<id>/base
+C6	legacy.project.ref	@LEGACY_HEAD
+C6	legacy.state	local-only
+C6	legacy.store.refs	unchanged
+C6	legacy.store.objects	unchanged
+✔ C7 shallow copy, foreign root [common] (463.693959ms)
+ℹ observed (normalized):
+C7	grant.granted	yes
+C7	project.shallow-before	absent
+C7	project.ref.wish	<none>
+C7	record.state	copy-only
+C7	record.error	<BRANCH> is in its copy <FOLDER>, not brought back: it is built on @ROOT, which the project and its remote do not have. Bring it back with git -C <a checkout that has the history> fetch <FOLDER> <BRANCH>:<BRANCH>.
+C7	project.shallow-after	absent
+✔ C8 shallow copy, own remote [common] (569.792086ms)
+ℹ observed (normalized):
+C8	grant.granted	yes
+C8	project.ref.wish	@HEAD
+C8	project.roots-refs	<none>
+C8	project.shallow	absent
+C8	record.state	local-only
+C8	record.error	<none>
+▶ C9 project or remote already shallow [common]
+  ✔ project: a shallow project with a complete remote (467.076914ms)
+  ℹ observed (normalized):
+C9.project	grant.granted	yes
+C9.project	grant.project	unchanged
+C9.project	tasks	1
+C9.project	at-start.history	complete
+C9.project	record.baseSha	@BASE
+C9.project	store.is-shallow	false
+C9.project	copy.is-shallow	false
+C9.project	copy.shallow-file	absent
+C9.project	copy.rev-list-count	3
+C9.project	copy.merge-base-root	@ROOT
+C9.project	copy.log	@BASE @SECOND @ROOT
+C9.project	copy.fsck	clean
+C9.project	project.ref.wish	@HEAD
+C9.project	project.shallow	unchanged
+C9.project	record.state	local-only
+  ✔ upstream: the remote itself is shallow (214.082682ms)
+  ℹ observed (normalized):
+C9.upstream	grant.granted	no
+C9.upstream	tasks	0
+C9.upstream	answer.sentence	base-incomplete
+C9.upstream	grant.project	unchanged
+C9.upstream	copy-folders	<none>
+✔ C9 project or remote already shallow [common] (693.887457ms)
+✔ C10 divergent destination [common] (736.046045ms)
+ℹ observed (normalized):
+C10	plain.granted	yes
+C10	plain.project.ref.wish	@MOVED
+C10	plain.record.state	copy-only
+C10	plain.record.error	<PLAIN_BRANCH> is in its copy <PLAIN_FOLDER>, not brought back: the project's <PLAIN_BRANCH> moved to @MOVED. Bring it back with git -C <a checkout that has the history> fetch <PLAIN_FOLDER> <PLAIN_BRANCH>:<PLAIN_BRANCH>.
+C10	scoped.granted	yes
+C10	scoped.project.ref.feature	@MOVED_FEATURE
+C10	scoped.record.state	copy-only
+C10	scoped.record.error	feature is in its copy <SCOPED_FOLDER>, not brought back: the project's feature moved to @MOVED_FEATURE. Bring it back with git -C <a checkout that has the history> fetch <SCOPED_FOLDER> feature:feature.
+✔ C11 later turn [common] (447.023854ms)
+ℹ observed (normalized):
+C11	grant.granted	yes
+C11	end1.project.ref.wish	@C1
+C11	end2.project.ref.wish	@C2
+C11	end2.record.state	local-only
+C11	end2.evidence.headSha	@C2
+▶ C12 config allowlist [common]
+  ✔ ok: the store fetch gets exactly the allowlisted config (458.785643ms)
+  ℹ observed (normalized):
+C12.ok	grant.granted	yes
+C12.ok	ssh.served	yes
+C12.ok	ssh.env.keys	core.sshcommand credential.helper credential.helper credential.usehttppath credential.username remote.genie-base.url
+C12.ok	ssh.env.remote.genie-base.url	<REMOTE_URL>
+C12.ok	ssh.env.credential.helper	<HELPER1> <HELPER2>
+C12.ok	ssh.env.credential.usehttppath	true
+C12.ok	ssh.env.credential.username	<USERNAME>
+C12.ok	ssh.env.core.sshcommand	<SSH_COMMAND>
+C12.ok	ssh.env.sentinels-other	<none>
+C12.ok	sentinels.copy	<none>
+C12.ok	sentinels.store-config	<none>
+C12.ok	sentinels.genie-json	<none>
+  ✔ fail: a transport failure answers only the fixed sentence (241.253111ms)
+  ℹ observed (normalized):
+C12.fail	transport.emitted	yes
+C12.fail	grant.granted	no
+C12.fail	tasks	0
+C12.fail	answer.sentence	fetch-other
+C12.fail	sentinels.answer	<none>
+C12.fail	sentinels.genie-json	<none>
+C12.fail	errors.unfixed	<none>
+✔ C12 config allowlist [common] (709.771778ms)
+▶ C13 missing object attributed by proof [common]
+  ✔ i: a given branch missing a blob in the project (304.088288ms)
+  ℹ observed (normalized):
+C13.i	grant.granted	no
+C13.i	tasks	0
+C13.i	grant.project	unchanged
+C13.i	answer	The project's branch <GIVEN> is missing @OID, so Genie did not start the wish. Run git -C <PROJECT> fsck --connectivity-only refs/heads/<GIVEN> to see what is broken, repair it, then ask again.
+C13.i	answer.sentence	given-missing-object
+C13.i	answer.raw-git	no
+  ✔ ii: a store object deleted while the upstream is complete (600.779483ms)
+  ℹ observed (normalized):
+C13.ii	first.granted	yes
+C13.ii	grant.granted	no
+C13.ii	tasks	1
+C13.ii	second.record	<none>
+C13.ii	grant.project	unchanged
+C13.ii	answer.sentence	store-missing-object
+C13.ii	answer	Genie's object store for <PROJECT> is missing @OID, so Genie did not start the wish. Ask again; if it repeats, report it.
+  ✔ iii: an object deleted in the upstream (273.311356ms)
+  ℹ observed (normalized):
+C13.iii	grant.granted	no
+C13.iii	tasks	0
+C13.iii	grant.project	unchanged
+C13.iii	answer	Genie could not copy refs/heads/dev from origin: the remote's dev does not hold @OID, so Genie did not start the wish. Repair dev on origin, or bind the project to a complete remote, then ask again.
+C13.iii	answer.sentence	remote-lacks-object
+C13.iii	answer.raw-git	no
+✔ C13 missing object attributed by proof [common] (1189.033915ms)
+▶ C14 local-mode shallow or partial [common]
+  ✔ shallow (144.812085ms)
+  ℹ observed (normalized):
+C14.shallow	answer.sentence	local-shallow-or-partial
+C14.shallow	answer	The project <PROJECT> is a shallow (or partial) clone with no remote, so Genie cannot copy its history. Run git fetch --unshallow (or git fetch --refetch) there, or add its remote, then ask again.
+C14.shallow	tasks	0
+C14.shallow	copy-folders	<none>
+C14.shallow	project.shallow	unchanged
+  ✔ partial (202.715704ms)
+  ℹ observed (normalized):
+C14.partial	answer.sentence	local-shallow-or-partial
+C14.partial	answer	The project <PROJECT> is a shallow (or partial) clone with no remote, so Genie cannot copy its history. Run git fetch --unshallow (or git fetch --refetch) there, or add its remote, then ask again.
+C14.partial	tasks	0
+C14.partial	copy-folders	<none>
+C14.partial	project.shallow	unchanged
+✔ C14 local-mode shallow or partial [common] (356.639197ms)
+▶ C15 interleaved grants [race]
+  ✔ a: a grant lands between another grant’s store fetch and copy fetch (501.7271ms)
+  ℹ observed (normalized):
+C15.a	gate.reached	yes
+C15.a	alpha.granted	yes
+C15.a	beta.granted	yes
+C15.a	alpha.origin/dev	@BASE
+C15.a	alpha.wish	@BASE
+C15.a	beta.origin/dev	@TIP
+C15.a	beta.wish	@TIP
+  ✔ b: both grants create the absent store; the rename loser adopts the winner (466.61653ms)
+  ℹ observed (normalized):
+C15.b	gate.reached	yes
+C15.b	alpha.granted	yes
+C15.b	beta.granted	yes
+C15.b	stores.same	yes
+C15.b	alpha.wish	@BASE
+C15.b	beta.wish	@BASE
+  ✔ c: two hosts in the same process grant 8 valid requests (939.305079ms)
+  ℹ C15 c answers: Wish "many 0" is granted as a thread on branch wish/many-0. Its report comes back to you as a message when it ends; do n | Wish "many 1" is granted as a thread on branch wish/many-1. Its report comes back to you as a message when it ends; do n | Wish "many 2" is granted as a thread on branch wish/many-2. Its report comes back to you as a message when it ends; do n | Wish "many 3" is granted as a thread on branch wish/many-3. Its report comes back to you as a message when it ends; do n | Wish "many 4" is granted as a thread on branch wish/many-4. Its report comes back to you as a message when it ends; do n | Wish "many 5" is granted as a thread on branch wish/many-5. Its report comes back to you as a message when it ends; do n | Wish "many 6" is granted as a thread on branch wish/many-6. Its report comes back to you as a message when it ends; do n | Wish "many 7" is granted as a thread on branch wish/many-7. Its report comes back to you as a message when it ends; do n
+  ℹ observed (normalized):
+C15.c	granted	8
+C15.c	copies	8
+C15.c	pins.match	8
+C15.c	store.pins	8
+C15.c	store.other-refs	<none>
+C15.c	pins.one-to-one	yes
+  ✔ d: an induced copy-fetch failure leaves no pin (423.079987ms)
+  ℹ observed (normalized):
+C15.d	first.granted	yes
+C15.d	induced.failed	yes
+C15.d	failing.granted	no
+C15.d	failing.record	<none>
+C15.d	copies	1
+C15.d	store.refs	refs/genie/grants/<id>/base
+C15.d	pins.match	1
+✔ C15 interleaved grants [race] (2372.489648ms)
+✔ C16 unreturned copy kept [adapter] (484.584359ms)
+ℹ observed (normalized):
+C16	grant.granted	yes
+C16	record.state-after-turn	copy-only
+C16	first-sweep.copy	present
+C16	first-sweep.reasons	copy-only
+C16	first-sweep.pin	@BASE
+C16	second-sweep.copy	absent
+C16	second-sweep.pin	<none>
+✔ C17 legacy alternates accepted [adapter] (368.065979ms)
+ℹ observed (normalized):
+C17	first-sweep.copy	present
+C17	first-sweep.reasons	unpublished:refs/heads/extra
+C17	second-sweep.copy	absent
+C17	legacy.store	present
+C17	legacy.store.refs	unchanged
+✔ C18 turn-end ordering [adapter] (1083.093424ms)
+ℹ observed (normalized):
+C18	noseq.granted	yes
+C18	noseq.state	working
+C18	noseq.git-calls	0
+C18	noseq.warned	yes
+C18	noturn.granted	yes
+C18	noturn.state	working
+C18	noturn.git-calls	0
+C18	noturn.warned	yes
+C18	grant.granted	yes
+C18	end2.git-calls-seen	yes
+C18	end2.checkpoint	turn=2 seq=2
+C18	end2.project.ref.wish	@C2
+C18	replay.git-calls	0
+C18	replay.checkpoint	turn=2 seq=2
+C18	replay.evidence	unchanged
+C18	restart.git-calls	0
+C18	restart.checkpoint	turn=2 seq=2
+C18	restart.evidence	unchanged
+C18	final.project.ref.wish	@C2
+C18	final.record.state	local-only
+C18	final.evidence.headSha	@C2
+C18	final.evidence.ahead	2
+C18	final.record.error	<none>
+▶ C19 outcome to Genie [adapter]
+  ✔ a: after C7, list_wishes and the view carry copy-only and the error (410.108198ms)
+  ℹ observed (normalized):
+C19.a	grant.granted	yes
+C19.a	record.state	copy-only
+C19.a	list.registered	yes
+C19.a	list.state	copy-only
+C19.a	list.words	In its copy, not brought back
+C19.a	list.error-is-record	yes
+C19.a	list.copy	<FOLDER>
+C19.a	list.sessionId	<SESSION>
+C19.a	list.extra-fields	<none>
+C19.a	list.error.sentence	copy-only-root
+C19.a	view.error-present	yes
+C19.a	view.error-is-record	yes
+C19.a	sentinels.list	<none>
+C19.a	sentinels.view	<none>
+C19.a	sentinels.warnings	<none>
+C19.a	errors.unfixed	<none>
+  ✔ b: after C12’s failure run, only the fixed sentence anywhere (181.469065ms)
+  ℹ observed (normalized):
+C19.b	transport.emitted	yes
+C19.b	grant.granted	no
+C19.b	answer.sentence	fetch-other
+C19.b	list.registered	yes
+C19.b	sentinels.answer	<none>
+C19.b	sentinels.genie-json	<none>
+C19.b	sentinels.warnings	<none>
+C19.b	sentinels.view	<none>
+C19.b	sentinels.list	<none>
+C19.b	errors.unfixed	<none>
+✔ C19 outcome to Genie [adapter] (600.860996ms)
+✔ C20 two hosts, one team home [adapter] (505.045654ms)
+ℹ observed (normalized):
+C20	A.granted	yes
+C20	B.granted	yes
+C20	records.on-disk	2
+C20	A.state	local-only
+C20	A.project.ref.wish	@A_HEAD
+C20	B.state	copy-only
+C20	B.error-present	yes
+✔ catalog self-check: one mutated expected value makes the runner fail (2.214623ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 13844.858165
