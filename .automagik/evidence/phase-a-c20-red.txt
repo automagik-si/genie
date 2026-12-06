@@ -176,3 +176,12 @@ setup-cleanup.test.js tests 6 pass 6 fail 0
 ✔ S4: normal gc in the store keeps a base whose only store ref is its grant pin
 ✔ T2: a failing fetch from a URL with a credential is refused without the credential in any word
 ✔ a legacy copy’s borrowed project tag, deleted from the project after the grant, does not pin the copy
+
+==== RED, third test commit (found by C20.a after the fix began): run in a temporary worktree
+tested SHA: 5b53f40225f1b61fa470dea57aa9fe19942621ce = test commit 33ec8160d cherry-picked onto b199ce202 in a detached worktree under $SCRATCH (removed after; the commit is not on the branch)
+  src: git diff --stat 03ad576 5b53f40 -- plugins/genie-dsh/src: 0 lines; tests: git diff 33ec8160d 5b53f40 -- plugins/genie-dsh/test tests: 0 lines; clean work tree: yes
+isolation.test.js tests 51 pass 36 fail 15 
+  the 14 failures above, plus:
+✖ C20 found: two writers of one JSON file each write their own temp file, never the other’s (7.431888ms)
+  AssertionError [ERR_ASSERTION]: the other writer’s temp file is untouched
+  + actual - expected
