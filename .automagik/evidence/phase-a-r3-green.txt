@@ -1,0 +1,50 @@
+# genie-v7-copy-isolation phase A, round 3 (re-review of c6337ba): GREEN run at the fix
+tested SHA: 38b7960dd994da032919edf95e9a5f1d289a5ce7 (branch wish/genie-v7-copy-isolation, clean work tree: yes); later commits touch only .automagik/evidence
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 900 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/<file>.test.js (one file at a time)
+versions: node v22.23.1; git version 2.53.0; formatter: Biome not available here, files not reformatted; date: 2026-12-06T11:45:04-03:00; host: Linux 7.0.0-38-generic
+src against the round's base: git diff --stat c6337ba 38b7960dd994da032919edf95e9a5f1d289a5ce7 -- plugins/genie-dsh/src
+   plugins/genie-dsh/src/host/genie.js        | 22 +++++++++++++++++++---
+   plugins/genie-dsh/src/host/git.js          | 22 +++++++++++++++-------
+   plugins/genie-dsh/src/host/history-lock.js | 15 ++++++++++-----
+   plugins/genie-dsh/src/host/refusals.js     | 27 +++++++++++++++------------
+   4 files changed, 59 insertions(+), 27 deletions(-)
+---- isolation.test.js: tests 59 pass 59 fail 0 skipped 0 
+---- copies.test.js: tests 13 pass 13 fail 0 skipped 0 
+---- the six older files at this SHA vs the baseline
+file                   baseline     this SHA
+cleanup.test.js        19/19        19/19
+copies.test.js         13/13        13/13
+foundations.test.js    24/25        24/25
+genie.test.js          37/37        37/37
+reap.test.js           55/55        55/55
+setup-cleanup.test.js  6/6          6/6
+  foundations: the one failure is T3, the known zod-import failure
+---- each new or changed test: before (red d1b7c05, src = c6337ba) -> after (this SHA)
+C20.h v1 replay              no-change, given feature moved no, start @TIP (the replay read the moved branch again) -> pass: local-only, start @BASE, head @TIP, moved yes, returned yes, project feature @TIP, checkpoint turn=1 seq=1, read from disk
+probe cleanup best effort    the failed removal threw out of the classification: record working -> pass: copy-only, copy-only-root, one local warning naming the folder that stayed
+lock format 2                089672f's reader took this build's lock as dead (it was format 1) -> pass: 089672f's reader says unknown for format 2 (control: dead for the same lock as format 1); this build says unknown for format 1 and dead for its own
+copy-only-root (rewritten)   old text "<other>" (probe sentence test) -> pass
+copy-only-root-no-remote     C19.a: old text <other> on every surface -> pass
+history-lock-unproven        C20.c, C20.f: old text <other> -> pass
+history-takeover-orphaned    C20.e: old text <other> -> pass
+c20-child uses the build's lockOf  test change after the red (6th commit of the round), so the child's lock format follows the build; C20 passes with it at the src of c6337ba too (format 1 there)
+---- the 089672f reader: plugins/genie-dsh/src/host/history-lock.js line 100 at 089672f
+  if (lock === null || typeof lock !== 'object' || lock.v !== 1) return 'unknown';
+---- isolation.test.js normalized observations of C20.h
+C20.h	project.feature-before	@BASE
+C20.h	holder.held	yes
+C20.h	first.refusal	history-locked
+C20.h	first.project.feature	@TIP
+C20.h	first.disk.state	<none>
+C20.h	holder.exit	0
+C20.h	replay.disk.state	local-only
+C20.h	replay.disk.checkpoint	turn=1 seq=1
+C20.h	replay.disk.given.feature.start	@BASE
+C20.h	replay.disk.given.feature.head	@TIP
+C20.h	replay.disk.given.feature.moved	yes
+C20.h	replay.disk.given.feature.returned	yes
+C20.h	replay.disk.error	<none>
+C20.h	replay.project.feature	@TIP
+C20.h	replay.refusal	<none>
+---- stability: --test-name-pattern=C20 run 4 more times at this SHA: 12 12 12 12 passed of 12 each, 0 0 0 0 failed
