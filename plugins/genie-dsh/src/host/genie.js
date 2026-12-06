@@ -668,7 +668,7 @@ export function install(rt) {
       return `The wish did not start: The remote ${remote} (${binding.remoteDisplay}) has no branch ${base}, which wishes start from. Push it there (git push ${remote} ${base}), then ask again.`;
     if (missing === undefined && !looksMissing(stderr)) return fetchOther(base, remote, code, repo);
     const oid = missing ?? oidsIn(stderr)[0] ?? null;
-    const side = await probeBase({ store, base, carried, oid, g });
+    const side = await probeBase({ store, base, carried, oid, g, warn: (...args) => rt.warn?.(...args) });
     if (side === 'remote' && oid !== null) return remoteLacksObject(base, remote, oid);
     if (side === 'store' && oid !== null) return storeMissingObject(repo, oid);
     return missingUnknown(base, remote, oid, repo);

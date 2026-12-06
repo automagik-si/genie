@@ -362,7 +362,7 @@ export async function incompleteCopy(store, dir, baseSha, g = plainGit) {
  * repository (no haves). `remote` when the probe fails on that object too, `store` when the
  * probe gets it (Genie's store is damaged), else `unknown`.
  */
-export async function probeBase({ store, base, carried, oid, g = plainGit }) {
+export async function probeBase({ store, base, carried, oid, g = plainGit, warn }) {
   let temp;
   try {
     temp = mkdtempSync(join(dirname(store), '.probe-'));
@@ -386,7 +386,15 @@ export async function probeBase({ store, base, carried, oid, g = plainGit }) {
   } catch {
     return 'unknown';
   } finally {
-    if (temp !== undefined) rmSync(temp, { recursive: true, force: true });
+    // Best effort, as remoteLacks: a folder that cannot be removed is a local warning and
+    // never changes the answer.
+    if (temp !== undefined) {
+      try {
+        rmSync(temp, { recursive: true, force: true });
+      } catch (error) {
+        warn?.('genie: a probe folder was not removed: %s (%s); remove it by hand', temp, error?.code ?? error?.message);
+      }
+    }
   }
 }
 
