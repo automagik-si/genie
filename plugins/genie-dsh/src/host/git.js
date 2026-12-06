@@ -244,10 +244,13 @@ export async function carriedConfig(repo, url, g = plainGit) {
       if (CARRIED.has(key.toLowerCase())) pairs.push([key, at === -1 ? '' : item.slice(at + 1)]);
     }
   }
-  const env = { GIT_CONFIG_COUNT: String(pairs.length) };
+  // Configuration the process itself was given through GIT_CONFIG_* (as global config is)
+  // still applies: the carried pairs follow it instead of replacing it.
+  const given = /^\d{1,4}$/.test(process.env.GIT_CONFIG_COUNT ?? '') ? Number(process.env.GIT_CONFIG_COUNT) : 0;
+  const env = { GIT_CONFIG_COUNT: String(given + pairs.length) };
   pairs.forEach(([key, value], i) => {
-    env[`GIT_CONFIG_KEY_${i}`] = key;
-    env[`GIT_CONFIG_VALUE_${i}`] = value;
+    env[`GIT_CONFIG_KEY_${given + i}`] = key;
+    env[`GIT_CONFIG_VALUE_${given + i}`] = value;
   });
   return env;
 }
