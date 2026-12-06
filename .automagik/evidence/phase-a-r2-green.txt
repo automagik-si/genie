@@ -1,0 +1,60 @@
+# genie-v7-copy-isolation phase A, round 2 (re-review of 089672f): GREEN run at the fix
+tested SHA: c6337ba6c0f0004f97d88243c4317a6726d09573 (branch wish/genie-v7-copy-isolation, clean work tree: yes); later commits touch only .automagik/evidence
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 900 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/<file>.test.js (one file at a time)
+versions: node v22.23.1; git version 2.53.0; formatter: Biome not available here, files not reformatted; date: 2026-12-06T11:02:49-03:00; host: Linux 7.0.0-38-generic
+src against the round's base: git diff --stat 089672f c6337ba6c0f0004f97d88243c4317a6726d09573 -- plugins/genie-dsh/src
+   plugins/genie-dsh/src/host/genie.js        | 24 +++++---
+   plugins/genie-dsh/src/host/git.js          | 46 +++++++++++++-
+   plugins/genie-dsh/src/host/history-lock.js | 99 ++++++++++++++++--------------
+   plugins/genie-dsh/src/host/refusals.js     | 11 +++-
+   4 files changed, 120 insertions(+), 60 deletions(-)
+---- isolation.test.js: tests 56 pass 56 fail 0 
+---- copies.test.js: tests 13 pass 13 fail 0 
+---- the six older files at this SHA vs the baseline
+file                   baseline     this SHA
+cleanup.test.js        19/19        19/19
+copies.test.js         13/13        13/13
+foundations.test.js    24/25        24/25
+genie.test.js          37/37        37/37
+reap.test.js           55/55        55/55
+setup-cleanup.test.js  6/6          6/6
+  foundations: the one failure is T3, the known zod-import failure (ZodEffects not exported by the harness's zod)
+---- each new or changed test: before (red SHA, src) -> after (this SHA)
+C20.e orphan takeover        red ba0ef74 (src 089672f): takeover removed, lock taken, history changed, no refusal -> pass (history-takeover-orphaned, lock and takeover byte for byte, no file removed)
+C20.f other PID namespace    red ba0ef74: lock taken (same boot id and host name, pid dead here) -> pass (history-lock-unproven, lock kept, history unchanged)
+C20.g replay after refusal   red ba0ef74: replay ran no classify (0 git calls), disk kept working / no checkpoint -> pass (disk: local-only, turn=1 seq=1 = the end's, evidence head, 6 classify git calls)
+C20.c new unproven text      red ba0ef74: old sentence is <other> -> pass
+B2b feature-only fixture     red f5edb88 (src 03ad576): the copy is kept for ever (wish branch absent from the project); passes at ba0ef74 (src 089672f) -> pass
+ambiguous root stderr        red ba0ef74 and 4b938e5 (src 089672f): copy-only-root -> pass (copy-only-root-unfetched)
+positive root probe          red 4b938e5 (src 089672f): no probe runs ("the probe ran"); sentence copy-only-root there too -> pass (copy-only-root, from the probe's proof)
+C20.g expected row 6 calls   corrected after the first red (95fa240: the catalog's ~ is a substring); the red value was 0, so it fails at src 089672f either way
+---- isolation.test.js normalized observations of C20.e, C20.f, C20.g
+C20.e	grant.granted	yes
+C20.e	pids-alive	no no
+C20.e	lock.bytes	unchanged
+C20.e	takeover.bytes	unchanged
+C20.e	history	unchanged
+C20.e	lock-files	unchanged
+C20.e	record.state	working
+C20.e	refusal	history-takeover-orphaned
+C20.f	grant.granted	yes
+C20.f	pid-alive-here	no
+C20.f	lock.kept	yes
+C20.f	history	unchanged
+C20.f	refusal	history-lock-unproven
+C20.g	grant.granted	yes
+C20.g	holder.held	yes
+C20.g	first.refusal	history-locked
+C20.g	first.disk.state	working
+C20.g	first.disk.checkpoint	<none>
+C20.g	holder.exit	0
+C20.g	lock.released	absent
+C20.g	replay.disk.state	local-only
+C20.g	replay.disk.checkpoint	turn=1 seq=1
+C20.g	replay.disk.checkpoint-is-the-end	yes
+C20.g	replay.disk.evidence.head	@HEAD
+C20.g	replay.disk.error	<none>
+C20.g	replay.refusal	<none>
+C20.g	replay.classify-git-calls	6
+---- stability: --test-name-pattern=C20 run 4 more times at this SHA: 11 11 11 11 passed of 11 each, 0 0 0 0 failed
