@@ -6,9 +6,10 @@
 // from a writer proven dead: same host identity, and the pid gone, a zombie, or alive with
 // another start time (a reused pid). Age proves nothing: a slow live writer keeps its lock
 // however old it is, and another host's lock, another PID namespace's (a container sharing
-// this boot id and host name: its pids are not this namespace's), one with no namespace (an
-// earlier build), an older Genie's (`<pid> <uuid>`, no host named) or an unreadable one is
-// never taken; the writer waits up to its limit, then refuses with a fixed sentence.
+// this boot id and host name: its pids are not this namespace's), one of another format (an
+// earlier build's format 1, which named no namespace), an older Genie's (`<pid> <uuid>`, no
+// host named) or an unreadable one is never taken; the writer waits up to its limit, then
+// refuses with a fixed sentence.
 //
 // Takeover is serialized by `<file>.lock.takeover`, made the same way: only a taker holding it
 // removes a lock that is not its own, so under it the lock read again is still the one judged
@@ -22,6 +23,10 @@ import { hostname } from 'node:os';
 import { historyLockUnproven, historyLocked, historyTakeoverOrphaned } from './refusals.js';
 
 export const LOCK_WAIT_MS = 5_000;
+// The lock's format. 2 names the PID namespace; a reader of format 1 (089672f's, c6337ba's)
+// reads any other `v` as a writer it cannot check (089672f history-lock.js line 100), so it
+// never takes this build's lock, and this build never takes a format-1 lock.
+const LOCK_FORMAT = 2;
 const POLL_MS = 20;
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // A file system that has no hard links: the lock is made in place (O_EXCL), so a crash may
@@ -80,7 +85,7 @@ function processStat(pid) {
 
 /** The lock this process writes. */
 export function lockOf(token) {
-  return { v: 1, host: thisHost(), pid: process.pid, start: processStat(process.pid)?.start ?? null, token };
+  return { v: LOCK_FORMAT, host: thisHost(), pid: process.pid, start: processStat(process.pid)?.start ?? null, token };
 }
 
 const gone = (pid) => {
@@ -104,7 +109,7 @@ export function writerOf(text, here = thisHost()) {
   } catch {
     return 'unknown';
   }
-  if (lock === null || typeof lock !== 'object' || lock.v !== 1) return 'unknown';
+  if (lock === null || typeof lock !== 'object' || lock.v !== LOCK_FORMAT) return 'unknown';
   if (!Number.isSafeInteger(lock.pid) || lock.pid <= 0 || typeof lock.token !== 'string') return 'unknown';
   const host = lock.host;
   if (here === null || host?.boot !== here.boot || host?.name !== here.name || host?.pidns !== here.pidns)
