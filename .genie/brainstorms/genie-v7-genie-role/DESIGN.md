@@ -54,7 +54,7 @@ In Automagik, Genie has one move: anything to build becomes one `grant_wish`, ru
 
 Make the Desktop's Genie the same Genie the skills describe. The route table already exists and is tested; the Bot host lacks only the rules that point to it, the skills themselves, and a tool per step. Making each step a run (an engine record and a Tasks row) is what turns "visible in the sidebar" from a hope into a property, and gives council, review and verify the same treatment as code.
 
-**Q-E1 — where coding runs. Decided: (a).** Recorded old → new, decided by the owner, 2026-12-06:
+**Q-E1 — where coding runs. Decided: (a).** Recorded old → new, owner decision, 2026-12-06, recorded in the Automagik Desktop Orchestrator chat; receipt kept privately by the owner:
 - **Old (2026-11-02):** "coding moves to Herdr, DSH is for work … the genie-dsh clone path is dropped" (`.genie/brainstorms/genie-v7-foundations/DESIGN.md:3`).
 - **New (2026-12-06):** DSH and Herdr may both run code, with one common record: DSH copies (`genie-rs start --copy`) and Herdr worktrees (`genie-rs start`) both create v7 tasks and runs, and the Desktop shows both. Each run has exactly one executor and one writer. This replaces the 2026-11-02 decision; the genie-dsh copy path is kept and moves onto the engine (`genie-v7-host-contract`). The options not taken were (b) DSH plans and reviews while Herdr codes (a Desktop-only user could not code) and (c) the status quo (the JS glue the owner asked to stop growing).
 
@@ -78,7 +78,7 @@ Their required conditions, deduplicated, with where each lands:
 5. **Allowed projects re-checked inside `genie-rs start` / `--copy`** (both). Security: re-validate the resolved real path (time of check against time of use). Dissent: in the Rust `isolate` routine, so Herdr enforces it too. → Deliverable 5, T6; S6.
 6. **No Bot-attributed run events before A1 is reviewed and T7 passes** (dissent). → Deliverable 4 for verdicts; S5 for `messaged`/`resumed`.
 7. **Record mode, host and identity source per run; the board flags declared versus host-bound identity** (security). → Deliverable 3; S2.
-8. **Owner decisions recorded "via the Orchestrator" should be tied to a verifiable artifact**, such as the owner's own message id in an authenticated channel, given I-d (dissent). → Process question P1; the Q-E1 record is unchanged.
+8. **Owner decisions relayed by an agent should be tied to a verifiable artifact**, given I-d (dissent). → Open process question P1; the Q-E1 record states where the decision was recorded and that the owner keeps the receipt privately.
 
 **Open security questions** (owned outside this design; this design's deliverables assume the safe answer until each is settled):
 - **S1 (`genie-v7-host-contract`):** issue a per-run writer secret at `run open`, held by the host and never passed to the agent, required by `run end`, `run event` and every later write; limit `run import` to the Desktop's one-time `genie.json` migration. Until adopted, `v7_runs` identity is advisory.
@@ -87,7 +87,7 @@ Their required conditions, deduplicated, with where each lands:
 - **S4 (`genie-v7-host-contract` deliverable 5, Automagik):** the `isolate` routine writes the empty `credential.helper` and a failing `core.sshCommand` in both modes; the host starts coding sessions without `SSH_AUTH_SOCK` or `GH_TOKEN`. Open: today's scoped follow-up that may push its named branches (`grant_wish` `branches`) either moves to the engine's push verb or is dropped, in program wish 2 (delivery).
 - **S5 (`genie-v7-run-messages`):** no `messaged` or `resumed` event carries a Bot attribution before A1 is reviewed and T7 passes. That design already blocks its write side (deliverables 2–5) on the same condition.
 - **S6 (`genie-v7-host-contract` deliverable 5):** `genie-rs start` and `start --copy` take the allowed roots and re-check the resolved real path inside `isolate`.
-- **P1 (process, dissent):** tie each owner decision recorded "via the Orchestrator" to a verifiable artifact, such as the owner's message id in an authenticated channel. The Q-E1 record is unchanged.
+- **P1 (process, dissent), open:** how to bind an owner decision relayed by an agent to a verifiable artifact without exposing private data (no names, internal ids or message content in a public repository). Today Q-E1 is recorded as an owner decision, 2026-12-06, recorded in the Automagik Desktop Orchestrator chat; receipt kept privately by the owner; a design for a verifiable, privacy-preserving receipt (for example a digest the owner can later prove) is still to be chosen.
 
 Alternatives considered:
 - **Keep one route and fix only the copy.** Lost: I-e shows a Genie with one move routes around the host when the move fails; review and council stay invisible.
@@ -111,12 +111,12 @@ Alternatives considered:
 | 1 | Routing follows `skills/genie/SKILL.md`; the plugin rules only point to it | One router, portable | R1, `skills/genie/SKILL.md` |
 | 2 | Every lifecycle step is a run with an engine record and a Tasks row | Visibility as a property | owner 2026-12-06, I-e |
 | 3 | A wish for another repository is never granted in the stub folder; a named path is used only if it resolves inside a project allowed to the team and the Bot | I-c; a path is not an authorization | `genie.js:347-366`, review E |
-| 4 | Q-E1 (a), decided by the owner, 2026-12-06, replacing the 2026-11-02 decision: DSH and Herdr may both run code on one common record; each run has exactly one executor and one writer | The Desktop is a first-class host; one record keeps two hosts honest | owner Q-E1, council 2026-12-06 |
+| 4 | Q-E1 (a), owner decision, 2026-12-06, recorded in the Automagik Desktop Orchestrator chat; receipt kept privately by the owner, replacing the 2026-11-02 decision: DSH and Herdr may both run code on one common record; each run has exactly one executor and one writer | The Desktop is a first-class host; one record keeps two hosts honest | owner Q-E1, council 2026-12-06 |
 | 5 | Review and verify read a source pinned at a SHA behind a boundary they cannot undo, test in a separate scratch, and are run by an identity distinct from the author's, host-bound where the host binds it; a declared identity makes the review "independence unverified", and `v7_runs` identity is advisory until S1 | Independence the review skill requires, without claiming more than the records prove | `skills/review/SKILL.md:10`, review E, council re-run |
 
 ## Owner questions
 
-- **Q-E1 — where does coding run?** Answered (a), decided by the owner, 2026-12-06: both hosts, one record, one executor and one writer per run; replaces the 2026-11-02 decision (old → new in Approach). Council 2026-12-06: proceed with conditions (Approach).
+- **Q-E1 — where does coding run?** Answered (a), owner decision, 2026-12-06, recorded in the Automagik Desktop Orchestrator chat; receipt kept privately by the owner: both hosts, one record, one executor and one writer per run; replaces the 2026-11-02 decision (old → new in Approach). Council 2026-12-06: proceed with conditions (Approach).
 
 ## Risks & Assumptions
 
