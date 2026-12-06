@@ -10,23 +10,18 @@
 //       removes its lock.
 //   lockinfo  prints the lock this process would write, then exits (its pid is then dead).
 //
-// The lock it writes is the format genie.js writes (C20): one JSON object naming the host
-// (boot id, host name and PID namespace, /proc/self/ns/pid), the pid, the process start time
-// (/proc/<pid>/stat field 22) and a token.
+// The lock it writes is the one genie.js writes (C20): this build's own lockOf, so its format
+// follows the build (it names the host: boot id, host name and PID namespace; the pid, the
+// process start time and a token).
 import { randomUUID } from 'node:crypto';
-import { readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { createInterface } from 'node:readline';
 
 const [mode, ...args] = process.argv.slice(2);
 
-function lockOf(token = randomUUID()) {
-  const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-  const stat = readFileSync('/proc/self/stat', 'utf8');
-  const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-  const pidns = readlinkSync('/proc/self/ns/pid');
-  return { v: 1, host: { boot, name: os.hostname(), pidns }, pid: process.pid, start, token };
-}
+const { lockOf: buildLock } = await import('../src/host/history-lock.js');
+const lockOf = (token = randomUUID()) => buildLock(token);
 
 if (mode === 'lockinfo') {
   process.stdout.write(`${JSON.stringify(lockOf())}\n`);
