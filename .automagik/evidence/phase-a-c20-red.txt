@@ -1,40 +1,52 @@
 # genie-v7-copy-isolation phase A, C20 + review FIX-FIRST: RED run of the new and changed tests against the 03ad576 code
-tested SHA: 13c1c9e7f49aaa879ed6d8ac1b07b090ee985fe6 (branch wish/genie-v7-copy-isolation, clean work tree: yes)
-src: git diff --stat 03ad576 13c1c9e7f49aaa879ed6d8ac1b07b090ee985fe6 -- plugins/genie-dsh/src: 0 lines (empty: the code under test is 03ad576's)
+tested SHA: 5074e4b80cd46adc100f1eacd645030d8d24760e (branch wish/genie-v7-copy-isolation, clean work tree: yes) for isolation.test.js;
+  the other six files were run at 13c1c9e7f49aaa879ed6d8ac1b07b090ee985fe6: git diff 13c1c9e 5074e4b80cd46adc100f1eacd645030d8d24760e touches only isolation.test.js, cases.tsv, expected.tsv and this evidence (.automagik/evidence/phase-a-c20-red.txt plugins/genie-dsh/test/isolation.test.js tests/copy-isolation/cases.tsv tests/copy-isolation/expected.tsv )
+src: git diff --stat 03ad576 5074e4b80cd46adc100f1eacd645030d8d24760e -- plugins/genie-dsh/src: 0 lines (empty: the code under test is 03ad576's)
 spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
 command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 600 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/<file>.test.js (one file at a time)
 versions: node v22.23.1; git version 2.53.0
-date: 2026-12-06T10:27:31-03:00; host: Linux 7.0.0-38-generic
----- totals at this SHA (TAP summary)
-isolation.test.js tests 50 pass 37 fail 13 
+date: 2026-12-06T10:32:43-03:00; host: Linux 7.0.0-38-generic
+---- totals (TAP summary)
+isolation.test.js tests 50 pass 36 fail 14 
 cleanup.test.js tests 19 pass 19 fail 0 
 copies.test.js tests 13 pass 12 fail 1 
 foundations.test.js tests 25 pass 24 fail 1 
 genie.test.js tests 37 pass 37 fail 0 
 reap.test.js tests 55 pass 55 fail 0 
 setup-cleanup.test.js tests 6 pass 6 fail 0 
----- failing tests at this SHA (name, then the assertion that fails: the reason)
+---- failing tests (name, then the assertion that fails: the reason)
 == isolation.test.js
 ✖ failing tests:
-✖ C10 divergent destination [common] (869.647195ms)
+✖ C7 shallow copy, foreign root [common] (253.502875ms)
+  AssertionError [ERR_ASSERTION]: C7: 1 expectation(s) of expected.tsv not met
+    - record.error ~ "fetch '<FOLDER>' <BRANCH>:<BRANCH>": got "<BRANCH> is in its copy <FOLDER>, not brought back: it is built on @ROOT, which the project and its remote do not have. Bring it back with git -C <a checkout that has the history> fetch <FOLDER> <BRANCH>:<BRANCH>."
+✖ C10 divergent destination [common] (445.066333ms)
   AssertionError [ERR_ASSERTION]: C10: 1 expectation(s) of expected.tsv not met
     - plain.record.error.sentence = "copy-only-moved": got "<other>"
-✖ a: after C7, list_wishes and the view carry copy-only and the error (549.532859ms)
+✖ a: after C7, list_wishes and the view carry copy-only and the error (317.419621ms)
   AssertionError [ERR_ASSERTION]: C19.a: 3 expectation(s) of expected.tsv not met
     - list.error.sentence = "copy-only-root": got "<other>"
     - errors.unfixed = "<none>": got "warning view list record"
     - errors.surfaces = "list:copy-only-root record:copy-only-root view:copy-only-root warning:copy-only-root": got "list:<other> record:<other> view:<other> warning:<other>"
-✖ a: two processes save many times at once; no update is lost (491.975841ms)
-  AssertionError [ERR_ASSERTION]: C20.a: 1 expectation(s) of expected.tsv not met
-    - X.turn = "20": got "2"
-✖ b: a slow live writer past any age keeps its lock; the other waits and refuses (4152.800564ms)
+✖ a: two processes save many times at once; no update is lost (210.081668ms)
+  AssertionError [ERR_ASSERTION]: C20.a: 9 expectation(s) of expected.tsv not met
+    - X.granted = "yes": got "no"
+    - children.exit = "0 0": not observed (stopped: a child did not grant)
+    - file.parses = "yes": not observed (stopped: a child did not grant)
+    - records.on-disk = "2": not observed (stopped: a child did not grant)
+    - X.turn = "20": not observed (stopped: a child did not grant)
+    - Y.turn = "20": not observed (stopped: a child did not grant)
+    - X.state = "no-change": not observed (stopped: a child did not grant)
+    - Y.state = "no-change": not observed (stopped: a child did not grant)
+    - lock.after = "absent": not observed (stopped: a child did not grant)
+✖ b: a slow live writer past any age keeps its lock; the other waits and refuses (4172.699635ms)
   AssertionError [ERR_ASSERTION]: C20.b: 4 expectation(s) of expected.tsv not met
     - lock.kept = "yes": got "no"
     - other.record.state = "working": got "no-change"
     - other.refusal = "history-locked": got "<none>"
     - holder.exit = "0": got "1"
-✖ c: a dead writer’s lock on this host is taken over; another host’s or an older Genie’s is not (10371.165368ms)
-  AssertionError [ERR_ASSERTION]: C20.c: 9 expectation(s) of expected.tsv not met
+✖ c: a dead writer’s lock on this host is taken over; another host’s or an older Genie’s is not (15465.296579ms)
+  AssertionError [ERR_ASSERTION]: C20.c: 12 expectation(s) of expected.tsv not met
     - dead.record.state = "local-only": got "working"
     - dead.record.checkpoint = "turn=1 seq=1": got "<none>"
     - dead.lock.after = "absent": got "present"
@@ -44,40 +56,43 @@ setup-cleanup.test.js tests 6 pass 6 fail 0
     - foreign.refusal = "history-lock-unproven": got "<none>"
     - old.history = "unchanged": got "changed"
     - old.refusal = "history-lock-unproven": got "<other>"
-✖ d: A writes, B changes the record, A writes again: B’s change survives (364.267955ms)
+    - reused.record.checkpoint = "turn=4 seq=4": got "turn=2 seq=2"
+    - reused.lock.after = "absent": got "present"
+    - reused.refusal = "<none>": got "<other>"
+✖ d: A writes, B changes the record, A writes again: B’s change survives (440.617159ms)
   AssertionError [ERR_ASSERTION]: C20.d: 2 expectation(s) of expected.tsv not met
     - after-A.state = "no-change": got "working"
     - after-A.checkpoint = "turn=1 seq=1": got "<none>"
-✖ B1: a start the team refuses (levelNotSet) leaves no folder and no ref of its grant; an open grant keeps its own (245.732552ms)
+✖ B1: a start the team refuses (levelNotSet) leaves no folder and no ref of its grant; an open grant keeps its own (267.442669ms)
   AssertionError [ERR_ASSERTION]: only the open grant's refs are left
   + actual - expected
     [
-      'refs/genie/grants/open-1796563589811-2884808-48/base',
-  +   'refs/genie/grants/refused-1796563589940-2884808-49/base'
+      'refs/genie/grants/open-1796563945725-2954759-48/base',
+  +   'refs/genie/grants/refused-1796563945860-2954759-49/base'
     ]
-✖ B2a: the wish branch came back, feature did not: the copy stays until the project’s feature is the copy’s (396.285504ms)
+✖ B2a: the wish branch came back, feature did not: the copy stays until the project’s feature is the copy’s (382.013216ms)
   AssertionError [ERR_ASSERTION]: another ref holding the commit is not a return
   false !== true
-✖ sentence copy-only-other: a fetch-back git refuses, with the project branch untouched (362.674386ms)
+✖ sentence copy-only-other: a fetch-back git refuses, with the project branch untouched (343.13469ms)
   AssertionError [ERR_ASSERTION]: <BRANCH> is in its copy <FOLDER>, not brought back: git exited 1 and the project's <BRANCH> is not the copy's. Bring it back with git -C <a checkout that has the history> fetch <FOLDER> <BRANCH>:<BRANCH>.
   + actual - expected
   + '<other>'
   - 'copy-only-other'
-✖ sentence copy-only-root-unfetched: the root could not be fetched, so its absence is not claimed (411.061487ms)
+✖ sentence copy-only-root-unfetched: the root could not be fetched, so its absence is not claimed (367.463128ms)
   AssertionError [ERR_ASSERTION]: <BRANCH> is in its copy <FOLDER>, not brought back: it is built on @ROOT, which the project and its remote do not have. Bring it back with git -C <a checkout that has the history> fetch <FOLDER> <BRANCH>:<BRANCH>.
   + actual - expected
   + '<other>'
   - 'copy-only-root-unfetched'
-✖ a copy folder with a space: the command its sentence gives works as copied (264.91556ms)
-  Error: Command failed: sh -c git -C '$SCRATCH/run/genie-dsh-isolation-8Pinzv/a checkout' fetch $SCRATCH/run/genie-dsh-isolation-8Pinzv/wishes with space/project/spaced wish/spaced:wish/spaced
-  fatal: '$SCRATCH/run/genie-dsh-isolation-8Pinzv/wishes' does not appear to be a git repository
+✖ a copy folder with a space: the command its sentence gives works as copied (231.274516ms)
+  Error: Command failed: sh -c git -C '$SCRATCH/run/genie-dsh-isolation-pt4Bjk/a checkout' fetch $SCRATCH/run/genie-dsh-isolation-pt4Bjk/wishes with space/project/spaced wish/spaced:wish/spaced
+  fatal: '$SCRATCH/run/genie-dsh-isolation-pt4Bjk/wishes' does not appear to be a git repository
   fatal: Could not read from remote repository.
   Please make sure you have the correct access rights
   and the repository exists.
     status: 128,
     signal: null,
     output: [ null, <Buffer >, <Buffer 66 61 74 61 6c 3a 20 27 2f 76 61 72 2f 74 6d 70 2f 67 65 6e 69 65 2d 63 32 30 2f 72 75 6e 2f 67 65 6e 69 65 2d 64 73 68 2d 69 73 6f 6c 61 74 69 6f 6e ... 181 more bytes> ],
-    pid: 2894259,
+    pid: 2964989,
     stdout: <Buffer >,
     stderr: <Buffer 66 61 74 61 6c 3a 20 27 2f 76 61 72 2f 74 6d 70 2f 67 65 6e 69 65 2d 63 32 30 2f 72 75 6e 2f 67 65 6e 69 65 2d 64 73 68 2d 69 73 6f 6c 61 74 69 6f 6e ... 181 more bytes>
 == copies.test.js
