@@ -10,23 +10,14 @@
 // under Genie with what really happened: a local branch is never called done or delivered.
 // A follow-up wish may be scoped to branches an earlier wish made (`branches`), so it can
 // repair and publish exactly those and nothing else.
-import { createHash, randomUUID } from 'node:crypto';
-import {
-  closeSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readdirSync,
-  realpathSync,
-  statSync,
-  unlinkSync,
-  writeSync,
-} from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { hasHttpUserinfo, redact, remoteDisplay, resolveBinding } from './binding.js';
 import { readHistory, writeJson } from './copy-state.js';
+import { LOCK_WAIT_MS, withHistoryLock } from './history-lock.js';
 import { claimCopy as claimFolder, removeCopy, stillClaimed } from './copy.js';
 import {
   addPublishRemote,
@@ -59,7 +50,6 @@ import {
   baseIncomplete,
   fetchOther,
   givenMissingObject,
-  historyLocked,
   localCopyFailed,
   localShallowOrPartial,
   missingUnknown,
@@ -250,45 +240,6 @@ function promisorPacks(dir) {
   }
 }
 
-const LOCK_WAIT_MS = 5_000;
-const LOCK_STALE_MS = 30_000;
-const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-/** Runs `work` (synchronous) holding `<file>.lock`, made with O_EXCL and naming its writer. */
-function withHistoryLock(file, writer, work) {
-  const lock = `${file}.lock`;
-  const until = Date.now() + LOCK_WAIT_MS;
-  let fd;
-  for (;;) {
-    try {
-      fd = openSync(lock, 'wx', 0o600);
-      break;
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      try {
-        // A lock its writer left behind (a crash) goes once it is old.
-        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
-          unlinkSync(lock);
-          continue;
-        }
-      } catch {}
-      if (Date.now() > until) throw new Error(historyLocked(file));
-      pause(20);
-    }
-  }
-  try {
-    writeSync(fd, `${writer}\n`);
-    closeSync(fd);
-    fd = undefined;
-    return work();
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-    try {
-      unlinkSync(lock);
-    } catch {}
-  }
-}
-
 // One grant's id, unique to it: `<slug>-<time>-<pid>-<counter>` (deliverable 1).
 let grants = 0;
 const grantIdOf = (slug) => `${slug}-${Date.now()}-${process.pid}-${++grants}`;
@@ -310,13 +261,13 @@ export function install(rt) {
   // genie.json may be shared by two hosts on one team home (C20). Each save takes
   // genie.json.lock, reads the file again and merges per record: the records this host wrote
   // (granted, ended, forgot) are its own; every other record is taken from the file.
-  const writer = `${process.pid} ${randomUUID()}`;
   const touched = new Set();
   const dropped = new Set();
   const keyOf = (wish) => wish.folder ?? `${wish.repo}\0${wish.slug}`;
   const touch = (wish) => touched.add(keyOf(wish));
+  const writeLock = { waitMs: rt.genieConfig?.lockWaitMs ?? LOCK_WAIT_MS };
   const save = () =>
-    withHistoryLock(file(), writer, () => {
+    withHistoryLock(file(), () => {
       // An unreadable file never becomes removal authority or gets overwritten.
       const disk = readHistory(file());
       if (data === undefined) data = disk;
@@ -338,7 +289,7 @@ export function install(rt) {
       data.wishes = [...theirs, ...mine];
       data.genieCreated = data.genieCreated || disk.genieCreated;
       writeJson(file(), data);
-    });
+    }, writeLock);
 
   const workspace = () => wishesRoot(rt.teamFolder?.());
   const copyClaims = new Set();

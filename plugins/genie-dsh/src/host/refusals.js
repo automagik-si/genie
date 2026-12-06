@@ -43,6 +43,10 @@ export function notBroughtBack({ branch, folder, reason, root, sha, code }) {
   return `${branch} is in its copy ${folder}, not brought back: ${why}. ${bringBy(folder, branch)}`;
 }
 
-/** genie.json is being written by another host and stayed locked. */
-export const historyLocked = (file) =>
-  `Genie's wish history ${file} is locked by another writer, so Genie did not change it. Ask again; if it repeats, close the other app using this team.`;
+/** genie.json is being written by another live writer on this host and stayed locked. */
+export const historyLocked = () =>
+  "Genie's wish history for this team is locked by another writer, so Genie did not change it. Ask again; if it repeats, close the other app using this team.";
+
+/** genie.json's lock names a writer Genie cannot check (another host, an older Genie): PROPOSED. */
+export const historyLockUnproven = () =>
+  "Genie's wish history for this team is locked by a writer Genie cannot check (on another computer, or an older Genie), so Genie did not change it. If no app on any computer is using this team, delete the file genie.json.lock beside this team's genie.json, then ask again.";
