@@ -62,7 +62,10 @@ for (const stage of ['clone', 'branch']) {
         wish: 'Make a change.',
         ...(stage === 'branch' ? { branches: ['feature/earlier'] } : {}),
       });
-      const original = `The wish did not start: ${error}`;
+      // Git's own text never comes out (copy isolation, deliverable 4): the clone step says
+      // which git command failed and its exit code; the branch step keeps its sentence.
+      const original =
+        stage === 'clone' ? 'The wish did not start: git checkout exited 1' : `The wish did not start: ${error}`;
       assert.ok(answer.startsWith(original), answer);
       if (outcome === 'removed') {
         assert.equal(answer, original);

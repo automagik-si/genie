@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { copyLedger, readHistory } from './copy-state.js';
 import { canonicalPath, lstat, within } from './paths.js';
+import { dropGrant, gitRunner, grantOf, storeFor } from './git.js';
 import { IDLE_MS, configOf, copyVerdict, inspectionGit, stillSameCopy } from './reap-gates.js';
 import { awaitsEnd } from './wishes.js';
 
@@ -189,7 +190,17 @@ export function createReaper(rt, { workspace, history, claims, retry }) {
     ledger.outcome(id, copy.folder, stat, error, kept, now);
     if (error !== undefined) return { keep: 'remove-failed' };
     activity.forget(copy.sessionId);
+    await dropPin(copy);
     return {};
+  }
+
+  // The grant's refs in the store go right after its copy folder did (deliverable 1).
+  async function dropPin(copy) {
+    const grant = grantOf(copy.pin);
+    if (grant === null || typeof copy.repo !== 'string') return;
+    try {
+      await dropGrant(storeFor(rt.home, copy.repo), grant, gitRunner({ wrap: rt.genieConfig?.git }));
+    } catch {}
   }
 
   function removalDetails(copy, { sha, branch, bytes }) {

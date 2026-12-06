@@ -1,7 +1,7 @@
 // Copy-owned config is parsed as data before Git is allowed to open the repository.
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { BORROWED_TAGS, NO_PUSH_URL, run, storeFor } from './git.js';
+import { BORROWED_TAGS, NO_PUSH_URL, legacyStoreFor, run, storeFor } from './git.js';
 import { lstat, sameInode, within } from './paths.js';
 
 export const IDLE_MS = 30 * 60_000;
@@ -119,14 +119,12 @@ function identity(folder, root, repo, home) {
   const alternate = join(objects, 'info', 'alternates');
   const altStat = lstat(alternate);
   if (altStat) {
-    const store = join(storeFor(home, repo), 'objects');
-    if (
-      !altStat.isFile() ||
-      realpathSync(alternate) !== alternate ||
-      readFileSync(alternate, 'utf8') !== `${store}\n`
-    ) {
-      return { keep: 'unsupported:alternates' };
-    }
+    // A copy borrows from its project's store, or from the 0.2.3 store it was made with.
+    const named = altStat.isFile() && realpathSync(alternate) === alternate ? readFileSync(alternate, 'utf8') : null;
+    const store = [storeFor(home, repo), legacyStoreFor(home, repo)]
+      .map((path) => join(path, 'objects'))
+      .find((path) => named === `${path}\n`);
+    if (store === undefined) return { keep: 'unsupported:alternates' };
     if (realpathSync(store) !== store || lstat(join(store, 'info', 'alternates'))) return { keep: 'unreadable' };
   }
   return { stat, gitDir, gitStat };
@@ -295,6 +293,15 @@ export async function copyVerdict({ copy, root, home, now, git, activity }) {
     const inspect = (args) => git(args, undefined, folder);
     const dirs = await inspect(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']);
     if (!dirs.ok || dirs.stdout !== `${checked.gitDir}\n${checked.gitDir}`) return { keep: 'unsupported:worktrees' };
+    // Work that did not come back (deliverable 6) keeps its copy until the project's branch is
+    // the copy's head, whatever the project's other refs reach; then the gates below decide.
+    if (copy.state === 'copy-only') {
+      const ref = `refs/heads/${copy.branch}`;
+      const mine = await inspect(['rev-parse', '--verify', '--quiet', ref]);
+      const theirs = await git(['rev-parse', '--verify', '--quiet', ref], repo);
+      if (!mine.ok || !theirs.ok || mine.stdout.trim() === '' || mine.stdout.trim() !== theirs.stdout.trim())
+        return { keep: 'copy-only' };
+    }
     const live = await activity(copy, now);
     if (live.keep && live.keep !== 'recent') return live;
     const tree = inspectTree(folder, checked.gitDir);

@@ -68,7 +68,7 @@ test('S1: a grant borrows all initial objects and keeps origin push disabled', a
   const objects = gitIn(folder, 'count-objects', '-v');
   for (const metric of ['count', 'in-pack', 'packs']) assert.match(objects, new RegExp(`^${metric}: 0$`, 'm'));
   const store = lender(folder);
-  assert.equal(dirname(store), join(team.team.home, 'genie-objects'));
+  assert.equal(dirname(store), join(team.team.home, 'genie-stores'));
   assert.match(store, /\/[0-9a-f]{16}\.git$/);
   assert.equal(existsSync(join(store, 'objects/info/alternates')), false);
   assert.equal(gitIn(folder, 'config', 'remote.origin.url'), realpathSync(repo));
@@ -123,7 +123,7 @@ test('S4: normal gc in the store retains a base no longer on any store ref', asy
   assert.equal(gitIn(folder, 'rev-parse', 'HEAD'), baseSha);
 });
 
-test('S5: fetch-by-sha lends the missing FETCH_HEAD base and fetch-back retains its objects', async () => {
+test('S5: the store fetch lends the fresh base, the project untouched, and fetch-back keeps its objects', async () => {
   const up = upstream();
   const team = host(dir, up.repo);
   const first = await grantCopy(team, 'First');
@@ -132,7 +132,8 @@ test('S5: fetch-by-sha lends the missing FETCH_HEAD base and fetch-back retains 
   assert.throws(() => gitIn(store, 'cat-file', '-e', tip));
   const entry = await grantCopy(team, 'Fresh');
   assert.equal(gitIn(entry.folder, 'rev-parse', 'HEAD'), tip);
-  assert.equal(gitIn(up.repo, 'branch', '-a', '--contains', tip), '');
+  // The base went into Genie's store only: the project never fetched it.
+  assert.throws(() => gitIn(up.repo, 'cat-file', '-e', tip));
   gitIn(store, 'cat-file', '-e', tip);
   const commitSha = commit(entry.folder, 'wish change', 'wish.txt');
   await end(team, entry, 'local-only');
@@ -144,7 +145,7 @@ test('S5: fetch-by-sha lends the missing FETCH_HEAD base and fetch-back retains 
   gitIn(up.repo, 'fsck', '--connectivity-only');
 });
 
-test('S5 refusal: an unadvertised base refused by protocol v0 never starts a task', async () => {
+test('S5: no by-SHA fetch from the project: protocol v0 without allowAnySHA1InWant still grants', async () => {
   const up = upstream();
   const team = host(dir, up.repo);
   const first = await grantCopy(team, 'First');
@@ -155,9 +156,10 @@ test('S5 refusal: an unadvertised base refused by protocol v0 never starts a tas
   const prior = env.map((key) => process.env[key]);
   Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.version', GIT_CONFIG_VALUE_0: '0' });
   try {
-    assert.match((await wish(team, 'Refused')).answer, /Server does not allow request for unadvertised object/i);
-    assert.equal(team.team.record.tasks.length, 1);
-    assert.equal(existsSync(join(dirname(first.folder), 'refused')), false);
+    // The base comes by its ref from the remote into the grant's pin, never by SHA from the project.
+    assert.match((await wish(team, 'Refused')).answer, /granted/);
+    assert.equal(team.team.record.tasks.length, 2);
+    assert.ok(existsSync(join(dirname(first.folder), 'refused')));
     assert.ok(existsSync(store));
   } finally {
     env.forEach((key, i) => {
@@ -178,7 +180,7 @@ test('S6: same-basename projects get separate stores and scoped branches still t
   assert.equal(gitIn(scoped.folder, 'remote', 'get-url', 'publish'), up.bare);
 });
 
-test('refresh prunes a deleted branch and tag, handles a branch prefix change and lends new tags', async () => {
+test('a copy holds only its base as origin/dev: no other branch of the project, no tag', async () => {
   const repo = localRepo(dir);
   const team = host(dir, repo);
   gitIn(repo, 'branch', 'topic');
@@ -189,9 +191,8 @@ test('refresh prunes a deleted branch and tag, handles a branch prefix change an
   gitIn(repo, 'tag', '-d', 'v1');
   gitIn(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-am', 'release', 'v2');
   const { folder } = await grantCopy(team, 'Second');
-  assert.equal(gitIn(folder, 'branch', '-r', '--list', 'origin/topic*'), 'origin/topic/sub');
-  assert.equal(gitIn(folder, 'tag', '--list'), 'v2');
-  gitIn(folder, 'checkout', '-q', 'v2');
+  assert.equal(gitIn(folder, 'branch', '-r'), 'origin/dev');
+  assert.equal(gitIn(folder, 'tag', '--list'), '');
   assert.equal(gitIn(folder, 'status', '--porcelain'), '');
 });
 
@@ -200,7 +201,7 @@ test('an object store under the system temp directory is refused before startTas
   mock.restoreAll();
   mock.method(os, 'tmpdir', () => dir);
   const h = host(dir, repo);
-  assert.match((await wish(h, 'Masked')).answer, /genie-objects.*(?:temp|masked)/i);
+  assert.match((await wish(h, 'Masked')).answer, /genie-stores.*(?:temp|masked)/i);
   assert.equal(h.team.record.tasks.length, 0);
 });
 
@@ -208,7 +209,7 @@ test('an object store under the wishes root is refused before startTask', async 
   const repo = localRepo(dir);
   process.env.GENIE_WISHES_DIR = dir;
   const h = host(dir, repo);
-  assert.match((await wish(h, 'Writable')).answer, /genie-objects.*wishes root/i);
+  assert.match((await wish(h, 'Writable')).answer, /genie-stores.*wishes root/i);
   assert.equal(h.team.record.tasks.length, 0);
 });
 
@@ -231,7 +232,7 @@ test('the store and two copies are measured together, with dev local clones as t
   gitIn(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'packed fixture history');
   gitIn(repo, 'gc');
   const h = host(dir, repo);
-  const storeRoot = join(h.team.home, 'genie-objects');
+  const storeRoot = join(h.team.home, 'genie-stores');
   const wishesRoot = process.env.GENIE_WISHES_DIR;
   const originalRoot = join(dir, 'dev-wishes');
   for (const path of [wishesRoot, storeRoot, originalRoot]) mkdirSync(path);

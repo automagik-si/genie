@@ -106,7 +106,7 @@ test('R1: an ended production copy with fetched-back work is removed, with inten
   assert.ok(intent.bytes > 0);
   assert.match(intent.reason, /local-only/);
   assert.ok(existsSync(sibling));
-  assert.equal(readdirSync(join(h.team.home, 'genie-objects')).length, 1);
+  assert.equal(readdirSync(join(h.team.home, 'genie-stores')).length, 1);
   assert.equal(gitIn(repo, 'rev-parse', entry.branch), sha);
 });
 
@@ -138,7 +138,8 @@ for (const kind of ['branch', 'stash', 'detached HEAD', 'tag', 'failed fetch-bac
       commit(folder, 'wish changes');
       commit(repo, 'different project head');
       gitIn(repo, 'branch', entry.branch);
-      expected = `unpublished:refs/heads/${entry.branch}`;
+      // Work that did not come back is copy-only (copy isolation, deliverable 6), and kept so.
+      expected = 'copy-only';
     } else {
       gitIn(folder, 'checkout', '-q', '--detach');
       const sha = commit(folder, 'side work');
@@ -152,21 +153,20 @@ for (const kind of ['branch', 'stash', 'detached HEAD', 'tag', 'failed fetch-bac
         if (kind === 'tag') expected = 'unpublished:refs/tags/side';
       }
     }
-    await end(h, entry, kind === 'failed fetch-back' ? 'local-only' : 'no-change');
+    await end(h, entry, kind === 'failed fetch-back' ? 'copy-only' : 'no-change');
     await sweep(h);
     if (expected) assert.deepEqual(reasons(h, folder), [expected]);
     assert.equal(existsSync(folder), expected !== undefined);
   });
 }
 
-test('R3b: the exact unchanged FETCH_HEAD base needs no project branch', async () => {
+test('R3b: the exact unchanged pinned base needs no project branch, and the project never fetched it', async () => {
   const up = localRepo(dir, 'upstream');
   commit(up, 'fresh base');
   gitIn(repo, 'remote', 'add', 'origin', up);
   gitIn(repo, 'config', 'remote.origin.fetch', '+refs/heads/other:refs/remotes/origin/other');
   const { h, entry, folder } = await ended();
-  assert.equal(gitIn(repo, 'rev-parse', 'FETCH_HEAD'), entry.baseSha);
-  assert.equal(gitIn(repo, 'branch', '-a', '--contains', entry.baseSha), '');
+  assert.throws(() => gitIn(repo, 'cat-file', '-e', entry.baseSha));
   await sweep(h);
   assert.equal(existsSync(folder), false);
 });
@@ -474,7 +474,8 @@ test('a project tag deleted after the grant does not pin the copy', async () => 
   gitIn(repo, 'checkout', '-q', 'dev');
   gitIn(repo, 'branch', '-D', 'side');
   const { h, folder } = await ended();
-  assert.equal(gitIn(folder, 'tag', '--list', 'v-side'), 'v-side');
+  // A copy borrows no tag (copy isolation, deliverable 2).
+  assert.equal(gitIn(folder, 'tag', '--list', 'v-side'), '');
   gitIn(repo, 'tag', '-d', 'v-side');
   await sweep(h);
   assert.equal(existsSync(folder), false);

@@ -10,34 +10,73 @@
 // under Genie with what really happened: a local branch is never called done or delivered.
 // A follow-up wish may be scoped to branches an earlier wish made (`branches`), so it can
 // repair and publish exactly those and nothing else.
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { fetchBase, hasHttpUserinfo, remoteDisplay, resolveBinding } from './binding.js';
+import { hasHttpUserinfo, redact, remoteDisplay, resolveBinding } from './binding.js';
 import { readHistory, writeJson } from './copy-state.js';
 import { claimCopy as claimFolder, removeCopy, stillClaimed } from './copy.js';
 import {
   addPublishRemote,
   aheadOf,
   branchExists,
+  bringBack,
+  carriedConfig,
   cloneForWish,
   commitOf,
   currentBranch,
+  dropGrant,
   ensureStore,
-  fetchWishBranch,
   gitProblem,
   gitRunner,
   grantBranches,
+  incompleteCopy,
   initRepo,
+  looksMissing,
+  oidsIn,
+  pinBase,
+  pinGiven,
+  probeBase,
   storeFor,
   storeProblem,
   topLevel,
 } from './git.js';
 import { canonicalPath, lstat } from './paths.js';
 import { createReaper } from './reap.js';
-import { WISH_VERSION, awaitsEnd, endedState, newEvidence, noteCommand, taskOutcome, turnOutcome } from './wishes.js';
+import {
+  baseIncomplete,
+  fetchOther,
+  givenMissingObject,
+  historyLocked,
+  localCopyFailed,
+  localShallowOrPartial,
+  missingUnknown,
+  notBroughtBack,
+  remoteLacksObject,
+  storeMissingObject,
+} from './refusals.js';
+import {
+  STATE_WORDS,
+  WISH_VERSION,
+  awaitsEnd,
+  endedState,
+  newEvidence,
+  noteCommand,
+  taskOutcome,
+  turnOutcome,
+} from './wishes.js';
 
 export const GENIE_KIND = 'genie';
 export const GENIE_NAMES = ['Genie', 'Genie Bot', 'The Genie'];
@@ -50,7 +89,7 @@ const GENIE_RULES = [
   'You are Genie: you grant wishes in your project, the folder you live in.',
   'Talk with the user in plain words. When they want something built, changed or fixed in the project, agree on the wish in a sentence or two, then call grant_wish with a short title and the whole wish written so it stands on its own.',
   "Each wish runs as its own thread, in its own copy of the project on a branch wish/<name> made from the project's base as its remote has it now, so your chat stays clean. A plain wish cannot push: it commits in its copy, and nothing is published or merged.",
-  'When it ends, its report comes back to you, and its row under you shows the outcome in one of these words: Local branch (it committed, and its branch was brought back into the project), No change (no branch moved), Stopped, Failed or Lost (the team no longer has its record). Tell the user that word and, in a line or two, what was done and where. For a local branch, say "local branch, not published": it is in the project for them to review, and nothing was pushed, merged or opened as a pull request unless a scoped follow-up says it published.',
+  'When it ends, its report comes back to you, and its row under you shows the outcome in one of these words: Local branch (it committed, and Genie verified its branch is now in the project), In its copy, not brought back (it committed, but its branch is only in its copy: the error says why and gives the command that brings it back), No change (no branch moved), Stopped, Failed or Lost (the team no longer has its record). When the report of a wish arrives, call list_wishes and tell the user the words of that wish, and its error with the fix it names when it has one, then in a line or two what was done and where. For a local branch, say "local branch, not published": it is in the project for them to review, and nothing was pushed, merged or opened as a pull request unless a scoped follow-up says it published.',
   'When the user asks a follow-up wish to repair or publish branches an earlier wish made, pass exactly those names as grant_wish branches: that is the only scope in which a wish may push. Never give it the project branch it was made from, and never a branch the user did not name.',
   'If grant_wish answers that something is missing (git, a project folder), give the user exactly the fix it names.',
   'Do not do the wish yourself in this chat.',
@@ -93,12 +132,13 @@ export function genieInstructions(language) {
 export const GENIE_INSTRUCTIONS = genieInstructions();
 
 // The sha256 of every default text earlier versions gave a Genie, none of which names a
-// language (79492685e, 28644a227, 7dfcc6392; the texts are in test/fixtures). A Genie still on
+// language (79492685e, 28644a227, 7dfcc6392, 96ed73b; the texts are in test/fixtures). A Genie still on
 // one of these, or on GENIE_INSTRUCTIONS, has instructions no user wrote.
 const EARLIER_DEFAULTS = new Set([
   'b6e67f6ff3ce74978cad02d0ec689317a106b8c71a8c034ebe74d745607f8141',
   '64c97607b3fbfa738565714f959abf9eebdd2e92c284f837b311a1a77ac74075',
   '2b0ec8184e103d1ee3b02e173b4fcd423c17f3f12f0c83351e7a66e4f9201f10',
+  'd04b0fc24bc7f3b71f04745f260f3ad28c831ae12e191a594c469b411a143149',
 ]);
 
 /** Whether `text` is exactly a default Genie text that names no language. */
@@ -169,7 +209,7 @@ export function wishBrief({ title, wish, folder, branch, base, branches = [], ca
   // has a remote; every other branch keeps the plain wish rule.
   const scope =
     branches.length === 0
-      ? ' This copy has no push route, by design: commit here, never merge or touch any other branch, and if the wish asked you to push or open a pull request, say in your final report that you could not.'
+      ? " This copy has no push route, by design: commit here, never merge or touch any other branch, and if the wish asked you to push or open a pull request, say in your final report that you could not. Work only on this project's history: do not fetch, deepen or merge another repository into this copy; if the wish needs another repository, stop and say which in your final report."
       : [
           ` This wish was also given these existing branches: ${branches.join(', ')}. Commit your repairs on them.`,
           canPublish
@@ -201,6 +241,58 @@ export function wishesRoot(teamFolder, env = process.env) {
   return typeof teamFolder === 'string' ? join(teamFolder, 'wishes') : join(homedir(), '.genie', 'wishes');
 }
 
+/** Whether a pack directory holds a promisor pack: objects of a partial clone may be missing. */
+function promisorPacks(dir) {
+  try {
+    return readdirSync(dir).some((name) => name.endsWith('.promisor'));
+  } catch {
+    return false;
+  }
+}
+
+const LOCK_WAIT_MS = 5_000;
+const LOCK_STALE_MS = 30_000;
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** Runs `work` (synchronous) holding `<file>.lock`, made with O_EXCL and naming its writer. */
+function withHistoryLock(file, writer, work) {
+  const lock = `${file}.lock`;
+  const until = Date.now() + LOCK_WAIT_MS;
+  let fd;
+  for (;;) {
+    try {
+      fd = openSync(lock, 'wx', 0o600);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      try {
+        // A lock its writer left behind (a crash) goes once it is old.
+        if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
+          unlinkSync(lock);
+          continue;
+        }
+      } catch {}
+      if (Date.now() > until) throw new Error(historyLocked(file));
+      pause(20);
+    }
+  }
+  try {
+    writeSync(fd, `${writer}\n`);
+    closeSync(fd);
+    fd = undefined;
+    return work();
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    try {
+      unlinkSync(lock);
+    } catch {}
+  }
+}
+
+// One grant's id, unique to it: `<slug>-<time>-<pid>-<counter>` (deliverable 1).
+let grants = 0;
+const grantIdOf = (slug) => `${slug}-${Date.now()}-${process.pid}-${++grants}`;
+
 export function install(rt) {
   const { ctx } = rt;
   const file = () => join(rt.home, 'genie.json');
@@ -215,11 +307,38 @@ export function install(rt) {
     }
     return data;
   };
-  const save = () => {
-    // An unreadable file never becomes removal authority or gets overwritten.
-    readHistory(file());
-    writeJson(file(), data);
-  };
+  // genie.json may be shared by two hosts on one team home (C20). Each save takes
+  // genie.json.lock, reads the file again and merges per record: the records this host wrote
+  // (granted, ended, forgot) are its own; every other record is taken from the file.
+  const writer = `${process.pid} ${randomUUID()}`;
+  const touched = new Set();
+  const dropped = new Set();
+  const keyOf = (wish) => wish.folder ?? `${wish.repo}\0${wish.slug}`;
+  const touch = (wish) => touched.add(keyOf(wish));
+  const save = () =>
+    withHistoryLock(file(), writer, () => {
+      // An unreadable file never becomes removal authority or gets overwritten.
+      const disk = readHistory(file());
+      if (data === undefined) data = disk;
+      const onDisk = new Map(disk.wishes.map((wish) => [keyOf(wish), wish]));
+      const held = new Set(data.wishes.map(keyOf));
+      const theirs = disk.wishes.filter((wish) => !held.has(keyOf(wish)) && !dropped.has(keyOf(wish)));
+      // A record held here but written by another host is updated in place, so a settle
+      // already queued for it still works on the record this host saves.
+      const mine = data.wishes.filter((wish) => {
+        const key = keyOf(wish);
+        if (dropped.has(key)) return false;
+        if (touched.has(key)) return true;
+        const theirsNow = onDisk.get(key);
+        if (theirsNow === undefined) return false;
+        for (const field of Object.keys(wish)) if (!Object.hasOwn(theirsNow, field)) delete wish[field];
+        Object.assign(wish, theirsNow);
+        return true;
+      });
+      data.wishes = [...theirs, ...mine];
+      data.genieCreated = data.genieCreated || disk.genieCreated;
+      writeJson(file(), data);
+    });
 
   const workspace = () => wishesRoot(rt.teamFolder?.());
   const copyClaims = new Set();
@@ -432,7 +551,7 @@ export function install(rt) {
     const repo = realpathSync(where.repo);
     // Every git command the host runs for this wish from here on is in its evidence.
     const evidence = newEvidence();
-    const gitOptions = { env: {}, note: (command) => noteCommand(evidence, command) };
+    const gitOptions = { env: {}, note: (command) => noteCommand(evidence, command), wrap: rt.genieConfig?.git };
     const g = gitRunner(gitOptions);
     const bound = await resolveBinding(repo, g);
     if (bound.error !== undefined) return { error: `The wish did not start: ${bound.error}` };
@@ -448,14 +567,42 @@ export function install(rt) {
         error: `The wish did not start: the URL of the remote ${binding.remote} has a user name or password written into it, and a follow-up that publishes would copy it into its copy. Remove it (git remote set-url ${binding.remote} ${display}) and let a credential helper keep it (git config credential.helper <helper>), then ask again.`,
       };
     }
-    let baseSha = bound.sha;
-    if (binding.baseSource !== 'local') {
-      if (reaper.blocked()) return { error: grantUnavailable() };
-      const fresh = await fetchBase(bound, g);
-      if (fresh.error !== undefined) return { error: `The wish did not start: ${fresh.error}` };
-      baseSha = fresh.sha;
+    // The project is never fetched into at grant time: the base goes into Genie's store. With no
+    // remote, the project's own HEAD is the base, and its history must be whole there.
+    let carried = null;
+    if (binding.baseSource === 'local') {
+      const shallow = await g('local-shallow', ['rev-parse', '--is-shallow-repository'], repo);
+      const partial = await g('local-partial', ['config', '--get', 'extensions.partialClone'], repo);
+      const packs = await g('local-packs', ['rev-parse', '--path-format=absolute', '--git-path', 'objects/pack'], repo);
+      const promisor = packs.ok && promisorPacks(packs.stdout);
+      if (shallow.stdout === 'true' || (partial.ok && partial.stdout !== '') || promisor)
+        return { error: localShallowOrPartial(repo) };
+    } else carried = await carriedConfig(repo, bound.url, g);
+    return { repo, scope, binding, carried, g, evidence, publishTo: scope.length === 0 ? null : bound.url };
+  }
+
+  // The fixed sentence for a base that did not come whole (deliverables 2 and 4): a missing
+  // object is blamed on the remote only when an empty probe fails on it too.
+  async function baseRefusal(plan, store, { incomplete, stderr, code, missing, sha }) {
+    const { repo, binding, carried, g } = plan;
+    const { base, remote } = binding;
+    if (carried === null) {
+      if (missing !== undefined) return storeMissingObject(repo, missing ?? 'an object');
+      return localCopyFailed(repo, code);
     }
-    return { repo, scope, binding, baseSha, g, evidence, publishTo: scope.length === 0 ? null : bound.url };
+    if (incomplete) {
+      const ref = `refs/heads/${base}`;
+      const listed = await g('probe-ls-remote', ['ls-remote', 'genie-base', ref], store, undefined, carried);
+      return baseIncomplete(base, sha ?? oidsIn(listed.stdout)[0], remote);
+    }
+    if (missing === undefined && /couldn't find remote ref/i.test(stderr ?? ''))
+      return `The wish did not start: The remote ${remote} (${binding.remoteDisplay}) has no branch ${base}, which wishes start from. Push it there (git push ${remote} ${base}), then ask again.`;
+    if (missing === undefined && !looksMissing(stderr)) return fetchOther(base, remote, code, repo);
+    const oid = missing ?? oidsIn(stderr)[0] ?? null;
+    const side = await probeBase({ store, base, carried, oid, g });
+    if (side === 'remote' && oid !== null) return remoteLacksObject(base, remote, oid);
+    if (side === 'store' && oid !== null) return storeMissingObject(repo, oid);
+    return missingUnknown(base, remote, oid, repo);
   }
 
   async function claimCopy(root, repo, title, g) {
@@ -505,6 +652,7 @@ export function install(rt) {
 
   function forgetWish(entry) {
     const state = load();
+    dropped.add(keyOf(entry));
     state.wishes = state.wishes.filter((wish) => wish !== entry);
     try {
       save();
@@ -516,15 +664,54 @@ export function install(rt) {
   // A file system with no usable inodes cannot show a swap; such a copy is never removed.
   const swapped = (claim) => claim.identified && !stillClaimed(claim);
 
-  async function makeCopy(plan, claim, store) {
-    const { repo, baseSha, g, scope, publishTo } = plan;
+  // The copy (deliverables 1 and 2): the store, the grant's pin, its given branches, then a
+  // copy of exactly those, proven whole before any task starts. A refusal is `sentence`.
+  async function makeCopy(plan, claim, store, grant) {
+    const { repo, g, scope, publishTo, binding, carried } = plan;
     const { folder, branch } = claim;
-    const stored = await ensureStore(repo, store, baseSha, g);
+    const stored = await ensureStore(repo, store, g);
     if (!stored.ok) return stored;
     if (reaper.blocked() || swapped(claim)) return { ok: false, error: 'the wish copy claim is no longer valid' };
-    const made = await cloneForWish(repo, folder, branch, baseSha, { g, plain: scope.length === 0, store });
-    if (!made.ok) return made;
+    const pinned = await pinBase({ store, pin: `${grant}base`, base: binding.base, repo, carried, g });
+    if (!pinned.ok) return { ok: false, sentence: await baseRefusal(plan, store, pinned) };
+    const baseSha = pinned.sha;
+    if (scope.length > 0) {
+      const given = await pinGiven({ store, grant, repo, branches: scope, g });
+      if (!given.ok) {
+        const named = oidsIn(given.stderr);
+        let oid = null;
+        for (const candidate of named) {
+          if (!(await g('given-has', ['cat-file', '-e', candidate], repo)).ok) oid ??= candidate;
+        }
+        if (oid === null) {
+          const ref = `refs/heads/${given.branch}`;
+          const walk = await g('given-missing', ['rev-list', '--objects', '--missing=print', ref], repo);
+          oid = (walk.stdout.split('\n').find((line) => line.startsWith('?')) ?? '').slice(1) || null;
+        }
+        if (oid !== null) return { ok: false, sentence: givenMissingObject(repo, given.branch, oid) };
+        const error = `git could not copy the branch ${given.branch} from the project (git exited ${given.code})`;
+        return { ok: false, error };
+      }
+    }
+    const made = await cloneForWish(repo, folder, branch, {
+      g,
+      plain: scope.length === 0,
+      store,
+      grant,
+      base: binding.base,
+      baseSha,
+      given: scope,
+    });
+    if (!made.ok && !made.checkout) return made;
     if (reaper.blocked() || swapped(claim)) return { ok: false, error: 'the wish copy claim is no longer valid' };
+    const gap = await incompleteCopy(store, folder, baseSha, g);
+    if (gap !== null) {
+      const sentence = gap.shallow
+        ? await baseRefusal(plan, store, { incomplete: true, sha: baseSha })
+        : await baseRefusal(plan, store, { missing: gap.missing });
+      return { ok: false, sentence };
+    }
+    if (!made.ok) return made;
     const starts = {};
     if (scope.length > 0) {
       const given = await grantBranches(folder, scope, g);
@@ -535,12 +722,12 @@ export function install(rt) {
       }
       for (const name of scope) starts[name] = await commitOf(folder, `refs/heads/${name}`, g, 'given-start');
     }
-    return { ok: true, starts };
+    return { ok: true, starts, baseSha };
   }
 
   async function startWish({ bot, title, wish }, plan, left) {
     if (reaper.blocked()) return grantUnavailable();
-    const { repo, scope, binding, baseSha, g, evidence, publishTo } = plan;
+    const { repo, scope, binding, g, evidence, publishTo } = plan;
     const root = canonicalPath(workspace());
     const project = join(root, basename(repo));
     const store = storeFor(rt.home, repo);
@@ -551,16 +738,25 @@ export function install(rt) {
 
     const claim = await claimCopy(project, repo, title, g);
     const { folder, slug, branch } = claim;
+    const grant = `refs/genie/grants/${grantIdOf(slug)}/`;
     // Settled once the claim is recorded or already discarded; the finally discards the rest.
     let settled = false;
-    const fail = (message) => {
+    const discard = async () => {
       settled = true;
       const why = discardClaim(claim);
-      return `The wish did not start: ${message}${why === 'removed' ? '' : keptNote({ folder, why })}`;
+      // The pin goes only once the copy no longer depends on it.
+      if (why === 'removed' && existsSync(store)) await dropGrant(store, grant, g);
+      return why;
+    };
+    const fail = async (message, sentence) => {
+      const why = await discard();
+      const said = sentence ?? `The wish did not start: ${message}`;
+      return `${said}${why === 'removed' ? '' : keptNote({ folder, why })}`;
     };
     try {
-      const made = await makeCopy(plan, claim, store);
-      if (!made.ok) return fail(made.error);
+      const made = await makeCopy(plan, claim, store, grant);
+      if (!made.ok) return fail(made.error, made.sentence);
+      const { baseSha } = made;
       const storeMoved = storeProblem(store, root, folder);
       if (swapped(claim)) return fail('the wish copy claim is no longer valid.');
       if (storeMoved !== null) return fail(`${storeMoved}.`);
@@ -577,6 +773,7 @@ export function install(rt) {
         repo,
         binding,
         baseSha,
+        pin: `${grant}base`,
         botId: bot.id,
         at: Date.now(),
         state: 'working',
@@ -615,7 +812,7 @@ export function install(rt) {
       return `Wish "${title}" is granted as a thread on branch ${branch}. Its report comes back to you as a message when it ends; do not wait or poll.`;
     } finally {
       copyClaims.delete(folder);
-      if (!settled) discardClaim(claim);
+      if (!settled) await discard();
     }
   }
 
@@ -623,35 +820,44 @@ export function install(rt) {
     const state = load();
     const previous = state.wishes;
     let missing = 0;
+    const trimmed = [];
     state.wishes = [entry, ...previous].filter((wish) => {
       try {
         if (typeof wish.folder === 'string' && lstat(wish.folder)) return true;
       } catch {
         return true;
       }
-      return missing++ < WISHES_KEPT;
+      if (missing++ < WISHES_KEPT) return true;
+      trimmed.push(keyOf(wish));
+      return false;
     });
+    touch(entry);
+    for (const key of trimmed) dropped.add(key);
     try {
       save();
     } catch (error) {
       state.wishes = previous;
+      for (const key of trimmed) dropped.delete(key);
       throw error;
     }
   }
 
   // A wish's turn ends with an outcome (wishes.js: done, stopped, failed, lost). In its copy,
   // the host counts what moved: the wish branch against its base, each given branch against
-  // the commit it was given on. The given branches are fetched back on every end (#3184);
-  // the wish branch whenever it is ahead, whatever the outcome. Neither is called delivered.
-  async function classify(entry, outcome) {
-    if (!awaitsEnd(entry)) return;
+  // the commit it was given on. The given branches are brought back on every end (#3184), the
+  // wish branch whenever it is ahead, and each return is verified (git.js bringBack): work
+  // that did not come back leaves the wish `copy-only`, never `local-only`. `end` is the turn
+  // end's identity `{ turn, seq }`, kept as the record's checkpoint in the same save.
+  async function classify(entry, outcome, end) {
     const evidence = entry.evidence ?? newEvidence();
     entry.evidence = evidence;
-    const g = gitRunner({ note: (command) => noteCommand(evidence, command) });
+    const g = gitRunner({ note: (command) => noteCommand(evidence, command), wrap: rt.genieConfig?.git });
     const { repo, folder, branch } = entry;
+    const remote = typeof entry.binding?.remote === 'string' ? entry.binding.remote : null;
     // A v1 record (granted before v2) names its base commit `base`.
     const baseSha = entry.baseSha ?? entry.base;
     const errors = [];
+    const unreturned = [];
     const head = await commitOf(folder, `refs/heads/${branch}`, g, 'wish-head');
     const ahead =
       head === null || typeof baseSha !== 'string' ? null : await aheadOf(folder, baseSha, head, g, 'wish-ahead');
@@ -662,8 +868,7 @@ export function install(rt) {
       // A v1 scoped record has no start commits: its branch moved when fetching it back
       // changes the project's branch.
       const before = start === undefined ? await commitOf(repo, `refs/heads/${name}`, g, 'given-before') : undefined;
-      const back = await fetchWishBranch(repo, folder, name, g);
-      if (!back.ok) errors.push(`${name}: ${back.error}`);
+      const back = await bringBack({ repo, dir: folder, branch: name, remote, g });
       let moved;
       let count = null;
       if (start === undefined) moved = (await commitOf(repo, `refs/heads/${name}`, g, 'given-after')) !== before;
@@ -671,48 +876,64 @@ export function install(rt) {
         count = tip === null ? null : await aheadOf(folder, start, tip, g, 'given-ahead');
         moved = tip !== null && tip !== start;
       }
-      given[name] = { start: start ?? before ?? null, head: tip, ahead: count, moved, fetch: back.code };
+      if (moved && !back.ok) unreturned.push({ branch: name, ...back });
+      const from = start ?? before ?? null;
+      given[name] = { start: from, head: tip, ahead: count, moved, fetch: back.code, returned: back.ok };
     }
     if (ahead !== null && ahead > 0) {
-      const back = await fetchWishBranch(repo, folder, branch, g);
-      if (!back.ok) errors.push(`${branch}: ${back.error}`);
+      const back = await bringBack({ repo, dir: folder, branch, remote, g });
+      if (!back.ok) unreturned.push({ branch, ...back });
     }
     let state;
     if (head === null || ahead === null) {
       // What the copy holds cannot be read, so nothing is claimed for it.
-      errors.unshift(`${branch} could not be read in ${folder}`);
+      errors.push(`${branch} could not be read in ${folder}`);
       state = outcome === 'done' ? 'failed' : outcome;
-    } else state = endedState(outcome, ahead > 0 || Object.values(given).some((b) => b.moved));
+    } else {
+      state = endedState(outcome, ahead > 0 || Object.values(given).some((b) => b.moved));
+      if (state === 'local-only' && unreturned.length > 0) state = 'copy-only';
+    }
+    for (const item of unreturned) errors.push(notBroughtBack({ ...item, folder }));
     Object.assign(evidence, { baseSha: baseSha ?? null, headSha: head, ahead });
     if (Object.keys(given).length > 0) evidence.given = given;
     entry.state = state;
     entry.endedAt = Date.now();
+    if (end !== undefined) entry.ended = { turn: end.turn, seq: end.seq };
     if (errors.length > 0) {
-      entry.error = errors.join('; ');
+      entry.error = errors.join(' ');
       rt.warn?.('genie: wish %s: %s', branch, entry.error);
     } else entry.error = undefined; // JSON drops it
+    touch(entry);
     save();
   }
 
-  // Each wish is settled once, however its end is learnt (the live turn end, the startup pass,
-  // the check right after the grant): its session is claimed here, synchronously, before any
-  // await. A `lost` wish is the one exception: a task the team trimmed from its records can
-  // still be running, so its live end settles it again, after the lost pass.
+  // A turn end with its identity `{ turn, seq }` (deliverable 7) is classified only when its
+  // turn is past the record's checkpoint, whatever order the ends arrive in; a replayed or an
+  // older end runs no git. With no identity (the startup pass, the check right after the
+  // grant), a record is classified only while it has no checkpoint, once per session. A `lost`
+  // wish's live end still settles it: a task the team trimmed can still be running.
   const claims = new Map();
-  function settle(entry, outcome) {
-    const prior = claims.get(entry.sessionId);
-    if (prior !== undefined && (prior.outcome !== 'lost' || outcome === 'lost')) return prior.done;
+  function settle(entry, outcome, end) {
+    if (end === undefined) {
+      const prior = claims.get(entry.sessionId);
+      if (prior !== undefined) return prior;
+    }
     const done = withCopies(async () => {
-      if (!reaper.blocked()) await classify(entry, outcome);
+      if (reaper.blocked()) return;
+      const at = entry.ended;
+      if (end === undefined ? at !== undefined || !awaitsEnd(entry) : at !== undefined && end.turn <= at.turn) return;
+      await classify(entry, outcome, end);
     }).catch((error) => rt.warn?.('genie: wish %s: %s', entry.branch, error?.message ?? error));
     void done.then(sweepSoon);
-    claims.set(entry.sessionId, { outcome, done });
+    if (end === undefined) claims.set(entry.sessionId, done);
     return done;
   }
 
   // Live: the turn end this plugin receives says how the task ended. A turn a restart cut is
   // no end (the team resumes it), nor is a blocked one (it goes on in a fresh part). The
-  // team's task record is not read here, so the order of the listeners does not matter.
+  // team's task record is not read here, so the order of the listeners does not matter. The
+  // host gives every session event a `seq` and every turn end its `data.turn`; an end without
+  // both numbers is not counted: genie-dsh never invents an order.
   ctx.on?.('session/event', (session, event) => {
     const entry = load().wishes.find((wish) => wish.sessionId && wish.sessionId === session?.id);
     if (!entry || !event) return;
@@ -721,8 +942,13 @@ export function install(rt) {
     if (event.type !== 'turn/end' || rt.cutByRestart?.(event.data?.reason)) return;
     const outcome = turnOutcome(event.data?.reason);
     if (outcome === undefined) return;
-    if (awaitsEnd(entry)) void settle(entry, outcome);
-    else void sweepSoon();
+    const turn = event.data?.turn;
+    const { seq } = event;
+    if (!Number.isSafeInteger(turn) || !Number.isSafeInteger(seq)) {
+      rt.warn?.('genie: wish %s: a turn end without a numeric data.turn and seq was not counted', entry.branch);
+      return;
+    }
+    void settle(entry, outcome, { turn, seq });
   });
 
   // Startup: a wish whose task ended while this plugin was not listening takes the team's
@@ -741,6 +967,9 @@ export function install(rt) {
     const settling = [];
     for (const entry of load().wishes) {
       if (entry.v !== WISH_VERSION || entry.state !== 'working' || !entry.sessionId) continue;
+      // A record with a checkpoint was classified by a live turn end: the task status has no
+      // turn identity to order against it.
+      if (entry.ended !== undefined) continue;
       const outcome = Object.hasOwn(tasks, entry.sessionId) ? taskOutcome(tasks[entry.sessionId]?.status) : 'lost';
       if (outcome !== undefined) settling.push(settle(entry, outcome));
     }
@@ -784,7 +1013,7 @@ export function install(rt) {
           // A v2 wish carries its state (wishes.js), which the row shows instead of the task status.
           wishes: load()
             .wishes.slice(0, WISHES_KEPT)
-            .map(({ slug, title, branch, sessionId, botId, at, state }) => ({
+            .map(({ slug, title, branch, sessionId, botId, at, state, error }) => ({
               slug,
               title,
               branch,
@@ -792,6 +1021,7 @@ export function install(rt) {
               botId,
               at,
               ...(state === undefined ? {} : { state }),
+              ...(typeof error === 'string' && error !== '' ? { error: redact(error) } : {}),
             })),
         },
       })),
@@ -836,6 +1066,38 @@ export function install(rt) {
           const said = `The wish did not start: ${error?.message ?? error}`;
           return `${said}${keptNote(left)}`;
         }
+      },
+    }),
+  );
+
+  // Deliverable 8: Genie hears each wish's outcome word and error from this read-only tool.
+  ctx.tools.register(
+    defineTool({
+      name: 'list_wishes',
+      description:
+        "Genie only. Lists your recent wishes, newest first, with each one's outcome words and error: call it when a wish's report arrives, and tell the user the words and the error's fix.",
+      parameters: {},
+      output,
+      async execute(_args, exec) {
+        await ready;
+        await rt.load();
+        const bot = rt.botOf(rt.selfOf(exec.agent?.id));
+        if (bot?.kind !== GENIE_KIND) return 'Only Genie lists wishes. Ask Genie in its chat.';
+        const wishes = load()
+          .wishes.filter((wish) => wish.botId === bot.id)
+          .slice(0, WISHES_KEPT)
+          .map(({ slug, title, branch, state, error, folder, sessionId, endedAt }) => ({
+            slug,
+            title,
+            branch,
+            state: state ?? 'working',
+            words: STATE_WORDS[state ?? 'working'] ?? 'Ended',
+            error: typeof error === 'string' && error !== '' ? redact(error) : null,
+            copy: folder ?? null,
+            sessionId: sessionId ?? null,
+            endedAt: endedAt ?? null,
+          }));
+        return JSON.stringify(wishes);
       },
     }),
   );

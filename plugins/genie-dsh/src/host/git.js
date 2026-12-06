@@ -2,7 +2,16 @@
 // is the folder a repository with a commit, and a clone on a new branch for the wish.
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import { dirname, join } from 'node:path';
 import { redact } from './binding.js';
@@ -70,14 +79,17 @@ export async function gitProblem({ platform = process.platform, exec = run } = {
 export const git = (args, cwd) => run('git', args, { cwd });
 
 /**
- * A wish's git: `g(step, args, cwd)` runs one command with `options.env` (read at each call,
- * so the binding can set it once it is known) and, when `options.note` is given, hands it
- * `{ step, argv, code, ms }` with every http(s) URL in argv written without its userinfo.
+ * A wish's git: `g(step, args, cwd, timeout, env)` runs one command with `options.env` (read
+ * at each call, so the binding can set it once it is known) plus that call's own `env`, and,
+ * when `options.note` is given, hands it `{ step, argv, code, ms }` with every http(s) URL in
+ * argv written without its userinfo. `options.wrap` is the injectable runner (the plugin
+ * config's `git`): `wrap({ step, args, cwd }, next)` may observe, delay or fail a call.
  */
 export function gitRunner(options = {}) {
-  return async (step, args, cwd, timeout) => {
+  return async (step, args, cwd, timeout, env) => {
     const started = Date.now();
-    const result = await run('git', args, { cwd, env: options.env, timeout });
+    const next = () => run('git', args, { cwd, env: { ...options.env, ...env }, timeout });
+    const result = await (typeof options.wrap === 'function' ? options.wrap({ step, args, cwd }, next) : next());
     options.note?.({ step, argv: ['git', ...args].map(redact), code: result.code, ms: Date.now() - started });
     return result;
   };
@@ -120,10 +132,17 @@ export async function initRepo(dir) {
   return { ok: true };
 }
 
+/** The store new grants use (deliverable 3): one bare repository per project in the team home. */
 export function storeFor(home, repo) {
-  const key = createHash('sha256').update(realpathSync(repo)).digest('hex').slice(0, 16);
-  return join(canonicalPath(home), 'genie-objects', `${key}.git`);
+  return join(canonicalPath(home), 'genie-stores', `${storeKey(repo)}.git`);
 }
+
+/** The store 0.2.3 filled with every head and tag: kept for the copies that borrow it, never fetched into. */
+export function legacyStoreFor(home, repo) {
+  return join(canonicalPath(home), 'genie-objects', `${storeKey(repo)}.git`);
+}
+
+const storeKey = (repo) => createHash('sha256').update(realpathSync(repo)).digest('hex').slice(0, 16);
 
 export function storeProblem(store, wishesRoot, folder) {
   const path = canonicalPath(store);
@@ -135,22 +154,16 @@ export function storeProblem(store, wishesRoot, folder) {
   return null;
 }
 
-const headRefs = '+refs/heads/*:refs/heads/*';
-const tagRefs = '+refs/tags/*:refs/tags/*';
-// The tags a copy borrowed at its grant, so the cleanup can tell them from tags the wish made.
+// New copies borrow no tag; this prefix stays readable for copies made by 0.2.3 (reap-gates.js).
 export const BORROWED_TAGS = 'refs/genie-borrowed/tags/';
-const fetchFlags = ['fetch', '--quiet', '--no-tags', '--no-recurse-submodules', '--no-auto-gc'];
-const gitFailure = (result, fallback) => ({ ok: false, error: redact(result.stderr) || fallback });
-
-async function refreshStore(repo, dir, base, g) {
-  const refs = await g('store-refs', [...fetchFlags, '--prune', '--', repo, headRefs, tagRefs], dir, STORE_TIMEOUT_MS);
-  if (!refs.ok) return gitFailure(refs, 'git could not refresh the object store');
-  if (await commitOf(dir, base, g, 'store-base')) return { ok: true };
-  const fetched = await g('store-fetch-base', [...fetchFlags, '--', repo, base], dir, STORE_TIMEOUT_MS);
-  if (!fetched.ok) return gitFailure(fetched, 'git could not fetch the base into the object store');
-  if (await commitOf(dir, base, g, 'store-base')) return { ok: true };
-  return { ok: false, error: `the object store does not have base commit ${base}` };
-}
+const fetchFlags = ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules'];
+const storeFetch = ['-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...fetchFlags, '--refmap='];
+const failed = (error) => ({ ok: false, error });
+const OID = /\b(?:[0-9a-f]{64}|[0-9a-f]{40})\b/g;
+/** The object ids git named in its text (hex only; the text itself is never kept). */
+export const oidsIn = (text) => [...new Set(String(text ?? '').match(OID) ?? [])];
+const MISSING_TEXT = /\bmissing\b|did not send all necessary objects|unable to read|bad object|not our ref/i;
+export const looksMissing = (text) => MISSING_TEXT.test(String(text ?? ''));
 
 function checkStore(store) {
   if (!lstatSync(store).isDirectory() || realpathSync(store) !== store) {
@@ -165,19 +178,22 @@ function checkStore(store) {
   }
 }
 
-/** Populate by transport so the store owns its objects even when the project uses alternates. */
-export async function ensureStore(repo, store, base, g = plainGit) {
+/**
+ * The store, made when absent: init and configure in a temp directory, then renameSync. A
+ * creator that finds the store already there (EEXIST/ENOTEMPTY) drops its temp and uses the
+ * winner's. Nothing is fetched here: every fetch runs in the final store.
+ */
+export async function ensureStore(repo, store, g = plainGit) {
   let temp;
   try {
     try {
       const problem = checkStore(store);
-      if (problem !== null) return { ok: false, error: problem };
-      return await refreshStore(repo, store, base, g);
+      return problem === null ? { ok: true } : failed(problem);
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }
     const format = await g('store-format', ['rev-parse', '--show-object-format'], repo);
-    if (!format.ok) return gitFailure(format, 'git could not read the project object format');
+    if (!format.ok) return failed(`git could not read the object format of ${repo} (git exited ${format.code})`);
     mkdirSync(dirname(store), { recursive: true });
     temp = mkdtempSync(join(dirname(store), '.initializing-'));
     const init = await g(
@@ -185,54 +201,123 @@ export async function ensureStore(repo, store, base, g = plainGit) {
       ['init', '--bare', '--quiet', '--template=', `--object-format=${format.stdout}`],
       temp,
     );
-    if (!init.ok) return gitFailure(init, 'git could not initialize the object store');
+    if (!init.ok) return failed(`git could not initialize the object store (git exited ${init.code})`);
     for (const [key, value] of [
       ['gc.pruneExpire', 'never'],
       ['gc.auto', '0'],
+      ['maintenance.auto', 'false'],
     ]) {
       const config = await g('store-config', ['config', key, value], temp);
-      if (!config.ok) return gitFailure(config, `git could not set ${key} in the object store`);
+      if (!config.ok) return failed(`git could not set ${key} in the object store (git exited ${config.code})`);
     }
-    const refreshed = await refreshStore(repo, temp, base, g);
-    if (!refreshed.ok) return refreshed;
-    const problem = checkStore(temp);
-    if (problem !== null) return { ok: false, error: problem };
-    renameSync(temp, store);
-    temp = undefined;
-    return { ok: true };
+    try {
+      renameSync(temp, store);
+      temp = undefined;
+    } catch (error) {
+      if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
+    }
+    const problem = checkStore(store);
+    return problem === null ? { ok: true } : failed(problem);
   } catch (error) {
-    return { ok: false, error: redact(error.message) };
+    return failed(redact(error.message));
   } finally {
     if (temp !== undefined) rmSync(temp, { recursive: true, force: true });
   }
 }
 
+const CARRIED = new Set(['credential.helper', 'credential.usehttppath', 'credential.username', 'core.sshcommand']);
+
+/**
+ * The environment of the store fetch and the probe only (deliverable 4): GIT_CONFIG_* with
+ * remote.genie-base.url = the remote's URL as git resolves it, then, from the project's own
+ * --local config, exactly credential.helper (every value, in order), credential.useHttpPath,
+ * credential.username and core.sshCommand. Never in argv, a config file, a record or a log.
+ */
+export async function carriedConfig(repo, url, g = plainGit) {
+  const pairs = [['remote.genie-base.url', url]];
+  const wanted = '^(credential|core)\\.';
+  const local = await g('carried-config', ['config', '--local', '--null', '--get-regexp', wanted], repo);
+  if (local.ok) {
+    for (const item of local.stdout.split('\0').filter(Boolean)) {
+      const at = item.indexOf('\n');
+      const key = at === -1 ? item : item.slice(0, at);
+      if (CARRIED.has(key.toLowerCase())) pairs.push([key, at === -1 ? '' : item.slice(at + 1)]);
+    }
+  }
+  const env = { GIT_CONFIG_COUNT: String(pairs.length) };
+  pairs.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key;
+    env[`GIT_CONFIG_VALUE_${i}`] = value;
+  });
+  return env;
+}
+
+/**
+ * The grant's pin (deliverable 1): its base fetched into `pin` in the store, from the remote
+ * (`carried` set, as genie-base) or, in local mode, from the project's HEAD. `{ ok, sha }`, or
+ * `{ ok: false, code, stderr, incomplete }` for the caller to put in a fixed sentence:
+ * `incomplete` when git exited 0 and stored no pin (a shallow remote's refs are refused).
+ */
+export async function pinBase({ store, pin, base, repo, carried, g = plainGit }) {
+  const source = carried ? ['genie-base', `+refs/heads/${base}:${pin}`] : ['--', repo, `+HEAD:${pin}`];
+  const fetched = await g('store-fetch', [...storeFetch, ...source], store, STORE_TIMEOUT_MS, carried);
+  if (!fetched.ok) return { ok: false, code: fetched.code, stderr: fetched.stderr };
+  const sha = await commitOf(store, pin, g, 'store-pin');
+  return sha === null ? { ok: false, code: 0, stderr: '', incomplete: true } : { ok: true, sha };
+}
+
+/** A scoped wish's named branches, from the project into refs/genie/grants/<id>/given/<b>. */
+export async function pinGiven({ store, grant, repo, branches, g = plainGit }) {
+  for (const branch of branches) {
+    const ref = `${grant}given/${branch}`;
+    const fetched = await g('store-given', [...storeFetch, '--', repo, `+refs/heads/${branch}:${ref}`], store);
+    if (!fetched.ok || (await commitOf(store, ref, g, 'store-given-pin')) === null)
+      return { ok: false, branch, code: fetched.code, stderr: fetched.stderr };
+  }
+  return { ok: true };
+}
+
+/** Deletes every ref of one grant (`refs/genie/grants/<id>/`) from the store; true when none is left. */
+export async function dropGrant(store, grant, g = plainGit) {
+  if (typeof grant !== 'string' || !/^refs\/genie\/grants\/[^/]+\/$/.test(grant)) return false;
+  const refs = await g('drop-grant-refs', ['for-each-ref', '--format=%(refname)', grant], store);
+  if (!refs.ok) return false;
+  for (const ref of refs.stdout.split('\n').filter(Boolean)) await g('drop-grant', ['update-ref', '-d', ref], store);
+  const left = await g('drop-grant-refs', ['for-each-ref', '--format=%(refname)', grant], store);
+  return left.ok && left.stdout === '';
+}
+
+/** The grant prefix `refs/genie/grants/<id>/` of a pin, or null. */
+export const grantOf = (pin) => (/^(refs\/genie\/grants\/[^/]+\/)base$/.exec(String(pin ?? '')) ?? [])[1] ?? null;
+
 /**
  * The wish owns its Git directory, index, refs and new objects so DSH can confine writes to
- * the wish folder. It borrows existing objects through an alternate in the team home.
+ * the wish folder. It borrows the store's objects through an alternate in the team home and
+ * fetches from it only the grant's pin, as origin/<base>, and its given branches: no other
+ * head, no tag (deliverable 2).
  *
  * Its origin is the project folder, which no wish pushes into, so origin's push URL goes
  * nowhere. A plain wish (`plain`) also gets an empty credential helper: nothing the host
  * does in its copy needs credentials, so the default routes to a push are gone in code, not
  * only in the brief's words. A scoped follow-up keeps the user's helper for its `publish`.
  */
-export async function cloneForWish(repo, dir, branch, base, { g = plainGit, plain = true, store } = {}) {
+export async function cloneForWish(repo, dir, branch, options) {
+  const { g = plainGit, plain = true, store, grant, base, baseSha, given = [] } = options;
   const format = await g('copy-format', ['rev-parse', '--show-object-format'], store);
-  if (!format.ok) return gitFailure(format, 'git could not read the object store format');
+  if (!format.ok) return failed(`git could not read the object store format (git exited ${format.code})`);
   const init = await g('copy-init', ['init', '--quiet', '--template=', `--object-format=${format.stdout}`, dir]);
-  if (!init.ok) return gitFailure(init, 'git could not initialize the wish copy');
+  if (!init.ok) return failed(`git could not initialize the wish copy (git exited ${init.code})`);
   writeFileSync(join(dir, '.git', 'objects', 'info', 'alternates'), `${join(store, 'objects')}\n`, { flag: 'wx' });
   const origin = await g('copy-origin', ['remote', 'add', 'origin', repo], dir);
-  if (!origin.ok) return gitFailure(origin, 'git could not set the wish origin');
-  const borrowed = `+refs/tags/*:${BORROWED_TAGS}*`;
-  const refs = await g(
-    'copy-refs',
-    [...fetchFlags, '--', store, '+refs/heads/*:refs/remotes/origin/*', tagRefs, borrowed],
-    dir,
-  );
-  if (!refs.ok) return gitFailure(refs, 'git could not load refs from the object store');
-  const checkout = await g('checkout', ['checkout', '--quiet', '-b', branch, base], dir);
-  if (!checkout.ok) return { ok: false, error: redact(checkout.stderr) || 'git checkout failed' };
+  if (!origin.ok) return failed(`git could not set the wish origin (git exited ${origin.code})`);
+  const refspecs = [`+${grant}base:refs/remotes/origin/${base}`];
+  for (const name of given) refspecs.push(`+${grant}given/${name}:refs/remotes/origin/${name}`);
+  const refs = await g('copy-fetch', [...fetchFlags, '--refmap=', '--', store, ...refspecs], dir);
+  if (!refs.ok) return failed(`git could not load the base from the object store (git exited ${refs.code})`);
+  if ((await commitOf(dir, `refs/remotes/origin/${base}`, g, 'copy-base')) !== baseSha)
+    return failed(`the copy's origin/${base} is not the pinned base ${baseSha.slice(0, 12)}`);
+  const checkout = await g('checkout', ['checkout', '--quiet', '-b', branch, baseSha], dir);
+  if (!checkout.ok) return { ...failed(`git checkout exited ${checkout.code}`), checkout: true };
   for (const [key, fallback] of [
     ['user.name', 'Genie'],
     ['user.email', 'genie@localhost'],
@@ -246,20 +331,123 @@ export async function cloneForWish(repo, dir, branch, base, { g = plainGit, plai
   if (plain) lockout.push(['config', 'credential.helper', '']);
   for (const args of lockout) {
     const set = await g('no-push', args, dir);
-    if (!set.ok) return { ok: false, error: redact(set.stderr) || `git ${args.join(' ')} failed` };
+    if (!set.ok) return failed(`git ${args.join(' ')} exited ${set.code}`);
   }
   return { ok: true };
 }
 
 /**
- * Brings a wish's branch from its clone into the project, never overwriting one there that
- * moved elsewhere. `code` is git's exit code, for the wish's evidence.
+ * Deliverable 2's gate, before any task starts: the store and the copy are not shallow, the
+ * base walks to its roots, and fsck --connectivity-only in the copy finds nothing missing.
+ * null when complete, else `{ shallow }` or `{ missing: <oid or null> }`.
  */
-export async function fetchWishBranch(repo, dir, branch, g = plainGit) {
-  const result = await g('fetch-back', ['fetch', '--quiet', dir, `refs/heads/${branch}:refs/heads/${branch}`], repo);
-  return result.ok
-    ? { ok: true, code: 0 }
-    : { ok: false, code: result.code, error: redact(result.stderr) || 'git fetch failed' };
+export async function incompleteCopy(store, dir, baseSha, g = plainGit) {
+  for (const where of [store, dir]) {
+    const shallow = await g('gate-shallow', ['rev-parse', '--is-shallow-repository'], where);
+    if (!shallow.ok || shallow.stdout !== 'false') return { shallow: true };
+  }
+  const walk = await g('gate-walk', ['rev-list', '--quiet', baseSha], dir);
+  const fsck = await g('gate-fsck', ['fsck', '--connectivity-only', '--no-dangling', '--no-progress'], dir);
+  const text = `${fsck.stdout}\n${fsck.stderr}\n${walk.stderr}`;
+  if (walk.ok && fsck.ok && !/missing|broken/i.test(fsck.stdout)) return null;
+  const named = text.split('\n').filter((line) => /missing|broken|bad|unable/i.test(line));
+  return { missing: oidsIn(named.join('\n'))[0] ?? null };
+}
+
+/**
+ * Who lacks `oid` when the base came incomplete: the same fetch into an empty temporary bare
+ * repository (no haves). `remote` when the probe fails on that object too, `store` when the
+ * probe gets it (Genie's store is damaged), else `unknown`.
+ */
+export async function probeBase({ store, base, carried, oid, g = plainGit }) {
+  let temp;
+  try {
+    temp = mkdtempSync(join(dirname(store), '.probe-'));
+    const format = await g('probe-format', ['rev-parse', '--show-object-format'], store);
+    const objectFormat = `--object-format=${format.stdout}`;
+    const init = await g('probe-init', ['init', '--bare', '--quiet', '--template=', objectFormat], temp);
+    if (!init.ok) return 'unknown';
+    const fetched = await g(
+      'probe-fetch',
+      [...storeFetch, 'genie-base', `+refs/heads/${base}:refs/genie/probe`],
+      temp,
+      STORE_TIMEOUT_MS,
+      carried,
+    );
+    if (fetched.ok) {
+      if (oid === null) return 'store';
+      return (await g('probe-has', ['cat-file', '-e', oid], temp)).ok ? 'store' : 'unknown';
+    }
+    if (oid !== null ? oidsIn(fetched.stderr).includes(oid) : looksMissing(fetched.stderr)) return 'remote';
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  } finally {
+    if (temp !== undefined) rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+const readBytes = (path) => {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+};
+const sameBytes = (a, b) => (a === null || b === null ? a === b : a.equals(b));
+
+/**
+ * Brings `branch` back from the copy into the project (deliverable 5), and says whether it
+ * really came: after the fetch the project's refs/heads/<branch> must be the copy's head and
+ * the project's shallow file byte-identical, whatever git's exit code. Never `+`, never
+ * --update-shallow. A shallow copy's roots the project lacks are fetched first from the
+ * project's own remote into refs/genie/roots/<nonce> (deleted after), then one retry.
+ * `{ ok: true, code }` or `{ ok: false, code, reason: 'root' | 'moved' | 'other', root, sha }`.
+ */
+export async function bringBack({ repo, dir, branch, remote = null, g = plainGit }) {
+  const head = await commitOf(dir, `refs/heads/${branch}`, g, 'back-head');
+  const gitDir = await g('back-git-dir', ['rev-parse', '--absolute-git-dir'], repo);
+  if (head === null || !gitDir.ok) return { ok: false, code: null, reason: 'other' };
+  const shallowFile = join(gitDir.stdout, 'shallow');
+  const before = readBytes(shallowFile);
+  const roots = String(readBytes(join(dir, '.git', 'shallow')) ?? '')
+    .split('\n')
+    .filter((line) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(line));
+  const lacking = async () => {
+    const out = [];
+    for (const root of roots) {
+      if (!(await g('back-root', ['cat-file', '-e', `${root}^{commit}`], repo)).ok) out.push(root);
+    }
+    return out;
+  };
+  // Read before any fetch-back: a refused fetch still stores the objects it received.
+  const fetched = [];
+  let missing = await lacking();
+  if (missing.length > 0 && typeof remote === 'string') {
+    const nonce = `${Date.now()}-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
+    for (const [i, root] of missing.entries()) {
+      const ref = `refs/genie/roots/${nonce}-${i}`;
+      const got = await g('back-fetch-root', [...fetchFlags, remote, `${root}:${ref}`], repo, STORE_TIMEOUT_MS);
+      if (got.ok) fetched.push(ref);
+    }
+    if (fetched.length > 0) missing = await lacking();
+  }
+  try {
+    let code = null;
+    for (let attempt = 0; attempt < (fetched.length > 0 ? 2 : 1); attempt++) {
+      const back = await g('fetch-back', [...fetchFlags, '--', dir, `refs/heads/${branch}:refs/heads/${branch}`], repo);
+      code = back.code;
+      const after = await commitOf(repo, `refs/heads/${branch}`, g, 'back-verify');
+      if (after === head && sameBytes(before, readBytes(shallowFile))) return { ok: true, code };
+    }
+    if (missing.length > 0) return { ok: false, code, reason: 'root', root: missing[0] };
+    const now = await commitOf(repo, `refs/heads/${branch}`, g, 'back-verify');
+    if (now !== null && now !== head) return { ok: false, code, reason: 'moved', sha: now };
+    return { ok: false, code, reason: 'other' };
+  } finally {
+    for (const ref of fetched) await g('back-drop-root', ['update-ref', '-d', ref], repo);
+  }
 }
 
 /** The commit `ref` is on in `dir`, or null. */

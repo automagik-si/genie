@@ -132,12 +132,20 @@ test('T1: the wish starts from the upstream tip, not the stale local dev, and th
     base: 'dev',
     baseSource: 'dev',
   });
-  assert.equal(stepsOf(wish, 'fetch-base')[0].code, 0);
-  assert.deepEqual(stepsOf(wish, 'fetch-base')[0].argv.slice(1, 5), [
+  // The base is fetched into Genie's store, never into the project (copy isolation, deliverable 1).
+  assert.equal(stepsOf(wish, 'fetch-base').length, 0);
+  assert.equal(stepsOf(wish, 'store-fetch')[0].code, 0);
+  assert.deepEqual(stepsOf(wish, 'store-fetch')[0].argv.slice(1, 11), [
+    '-c',
+    'gc.auto=0',
+    '-c',
+    'maintenance.auto=false',
     'fetch',
     '--quiet',
     '--no-tags',
-    '--recurse-submodules=no',
+    '--no-write-fetch-head',
+    '--no-recurse-submodules',
+    '--refmap=',
   ]);
   assert.match(team.record.tasks[0].text, new RegExp(`made from ${tip.slice(0, 12)}`));
   // The checkout: branch, HEAD, index and working tree as they were; local dev not moved.
@@ -307,11 +315,10 @@ test('T2: a failing fetch from a URL with a credential is refused without the cr
     const { rt, tools } = compose(team);
     await rt.genieReady;
     const answer = await grant(tools, 'g', { title: 'Offline', wish: 'w' });
-    assert.match(
-      answer,
-      /^The wish did not start: Genie could not fetch dev from origin \(https:\/\/127\.0\.0\.1:1\/o\/r\.git\)/,
-    );
-    assert.match(answer, /Run git fetch origin dev in .*, then ask again\./);
+    // One fixed sentence: the remote's name, git's exit code and the fix, never git's text.
+    const fixed = /^Genie could not fetch refs\/heads\/dev from origin \(git exited \d+\), so Genie did not start/;
+    assert.match(answer, fixed);
+    assert.match(answer, /Run git fetch origin dev in .* to see git's own message, then ask again\./);
     assert.ok(!answer.includes('ghp_FAKE') && !answer.includes('token'), answer);
     const saved = existsSync(join(team.home, 'genie.json')) ? readFileSync(join(team.home, 'genie.json'), 'utf8') : '';
     assert.ok(!saved.includes('ghp_FAKE') && !saved.includes('token'));
