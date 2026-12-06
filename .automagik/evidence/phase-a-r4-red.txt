@@ -1,0 +1,38 @@
+# genie-v7-copy-isolation phase A, round 4 (on top of e5a7462): RED run
+tested SHA: f14f17b6f2736562b88f3d569614e00a23bf0b3e (branch wish/genie-v7-copy-isolation, the tests-only commit; run in a detached worktree at that SHA under $SCRATCH, clean: yes; it reads only that worktree's src)
+src at the tested SHA is the src of 38b7960 (round 3's tested SHA): git diff --stat 38b7960 f14f17b6f2736562b88f3d569614e00a23bf0b3e -- plugins/genie-dsh/src
+  (empty: identical)
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd $SCRATCH/red/wt/plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/red/tmp nice -n 10 timeout 1200 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/isolation.test.js
+versions: v22.23.1; git version 2.53.0; date: 2026-12-06T11:56:47-03:00; host: Linux 7.0.0-38-generic
+---- isolation.test.js: tests 61 pass 58 fail 3
+failing (each a new test of round 4, and C20 as the parent of C20.i; every other test passes):
+  ✖ C20 two hosts, one team home [adapter]
+  ✖ i: a v1 scoped wish whose save was refused keeps its first “before” until a save writes, even for a later turn end
+  ✖ the grant probe folder is removed best effort: one that cannot be leaves a local warning, and the grant answers the same
+why each fails at this src:
+  C20.i  v1 scoped wish, save refused, then a later turn end (turn 2, seq 2): the held "before" was keyed by turn end, so the new end read the project again after the first fetch-back had moved feature: before = after = the copy's tip, so no-change with feature moved no, start @TIP (expected local-only, start @BASE, moved and returned yes)
+  grant probe  the grant probe folder's removal (probeBase's finally) throws EACCES out of the grant, which answers with that error (<other>) instead of store-missing-object; no warning
+  sentences.tsv  copy-only-root-no-remote marked approved: data only, the catalog passes at this src
+normalized observations that missed expected.tsv:
+  - replay.disk.state = "local-only": got "no-change"
+  - replay.disk.given.feature.start = "@BASE": got "@TIP"
+  - replay.disk.given.feature.moved = "yes": got "no"
+  - grant probe answer = "store-missing-object": got "<other>" (The wish did not start: EACCES: permission denied, unlink '$SCRATCH/red/tmp/<test dir>/home/genie-stores/.probe-<id>/HEAD')
+C20.i observed (normalized) at this src:
+  C20.i	project.feature-before	@BASE
+  C20.i	holder.held	yes
+  C20.i	first.refusal	history-locked
+  C20.i	first.project.feature	@TIP
+  C20.i	first.disk.state	<none>
+  C20.i	holder.exit	0
+  C20.i	first.end	turn=1 seq=1
+  C20.i	replay.disk.state	no-change
+  C20.i	replay.disk.checkpoint	turn=2 seq=2
+  C20.i	replay.disk.given.feature.start	@TIP
+  C20.i	replay.disk.given.feature.head	@TIP
+  C20.i	replay.disk.given.feature.moved	no
+  C20.i	replay.disk.given.feature.returned	yes
+  C20.i	replay.disk.error	<none>
+  C20.i	replay.project.feature	@TIP
+  C20.i	replay.refusal	<none>
