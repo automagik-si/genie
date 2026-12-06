@@ -11,10 +11,10 @@
 //   lockinfo  prints the lock this process would write, then exits (its pid is then dead).
 //
 // The lock it writes is the format genie.js writes (C20): one JSON object naming the host
-// (boot id and host name), the pid, the process start time (/proc/<pid>/stat field 22) and a
-// token.
+// (boot id, host name and PID namespace, /proc/self/ns/pid), the pid, the process start time
+// (/proc/<pid>/stat field 22) and a token.
 import { randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, readlinkSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { createInterface } from 'node:readline';
 
@@ -24,7 +24,8 @@ function lockOf(token = randomUUID()) {
   const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
   const stat = readFileSync('/proc/self/stat', 'utf8');
   const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-  return { v: 1, host: { boot, name: os.hostname() }, pid: process.pid, start, token };
+  const pidns = readlinkSync('/proc/self/ns/pid');
+  return { v: 1, host: { boot, name: os.hostname(), pidns }, pid: process.pid, start, token };
 }
 
 if (mode === 'lockinfo') {

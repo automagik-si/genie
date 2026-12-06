@@ -1468,6 +1468,96 @@ const CASE = {
         o.set('records.on-disk', savedWishes(a.team).length);
       }),
     );
+    await t.test('e: a takeover a dead taker left is never recovered: the writer refuses and removes nothing', (st) =>
+      runCase(st, 'C20.e', async (o) => {
+        const root = variantRoot('e');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const h = open(f.PROJECT, undefined, { config: { lockWaitMs: 300 } }, root);
+        const { entry } = await grantStep(o, h, 'Orphan');
+        const history = historyFile(h);
+        const lock = `${history}.lock`;
+        const takeover = `${lock}.takeover`;
+        // Two writers on this host crashed: one holding the lock, one while taking it over.
+        const holder = execFileSync(process.execPath, ['--import', RESOLVE, CHILD, 'lockinfo'], { encoding: 'utf8' }).trim();
+        const taker = execFileSync(process.execPath, ['--import', RESOLVE, CHILD, 'lockinfo'], { encoding: 'utf8' }).trim();
+        o.set('pids-alive', [alive(JSON.parse(holder).pid), alive(JSON.parse(taker).pid)]);
+        writeFileSync(lock, holder);
+        writeFileSync(takeover, taker);
+        const lockFiles = () => readdirSync(h.team.home).filter((name) => name.startsWith('genie.json.lock'));
+        const before = { lock: digest(lock), takeover: digest(takeover), history: digest(history), files: lockFiles() };
+        commit(entry.folder, 'one', 'one.txt');
+        const after = await turnEnd(h, entry);
+        o.set('lock.bytes', same(before.lock, digest(lock)));
+        o.set('takeover.bytes', same(before.takeover, digest(takeover)));
+        o.set('history', same(before.history, digest(history)));
+        o.set('lock-files', same(before.files.join(' '), lockFiles().join(' ')));
+        o.set('record.state', after?.state);
+        o.raw('refusal', warningSentences(o, h));
+        rmSync(lock, { force: true });
+        rmSync(takeover, { force: true });
+      }),
+    );
+    await t.test('f: a lock from another PID namespace, with this boot id and host name, is never taken', (st) =>
+      runCase(st, 'C20.f', async (o) => {
+        const root = variantRoot('f');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const h = open(f.PROJECT, undefined, { config: { lockWaitMs: 300 } }, root);
+        const { entry } = await grantStep(o, h, 'Namespace');
+        const history = historyFile(h);
+        const lock = `${history}.lock`;
+        const dead = JSON.parse(
+          execFileSync(process.execPath, ['--import', RESOLVE, CHILD, 'lockinfo'], { encoding: 'utf8' }).trim(),
+        );
+        // A container with this host's boot id and name: its pid numbers are not this host's.
+        const other = JSON.stringify({ ...dead, host: { ...dead.host, pidns: 'pid:[1]' }, token: 'other-namespace' });
+        o.set('pid-alive-here', alive(dead.pid));
+        writeFileSync(lock, other);
+        const before = digest(history);
+        commit(entry.folder, 'one', 'one.txt');
+        await turnEnd(h, entry);
+        o.set('lock.kept', textOf(lock) === other);
+        o.set('history', same(before, digest(history)));
+        o.raw('refusal', warningSentences(o, h));
+        rmSync(lock, { force: true });
+      }),
+    );
+    await t.test('g: a turn end whose save was refused is saved when the same end comes again', (st) =>
+      runCase(st, 'C20.g', async (o) => {
+        const root = variantRoot('g');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const h = open(f.PROJECT, undefined, { config: { lockWaitMs: 300 } }, root);
+        const { entry } = await grantStep(o, h, 'Replay');
+        commit(entry.folder, 'work', 'work.txt');
+        o.label('HEAD', refAt(entry.folder, `refs/heads/${entry.branch}`));
+        const history = historyFile(h);
+        const lock = `${history}.lock`;
+        // Another live process holds the lock past this host's wait.
+        const holder = child('hold', lock, '2000', history);
+        o.set('holder.held', (await holder.next()) === 'held');
+        const end = h.turnEnd(entry.sessionId);
+        await quiesce(h);
+        o.raw('first.refusal', warningSentences(o, h));
+        o.set('first.disk.state', recordOf(h, entry.slug)?.state);
+        o.set('first.disk.checkpoint', checkpointOf(recordOf(h, entry.slug)));
+        o.set('holder.exit', await holder.exited);
+        o.set('lock.released', presence(lock));
+        // The same end again, in the same process: no restart, no later grant.
+        h.warnings.length = 0;
+        const mark = h.seam.calls.length;
+        h.emit(entry.sessionId, end);
+        await quiesce(h);
+        const disk = recordOf(h, entry.slug);
+        o.set('replay.disk.state', disk?.state);
+        o.set('replay.disk.checkpoint', checkpointOf(disk));
+        o.set('replay.disk.checkpoint-is-the-end', disk?.ended?.turn === end.data.turn && disk?.ended?.seq === end.seq);
+        o.set('replay.disk.evidence.head', disk?.evidence?.headSha);
+        o.set('replay.disk.error', disk?.error);
+        o.raw('replay.refusal', warningSentences(o, h));
+        // The checkpoint stayed behind, so the replay classifies again: its git commands.
+        const classified = h.seam.calls.slice(mark).filter((step) => /^(?:wish-|given-|back-|fetch-back)/.test(step));
+        o.set('replay.classify-git-calls', classified.length);
+      }),
+    );
   },
 };
 
@@ -1585,19 +1675,31 @@ test('B2a: the wish branch came back, feature did not: the copy stays until the 
   assert.equal(existsSync(entry.folder), false, 'released once refs/heads/feature is the copy’s');
 });
 
-test('B2b: feature came back, the wish branch did not: kept until it is the copy’s, then released', async () => {
-  const { f, h, entry } = await scopedCopyOnly('wish');
-  assert.equal(refAt(f.PROJECT, 'refs/heads/feature'), refAt(entry.folder, 'refs/heads/feature'), 'feature came back');
-  const head = refAt(entry.folder, `refs/heads/${entry.branch}`);
-  gitIn(f.PROJECT, 'fetch', '-q', entry.folder, `refs/heads/${entry.branch}:refs/tags/elsewhere`);
+test('B2b: only feature moved, the wish branch never left its base: kept until the project’s feature is the copy’s, then released', async () => {
+  const f = fixture('local-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry, answer } = await grantWish(h, 'Feature only', ['feature']);
+  assert.ok(entry, answer);
+  // wish/<slug> has no commit past its base, and the project has no such ref.
+  assert.equal(refAt(entry.folder, `refs/heads/${entry.branch}`), entry.baseSha);
+  assert.equal(refAt(f.PROJECT, `refs/heads/${entry.branch}`), null, 'the project has no wish branch');
+  gitIn(entry.folder, 'switch', '-q', 'feature');
+  commit(entry.folder, 'feature work', 'feat.txt');
+  gitIn(entry.folder, 'switch', '-q', entry.branch);
+  const tip = refAt(entry.folder, 'refs/heads/feature');
+  // The project's feature diverged: the fetch-back is refused.
+  fixture('move-branch.sh', f.PROJECT, 'feature');
+  const ended = await turnEnd(h, entry);
+  assert.equal(ended.state, 'copy-only');
   age(entry.folder);
   await sweep(h);
-  assert.equal(existsSync(entry.folder), true);
+  assert.equal(existsSync(entry.folder), true, 'kept while the project’s feature is not the copy’s');
   assert.deepEqual(keptReasons(h, entry.folder), ['copy-only']);
-  gitIn(f.PROJECT, 'update-ref', `refs/heads/${entry.branch}`, head);
+  gitIn(f.PROJECT, 'update-ref', 'refs/heads/feature', tip);
+  assert.equal(refAt(f.PROJECT, `refs/heads/${entry.branch}`), null, 'the wish branch is still absent');
   age(entry.folder);
   await sweep(h);
-  assert.equal(existsSync(entry.folder), false, 'released, not kept for ever');
+  assert.equal(existsSync(entry.folder), false, 'released once refs/heads/feature is the copy’s');
 });
 
 test('sentence copy-only-other: a fetch-back git refuses, with the project branch untouched', async () => {
@@ -1628,6 +1730,25 @@ test('sentence copy-only-root-unfetched: the root could not be fetched, so its a
   const upstream = fileURLToPath(f.UPSTREAM_URL);
   execFileSync('mv', [upstream, `${upstream}.gone`]);
   const ended = await turnEnd(h, entry);
+  assert.equal(ended.state, 'copy-only');
+  assert.equal(sentenceOf(o, ended.error), 'copy-only-root-unfetched', o.norm(ended.error));
+});
+
+test('sentence copy-only-root-unfetched: an ambiguous stderr ("unable to read …") proves no root missing', async () => {
+  const o = observer('sentence.copy-only-root-ambiguous');
+  const f = o.fx('remote-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'Ambiguous');
+  fixture('advance.sh', join(dir, 'fx'));
+  fixture('advance.sh', join(dir, 'fx'));
+  const { ROOT } = o.fx('agent-own-shallow.sh', entry.folder, f.UPSTREAM_URL);
+  // The root fetch, and any empty-repository probe of it, fail with a read error that names
+  // the root but does not say the remote lacks it.
+  const ambiguous = { ok: false, code: 128, stdout: '', stderr: `error: unable to read ${ROOT}\nfatal: bad object ${ROOT}` };
+  h.seam.hook = (call, next) => (/^back-(?:fetch-root|probe-)/.test(call.step) ? ambiguous : next());
+  const ended = await turnEnd(h, entry);
+  h.seam.hook = undefined;
+  assert.ok(h.seam.calls.includes('back-fetch-root'), 'the root fetch ran');
   assert.equal(ended.state, 'copy-only');
   assert.equal(sentenceOf(o, ended.error), 'copy-only-root-unfetched', o.norm(ended.error));
 });

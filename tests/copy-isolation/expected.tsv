@@ -282,3 +282,30 @@ C20.d	T.granted	=	yes
 C20.d	after-A.state	=	no-change
 C20.d	after-A.checkpoint	=	turn=1 seq=1
 C20.d	records.on-disk	=	3
+C20.e	grant.granted	=	yes
+C20.e	pids-alive	=	no no
+C20.e	lock.bytes	=	unchanged
+C20.e	takeover.bytes	=	unchanged
+C20.e	history	=	unchanged
+C20.e	lock-files	=	unchanged
+C20.e	record.state	=	working
+C20.e	refusal	=	history-takeover-orphaned
+C20.f	grant.granted	=	yes
+C20.f	pid-alive-here	=	no
+C20.f	lock.kept	=	yes
+C20.f	history	=	unchanged
+C20.f	refusal	=	history-lock-unproven
+C20.g	grant.granted	=	yes
+C20.g	holder.held	=	yes
+C20.g	first.refusal	=	history-locked
+C20.g	first.disk.state	=	working
+C20.g	first.disk.checkpoint	=	<none>
+C20.g	holder.exit	=	0
+C20.g	lock.released	=	absent
+C20.g	replay.disk.state	=	local-only
+C20.g	replay.disk.checkpoint	=	turn=1 seq=1
+C20.g	replay.disk.checkpoint-is-the-end	=	yes
+C20.g	replay.disk.evidence.head	=	@HEAD
+C20.g	replay.disk.error	=	<none>
+C20.g	replay.refusal	=	<none>
+C20.g	replay.classify-git-calls	~	^[1-9][0-9]*$
