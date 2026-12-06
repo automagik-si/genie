@@ -1339,7 +1339,7 @@ const CASE = {
           [gx, gy] = await Promise.all([x.ask({ op: 'grant', title: 'Ex' }), y.ask({ op: 'grant', title: 'Why' })]);
           o.set('X.granted', typeof gx?.sessionId === 'string');
           o.set('Y.granted', typeof gy?.sessionId === 'string');
-          if (!gx?.sessionId || !gy?.sessionId) o.stop('a child did not grant');
+          if (!gx?.sessionId || !gy?.sessionId) o.stop(`a child did not grant: ${gx?.answer} | ${gy?.answer}`);
           const ends = (h, session, turns) => h.ask({ op: 'ends', session, turns });
           // Turn 1: each ends its own wish, so each holds both records.
           await Promise.all([ends(x, gx.sessionId, [1]), ends(y, gy.sessionId, [1])]);
@@ -1680,4 +1680,20 @@ test('a copy folder with a space: the command its sentence gives works as copied
   });
   assert.equal(refAt(checkout, `refs/heads/${entry.branch}`), refAt(entry.folder, `refs/heads/${entry.branch}`));
   assert.equal(sentenceOf(o, ended.error), 'copy-only-moved', o.norm(ended.error));
+});
+
+test('C20 found: two writers of one JSON file each write their own temp file, never the other’s', async () => {
+  const { writeJson } = await import('../src/host/copy-state.js');
+  const file = join(dir, 'genie-copies-kept.json');
+  // Another host is between writing its temp file and renaming it into place.
+  const theirs = `${file}.tmp`;
+  writeFileSync(theirs, '{"theirs":true}\n');
+  writeJson(file, { mine: true });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { mine: true });
+  assert.equal(textOf(theirs), '{"theirs":true}\n', 'the other writer’s temp file is untouched');
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.startsWith('genie-copies-kept.json.')),
+    ['genie-copies-kept.json.tmp'],
+    'no temp file of this writer is left',
+  );
 });
