@@ -280,6 +280,28 @@ async function retained({ git, project, root, copy, gitDir }) {
   return { sha: head.stdout, branch: branch.stdout };
 }
 
+const branchName = /^(?!-)[^\s~^:?*[\\]+$/;
+
+/**
+ * The branches a copy-only record failed to bring back: the classifier's list, or, for a
+ * record written before it kept one (or forced to copy-only by hand), the wish branch and every
+ * given branch that moved and did not return.
+ */
+function unreturnedOf(copy) {
+  const listed = copy.evidence?.unreturned;
+  const names = Array.isArray(listed)
+    ? listed
+    : [
+        copy.branch,
+        ...Object.entries(copy.evidence?.given ?? {})
+          .filter(([, given]) => given?.moved === true && given?.returned !== true)
+          .map(([name]) => name),
+      ];
+  const valid = names.filter((name) => typeof name === 'string' && branchName.test(name));
+  // An unreadable list never frees a copy.
+  return valid.length === names.length && valid.length > 0 ? [...new Set(valid)] : null;
+}
+
 export async function copyVerdict({ copy, root, home, now, git, activity }) {
   const { folder, repo } = copy;
   try {
@@ -293,14 +315,19 @@ export async function copyVerdict({ copy, root, home, now, git, activity }) {
     const inspect = (args) => git(args, undefined, folder);
     const dirs = await inspect(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']);
     if (!dirs.ok || dirs.stdout !== `${checked.gitDir}\n${checked.gitDir}`) return { keep: 'unsupported:worktrees' };
-    // Work that did not come back (deliverable 6) keeps its copy until the project's branch is
-    // the copy's head, whatever the project's other refs reach; then the gates below decide.
+    // Work that did not come back (deliverable 6) keeps its copy until, for every branch whose
+    // return failed, the project's ref of the same name is the copy's, whatever the project's
+    // other refs reach; then the gates below decide.
     if (copy.state === 'copy-only') {
-      const ref = `refs/heads/${copy.branch}`;
-      const mine = await inspect(['rev-parse', '--verify', '--quiet', ref]);
-      const theirs = await git(['rev-parse', '--verify', '--quiet', ref], repo);
-      if (!mine.ok || !theirs.ok || mine.stdout.trim() === '' || mine.stdout.trim() !== theirs.stdout.trim())
-        return { keep: 'copy-only' };
+      const names = unreturnedOf(copy);
+      if (names === null) return { keep: 'copy-only' };
+      for (const name of names) {
+        const ref = `refs/heads/${name}`;
+        const mine = await inspect(['rev-parse', '--verify', '--quiet', ref]);
+        const theirs = await git(['rev-parse', '--verify', '--quiet', ref], repo);
+        if (!mine.ok || !theirs.ok || mine.stdout.trim() === '' || mine.stdout.trim() !== theirs.stdout.trim())
+          return { keep: 'copy-only' };
+      }
     }
     const live = await activity(copy, now);
     if (live.keep && live.keep !== 'recent') return live;

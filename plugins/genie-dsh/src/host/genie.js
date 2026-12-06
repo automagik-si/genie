@@ -968,6 +968,9 @@ export function install(rt) {
       if (state === 'local-only' && unreturned.length > 0) state = 'copy-only';
     }
     for (const item of unreturned) errors.push(notBroughtBack({ ...item, folder }));
+    // The reaper keeps a copy-only copy until each of these is the copy's in the project.
+    if (state === 'copy-only') evidence.unreturned = unreturned.map((item) => item.branch);
+    else delete evidence.unreturned;
     Object.assign(evidence, { baseSha: baseSha ?? null, headSha: head, ahead });
     if (Object.keys(given).length > 0) evidence.given = given;
     entry.state = state;
