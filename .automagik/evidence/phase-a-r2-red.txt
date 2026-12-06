@@ -45,3 +45,15 @@ command: as above, with --test-name-pattern='^B2b'
 result: tests 1 pass 0 fail 1 
   AssertionError [ERR_ASSERTION]: released once refs/heads/feature is the copy’s
   why: the 03ad576 reaper keeps a copy-only copy until the project's wish branch is the copy's; here the wish branch never moved and is absent from the project, so the copy is kept for ever
+
+==== appendix: the root-proof tests on the src of 089672f (temporary worktree under $SCRATCH, removed afterwards)
+added after the first red: tests-only commit c04cf94820375039d95bbd878bd65c5ca3522301 (the positive probe case, with the ambiguous one again)
+tested SHA: 4b938e5055182b0cf72aaf0ca412a87747a41e49 (not on the branch: c04cf94820375039d95bbd878bd65c5ca3522301 with plugins/genie-dsh/src set back to 089672f)
+src at the tested SHA is the src of 089672f: git diff --stat 089672f 4b938e5055182b0cf72aaf0ca412a87747a41e49 -- plugins/genie-dsh/src
+  (empty: identical)
+command: as above, with --test-name-pattern='^sentence copy-only-root'
+result: tests 3 pass 1 fail 2 
+  ✔ sentence copy-only-root-unfetched: the root could not be fetched, so its absence is not claimed
+  ✖ sentence copy-only-root: the remote’s own refusal of the root, seen by the empty-repository probe, is the proof
+  ✖ sentence copy-only-root-unfetched: an ambiguous stderr ("unable to read …") proves no root missing
+  why: ambiguous: "unable to read <ROOT>" counts as proof (copy-only-root); positive: no empty-repository probe runs at this src ("the probe ran" fails); its sentence there is copy-only-root too, from the project fetch's own "not our ref" text
