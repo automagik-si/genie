@@ -704,14 +704,20 @@ export function install(rt) {
     return why;
   }
 
-  /** A start that threw after the record was written: see keptNote for what is removed. */
-  function failedStart(entry, claim, error, left) {
+  /**
+   * A start that threw after the record was written: see keptNote for what is removed. A copy
+   * removed here no longer depends on its grant, so every ref of that grant goes too (its pin
+   * and given branches), and no other grant's.
+   */
+  async function failedStart(entry, claim, error, left, dropPin) {
     let why = 'uncertain';
     try {
       if (error?.levelNotSet === true) why = removeCopy(claim);
       else if (stillClaimed(claim)) why = 'ran';
     } catch {}
     if (why === 'removed') {
+      // git never throws here (gitRunner): a ref that stays is found by the next sweep's store check.
+      await dropPin();
       forgetWish(entry);
       return;
     }
@@ -871,7 +877,7 @@ export function install(rt) {
         });
       } catch (error) {
         // The error thrown is always the start's own, whatever becomes of the copy.
-        failedStart(entry, claim, error, left);
+        await failedStart(entry, claim, error, left, () => existsSync(store) && dropGrant(store, grant, g));
         throw error;
       }
       save();
