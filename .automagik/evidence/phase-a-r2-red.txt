@@ -1,0 +1,47 @@
+# genie-v7-copy-isolation phase A, round 2 (re-review of 089672f): RED run
+tested SHA: ba0ef741b58125771c8637abcce8972ee6d733bc (branch wish/genie-v7-copy-isolation, the tests-only commit; clean work tree: yes)
+src at the tested SHA is the src of 089672f: git diff --stat 089672f ba0ef741b58125771c8637abcce8972ee6d733bc -- plugins/genie-dsh/src
+  (empty: identical)
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 900 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/isolation.test.js
+versions: node v22.23.1; git version 2.53.0; date: 2026-12-06T10:55:28-03:00; host: Linux 7.0.0-38-generic
+---- isolation.test.js: tests 55 pass 49 fail 6 
+failing (each a new or changed test of round 2; every other test passes):
+  ✖ C20 two hosts, one team home [adapter]
+  ✖ c: a dead writer’s lock on this host is taken over; another host’s or an older Genie’s is not
+  ✖ e: a takeover a dead taker left is never recovered: the writer refuses and removes nothing
+  ✖ f: a lock from another PID namespace, with this boot id and host name, is never taken
+  ✖ g: a turn end whose save was refused is saved when the same end comes again
+  ✖ sentence copy-only-root-unfetched: an ambiguous stderr ("unable to read …") proves no root missing
+why each fails at this src:
+  C20.c  only the recovery text of history-lock-unproven changed (owner decision): the old sentence is <other> (foreign.refusal, old.refusal)
+  C20.e  a dead taker's genie.json.lock.takeover is removed and the lock taken over: lock.bytes, takeover.bytes, lock-files and history changed, record.state local-only, refusal <none> (expected: nothing removed, history-takeover-orphaned)
+  C20.f  a lock naming another PID namespace (same boot id and host name, a pid dead here) is taken over: lock.kept no, history changed, refusal <none> (expected: history-lock-unproven)
+  C20.g  the refused save left the in-memory checkpoint advanced: the same turn end again ran no classify (replay.classify-git-calls 0), and the disk keeps state working, no checkpoint, no evidence head
+  ambiguous root stderr  "unable to read <ROOT>" counts as proof: copy-only-root instead of copy-only-root-unfetched
+  B2b (new fixture)  passes at this src (the B2 fix 6a30240 is in); its red is the worktree run below
+normalized observations that missed expected.tsv:
+  - foreign.refusal = "history-lock-unproven": got "<other>"
+  - history = "unchanged": got "changed"
+  - lock.bytes = "unchanged": got "changed"
+  - lock-files = "unchanged": got "changed"
+  - lock.kept = "yes": got "no"
+  - old.refusal = "history-lock-unproven": got "<other>"
+  - record.state = "working": got "local-only"
+  - refusal = "history-lock-unproven": got "<none>"
+  - refusal = "history-takeover-orphaned": got "<none>"
+  - replay.classify-git-calls ~ "^[1-9][0-9]*$": got "0"
+  - replay.disk.checkpoint = "turn=1 seq=1": got "<none>"
+  - replay.disk.checkpoint-is-the-end = "yes": got "no"
+  - replay.disk.evidence.head = "@HEAD": got "<none>"
+  - replay.disk.state = "local-only": got "working"
+  - takeover.bytes = "unchanged": got "changed"
+
+==== B2b on the src of 03ad576 (temporary worktree under $SCRATCH, removed afterwards)
+tested SHA: f5edb88fa3f29eaacc18d688f5c3847eb271847d (not on the branch: the round-2 tests commit ba0ef741b58125771c8637abcce8972ee6d733bc with plugins/genie-dsh/src set back to 03ad576 in two commits)
+src at the tested SHA is the src of 03ad576: git diff --stat 03ad576 f5edb88fa3f29eaacc18d688f5c3847eb271847d -- plugins/genie-dsh/src
+  (empty: identical)
+command: as above, with --test-name-pattern='^B2b'
+result: tests 1 pass 0 fail 1 
+  AssertionError [ERR_ASSERTION]: released once refs/heads/feature is the copy’s
+  why: the 03ad576 reaper keeps a copy-only copy until the project's wish branch is the copy's; here the wish branch never moved and is absent from the project, so the copy is kept for ever
