@@ -1,5 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  closeSync,
+  fsyncSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { lstat, sameInode } from './paths.js';
 
 function readOptional(file) {
@@ -21,16 +30,27 @@ export function readHistory(file) {
   return { genieCreated: data.genieCreated === true, wishes: data.wishes };
 }
 
+/**
+ * Writes `file` whole: a temp file of this write only (several hosts may write one file of the
+ * team home at once), fsynced, then renamed into place.
+ */
 export function writeJson(file, data) {
-  const temp = `${file}.tmp`;
-  const fd = openSync(temp, 'w', 0o600);
+  const temp = `${file}.${process.pid}-${randomUUID()}.tmp`;
   try {
-    writeFileSync(fd, `${JSON.stringify(data, null, 2)}\n`);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
+    const fd = openSync(temp, 'wx', 0o600);
+    try {
+      writeFileSync(fd, `${JSON.stringify(data, null, 2)}\n`);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, file);
+  } catch (error) {
+    try {
+      unlinkSync(temp);
+    } catch {}
+    throw error;
   }
-  renameSync(temp, file);
 }
 
 const timestamp = () => new Date().toISOString();
