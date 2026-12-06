@@ -1,0 +1,35 @@
+# genie-v7-copy-isolation phase A, round 3 (re-review of c6337ba): RED run
+tested SHA: d1b7c058b7ed7ad7d8c6b737f7a9374f49c0f41a (branch wish/genie-v7-copy-isolation, the tests-only commit; clean work tree: yes; the run was on this content before the commit)
+src at the tested SHA is the src of c6337ba: git diff --stat c6337ba d1b7c058b7ed7ad7d8c6b737f7a9374f49c0f41a -- plugins/genie-dsh/src
+  (empty: identical)
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 900 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/isolation.test.js
+versions: node v22.23.1; git version 2.53.0; date: 2026-12-06T11:39:38-03:00; host: Linux 7.0.0-38-generic
+---- isolation.test.js: tests 59 pass 49 fail 10 
+failing (each a new or changed test of round 3; every other test passes):
+  ✖ a: after C7, list_wishes and the view carry copy-only and the error
+  ✖ C19 outcome to Genie [adapter]
+  ✖ C20 two hosts, one team home [adapter]
+  ✖ c: a dead writer’s lock on this host is taken over; another host’s or an older Genie’s is not
+  ✖ e: a takeover a dead taker left is never recovered: the writer refuses and removes nothing
+  ✖ f: a lock from another PID namespace, with this boot id and host name, is never taken
+  ✖ h: a v1 scoped wish (no starts) whose save was refused keeps its first “before” for the replay
+  ✖ lock format 2: the 089672f reader, and this one for format 1, cannot check a lock of the other format
+  ✖ sentence copy-only-root: the remote’s own refusal of the root, seen by the empty-repository probe, is the proof
+  ✖ the probe folder is removed best effort: one that cannot be leaves a local warning, and the outcome is the same
+why each fails at this src:
+  C20.h  v1 scoped wish, no starts: the first classification brought feature back, its save was refused, and the replay looked again: before = after = the copy's tip, so no-change with feature moved no, start @TIP (expected local-only, moved and returned yes, start @BASE)
+  probe cleanup  the probe folder's removal throws out of the classification: the record stays working (expected copy-only with the same sentence, plus one local warning)
+  lock format 2  089672f's reader proves dead a lock this build writes (it is format 1: "dead", expected "unknown"); this build would also take a format-1 lock
+  sentences  copy-only-root rewritten ("its remote did not serve that history"), copy-only-root-no-remote new (C7, C19.a), history-lock-unproven ("in another container"), history-takeover-orphaned (owner's text): the old texts are <other> (C19.a a, C20.c, C20.e, C20.f, the probe sentence test)
+normalized observations that missed expected.tsv:
+  - errors.surfaces = "list:copy-only-root-no-remote record:copy-only-root-no-remote view:copy-only-root-no-remote warning:copy-only-root-no-remote": got "list:<other> record:<other> view:<other> warning:<other>"
+  - errors.unfixed = "<none>": got "warning view list record"
+  - foreign.refusal = "history-lock-unproven": got "<other>"
+  - list.error.sentence = "copy-only-root-no-remote": got "<other>"
+  - old.refusal = "history-lock-unproven": got "<other>"
+  - refusal = "history-lock-unproven": got "<other>"
+  - refusal = "history-takeover-orphaned": got "<other>"
+  - replay.disk.given.feature.moved = "yes": got "no"
+  - replay.disk.given.feature.start = "@BASE": got "@TIP"
+  - replay.disk.state = "local-only": got "no-change"
