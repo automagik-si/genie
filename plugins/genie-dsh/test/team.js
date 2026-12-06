@@ -130,7 +130,7 @@ export function fakeTeam(
 }
 
 /** The plugin on `team`, with the DSH context it registers on. */
-export function compose(team, { agents = () => [] } = {}) {
+export function compose(team, { agents = () => [], config } = {}) {
   const tools = new Map();
   const listeners = [];
   const disposers = [];
@@ -143,18 +143,33 @@ export function compose(team, { agents = () => [] } = {}) {
     },
     'ctx',
   );
-  const rt = createRuntime(ctx, team);
-  const event = (sessionId, type, data) => {
+  const rt = createRuntime(ctx, team, config);
+  // As DSH's SessionEvent: `seq` is monotonic within the session and a `turn/end` names its
+  // `turn`, so a replayed event (emit) keeps the identity it was first emitted with.
+  const seqs = new Map();
+  const turns = new Map();
+  const emit = (sessionId, event) => {
     for (const [name, listener] of listeners) {
-      if (name === 'session/event') listener({ id: sessionId }, { type, data });
+      if (name === 'session/event') listener({ id: sessionId }, event);
     }
+    return event;
   };
-  const turnEnd = (sessionId, reason = { kind: 'completed' }) => event(sessionId, 'turn/end', { reason });
+  const event = (sessionId, type, data) => {
+    const seq = (seqs.get(sessionId) ?? 0) + 1;
+    seqs.set(sessionId, seq);
+    return emit(sessionId, { type, seq, time: Date.now(), data });
+  };
+  /** The session's next turn end; returns the event, so a test can replay it with emit. */
+  const turnEnd = (sessionId, reason = { kind: 'completed' }) => {
+    const turn = (turns.get(sessionId) ?? 0) + 1;
+    turns.set(sessionId, turn);
+    return event(sessionId, 'turn/end', { turn, reason });
+  };
   const dispose = () => {
     listeners.length = 0;
     for (const fn of disposers.splice(0).reverse()) fn?.();
   };
-  return { rt, tools, turnEnd, event, dispose };
+  return { rt, tools, turnEnd, event, emit, dispose };
 }
 
 export const grant = (tools, botId, args) => tools.get('grant_wish').execute(args, { agent: { id: botId } });
