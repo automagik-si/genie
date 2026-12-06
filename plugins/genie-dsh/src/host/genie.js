@@ -960,7 +960,7 @@ export function install(rt) {
           observed.before[name] = await commitOf(repo, `refs/heads/${name}`, g, 'given-before');
         before = observed.before[name];
       }
-      const back = await bringBack({ repo, dir: folder, branch: name, remote, g });
+      const back = await bringBack({ repo, dir: folder, branch: name, remote, g, warn: (...args) => rt.warn?.(...args) });
       let moved;
       let count = null;
       if (start === undefined) moved = (await commitOf(repo, `refs/heads/${name}`, g, 'given-after')) !== before;
@@ -973,7 +973,7 @@ export function install(rt) {
       given[name] = { start: from, head: tip, ahead: count, moved, fetch: back.code, returned: back.ok };
     }
     if (ahead !== null && ahead > 0) {
-      const back = await bringBack({ repo, dir: folder, branch, remote, g });
+      const back = await bringBack({ repo, dir: folder, branch, remote, g, warn: (...args) => rt.warn?.(...args) });
       if (!back.ok) unreturned.push({ branch, ...back });
     }
     let state;

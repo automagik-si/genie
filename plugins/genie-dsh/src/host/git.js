@@ -398,9 +398,10 @@ const REMOTE_REFUSED = /not our ref|unadvertised object|couldn't find remote ref
  * Whether `remote` (a remote of `repo`) is proven not to have `oid`, by deliverable 4's probe:
  * the fetch of that object alone into an empty temporary repository (made in `near`) fails, and
  * a line of git's stderr names that very object with the remote's refusal. A probe that cannot
- * run, that gets the object, or that fails otherwise proves nothing.
+ * run, that gets the object, or that fails otherwise proves nothing. Removing the probe's folder
+ * is best effort: one that stays is named in a local warning (`warn`), and the answer stands.
  */
-async function remoteLacks({ repo, near, remote, oid, g }) {
+async function remoteLacks({ repo, near, remote, oid, g, warn }) {
   let temp;
   try {
     const url = await g('back-probe-url', ['remote', 'get-url', remote], repo);
@@ -425,7 +426,13 @@ async function remoteLacks({ repo, near, remote, oid, g }) {
   } catch {
     return false;
   } finally {
-    if (temp !== undefined) rmSync(temp, { recursive: true, force: true });
+    if (temp !== undefined) {
+      try {
+        rmSync(temp, { recursive: true, force: true });
+      } catch (error) {
+        warn?.('genie: a probe folder was not removed: %s (%s); remove it by hand', temp, error?.code ?? error?.message);
+      }
+    }
   }
 }
 
@@ -447,7 +454,7 @@ const sameBytes = (a, b) => (a === null || b === null ? a === b : a.equals(b));
  * project's own remote into refs/genie/roots/<nonce> (deleted after), then one retry.
  * `{ ok: true, code }` or `{ ok: false, code, reason: 'root' | 'moved' | 'other', root, proven, sha }`.
  */
-export async function bringBack({ repo, dir, branch, remote = null, g = plainGit }) {
+export async function bringBack({ repo, dir, branch, remote = null, g = plainGit, warn }) {
   const head = await commitOf(dir, `refs/heads/${branch}`, g, 'back-head');
   const gitDir = await g('back-git-dir', ['rev-parse', '--absolute-git-dir'], repo);
   if (head === null || !gitDir.ok) return { ok: false, code: null, reason: 'other' };
@@ -476,7 +483,7 @@ export async function bringBack({ repo, dir, branch, remote = null, g = plainGit
       const ref = `refs/genie/roots/${nonce}-${i}`;
       const got = await g('back-fetch-root', [...fetchFlags, remote, `${root}:${ref}`], repo, STORE_TIMEOUT_MS);
       if (got.ok) fetched.push(ref);
-      else if (!(await remoteLacks({ repo, near: dirname(dir), remote, oid: root, g }))) proven = false;
+      else if (!(await remoteLacks({ repo, near: dirname(dir), remote, oid: root, g, warn }))) proven = false;
     }
     if (fetched.length > 0) missing = await lacking();
   }
