@@ -926,8 +926,18 @@ export function install(rt) {
   // refused (genie.json's lock) leaves the record as it was, so the same end delivered again
   // classifies again (its git commands run again; a branch already brought back verifies as
   // returned) and is saved then.
+  //
+  // A v1 scoped record has no start commits, so its given branch's "before" is read from the
+  // project before the fetch-back. That reading is kept per record and turn end until a save
+  // writes the outcome: a replay of the same end after a refused save uses it, since the first
+  // fetch-back already moved the project's branch, and reading again would see no move.
+  const firstBefore = new Map();
   async function classify(entry, outcome, end) {
     const evidence = copyOf(entry.evidence) ?? newEvidence();
+    const endId = end === undefined ? 'no-end' : `${end.turn}/${end.seq}`;
+    let observed = firstBefore.get(keyOf(entry));
+    if (observed?.end !== endId) observed = { end: endId, before: {} };
+    firstBefore.set(keyOf(entry), observed);
     const g = gitRunner({ note: (command) => noteCommand(evidence, command), wrap: rt.genieConfig?.git });
     const { repo, folder, branch } = entry;
     const remote = typeof entry.binding?.remote === 'string' ? entry.binding.remote : null;
@@ -944,7 +954,12 @@ export function install(rt) {
       const tip = await commitOf(folder, `refs/heads/${name}`, g, 'given-head');
       // A v1 scoped record has no start commits: its branch moved when fetching it back
       // changes the project's branch.
-      const before = start === undefined ? await commitOf(repo, `refs/heads/${name}`, g, 'given-before') : undefined;
+      let before;
+      if (start === undefined) {
+        if (!Object.hasOwn(observed.before, name))
+          observed.before[name] = await commitOf(repo, `refs/heads/${name}`, g, 'given-before');
+        before = observed.before[name];
+      }
       const back = await bringBack({ repo, dir: folder, branch: name, remote, g });
       let moved;
       let count = null;
@@ -988,6 +1003,7 @@ export function install(rt) {
       replaceIn(entry, before);
       throw error;
     }
+    firstBefore.delete(keyOf(entry));
     if (entry.error !== undefined) rt.warn?.('genie: wish %s: %s', branch, entry.error);
   }
 
