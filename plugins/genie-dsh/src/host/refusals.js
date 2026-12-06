@@ -38,16 +38,19 @@ const bringBy = (folder, branch) =>
 
 /**
  * Why a wish branch stayed in its copy (deliverable 6): the branch, the copy, the reason, the
- * safe command. A root the project lacks is called missing from the project and its remote
- * only on proof (`proven`: no remote, or the remote's answer said it lacks the object);
- * otherwise the sentence says only that Genie could not fetch that history.
+ * safe command. For a root the project lacks: with no remote (`noRemote`) the sentence says
+ * so; with a remote, it says the remote did not serve that history only on the probe's proof
+ * (`proven`: the remote refused that very object, which shows it was not served, not that it is
+ * absent); otherwise it says only that Genie could not fetch that history.
  */
-export function notBroughtBack({ branch, folder, reason, root, proven = true, sha, code }) {
+export function notBroughtBack({ branch, folder, reason, root, proven = true, noRemote = false, sha, code }) {
   const why =
     reason === 'root'
-      ? proven
-        ? `it is built on ${root}, which the project and its remote do not have`
-        : `it is built on ${root}, and Genie could not fetch that history into the project`
+      ? noRemote
+        ? `it is built on ${root}, which the project does not have, and the project has no remote to fetch it from`
+        : proven
+          ? `it is built on ${root}, which the project does not have, and its remote did not serve that history`
+          : `it is built on ${root}, and Genie could not fetch that history into the project`
       : reason === 'moved'
         ? `the project's ${branch} moved to ${sha}`
         : `git exited ${code ?? 'without a code'} and the project's ${branch} is not the copy's`;
@@ -59,12 +62,12 @@ export const historyLocked = () =>
   "Genie's wish history for this team is locked by another writer, so Genie did not change it. Ask again; if it repeats, close the other app using this team.";
 
 /**
- * genie.json's lock names a writer Genie cannot check (another host or PID namespace, an older
- * Genie): PROPOSED; its recovery text is the owner's (2026-12-06).
+ * genie.json's lock names a writer Genie cannot check (another host, container or PID
+ * namespace, another lock format, an older Genie); approved (owner and reviewer, round 3).
  */
 export const historyLockUnproven = () =>
-  "Genie's wish history for this team is locked by a writer Genie cannot check (on another computer, or an older Genie), so Genie did not change it. The lock is the file genie.json.lock beside this team's genie.json. Only after you have stopped all Genie writers for this team on every computer and confirmed none can restart, remove the stale lock. If you cannot confirm this, leave it in place.";
+  "Genie's wish history for this team is locked by a writer Genie cannot check (on another computer, in another container, or an older Genie), so Genie did not change it. The lock is the file genie.json.lock beside this team's genie.json. Only after you have stopped all Genie writers for this team on every computer and confirmed none can restart, remove the stale lock. If you cannot confirm this, leave it in place.";
 
-/** genie.json.lock.takeover was left by a taker that died, or one Genie cannot check: PROPOSED. */
+/** genie.json.lock.takeover was left by a taker that died, or one Genie cannot check; the owner's text (round 3). */
 export const historyTakeoverOrphaned = () =>
-  "Genie's wish history for this team is held by a takeover of its lock that never finished, so Genie did not change it. The takeover is the file genie.json.lock.takeover beside this team's genie.json. Only after you have stopped all Genie writers for this team on every computer and confirmed none can restart, remove that file. If you cannot confirm this, leave it in place.";
+  "Genie could not safely recover the takeover lock for this team's wish history, so it did not change the history. The lock is genie.json.lock.takeover, beside this team's genie.json. Only after you have stopped all Genie writers for this team on every computer and in every container, and confirmed none can restart, remove that file. If you cannot confirm this, leave it in place.";

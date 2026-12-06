@@ -452,7 +452,7 @@ const sameBytes = (a, b) => (a === null || b === null ? a === b : a.equals(b));
  * the project's shallow file byte-identical, whatever git's exit code. Never `+`, never
  * --update-shallow. A shallow copy's roots the project lacks are fetched first from the
  * project's own remote into refs/genie/roots/<nonce> (deleted after), then one retry.
- * `{ ok: true, code }` or `{ ok: false, code, reason: 'root' | 'moved' | 'other', root, proven, sha }`.
+ * `{ ok: true, code }` or `{ ok: false, code, reason: 'root' | 'moved' | 'other', root, proven, noRemote, sha }`.
  */
 export async function bringBack({ repo, dir, branch, remote = null, g = plainGit, warn }) {
   const head = await commitOf(dir, `refs/heads/${branch}`, g, 'back-head');
@@ -495,7 +495,8 @@ export async function bringBack({ repo, dir, branch, remote = null, g = plainGit
       const after = await commitOf(repo, `refs/heads/${branch}`, g, 'back-verify');
       if (after === head && sameBytes(before, readBytes(shallowFile))) return { ok: true, code };
     }
-    if (missing.length > 0) return { ok: false, code, reason: 'root', root: missing[0], proven };
+    if (missing.length > 0)
+      return { ok: false, code, reason: 'root', root: missing[0], proven, noRemote: typeof remote !== 'string' };
     const now = await commitOf(repo, `refs/heads/${branch}`, g, 'back-verify');
     if (now !== null && now !== head) return { ok: false, code, reason: 'moved', sha: now };
     return { ok: false, code, reason: 'other' };
