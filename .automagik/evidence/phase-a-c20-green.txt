@@ -1,0 +1,107 @@
+# genie-v7-copy-isolation phase A, C20 + review FIX-FIRST: GREEN run at the fix
+tested SHA: 089672f8e9df65d9a76185f00e0be04001a639fd (branch wish/genie-v7-copy-isolation, clean work tree: yes); later commits touch only .automagik/evidence
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 600 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/<file>.test.js (one file at a time)
+versions: node v22.23.1; git version 2.53.0; formatter: Biome not available here (no binary in the repo, the harness or PATH), files not reformatted
+date: 2026-12-06T10:39:04-03:00; host: Linux 7.0.0-38-generic
+src: git diff --stat 96ed73b 089672f8e9df65d9a76185f00e0be04001a639fd -- plugins/genie-dsh/src
+   plugins/genie-dsh/src/host/copy-state.js   |  36 ++-
+   plugins/genie-dsh/src/host/genie.js        | 460 +++++++++++++++++++++++++----
+   plugins/genie-dsh/src/host/git.js          | 315 ++++++++++++++++----
+   plugins/genie-dsh/src/host/history-lock.js | 203 +++++++++++++
+   plugins/genie-dsh/src/host/reap-gates.js   |  52 +++-
+   plugins/genie-dsh/src/host/reap.js         |  11 +
+   plugins/genie-dsh/src/host/refusals.js     |  63 ++++
+   plugins/genie-dsh/src/host/wishes.js       |  23 +-
+   8 files changed, 1021 insertions(+), 142 deletions(-)
+src since 03ad576: git diff --stat 03ad576 089672f8e9df65d9a76185f00e0be04001a639fd -- plugins/genie-dsh/src
+   plugins/genie-dsh/src/host/copy-state.js   |  36 ++++-
+   plugins/genie-dsh/src/host/genie.js        | 242 +++++++++++++++++++----------
+   plugins/genie-dsh/src/host/git.js          |  17 +-
+   plugins/genie-dsh/src/host/history-lock.js | 203 ++++++++++++++++++++++++
+   plugins/genie-dsh/src/host/reap-gates.js   |  41 ++++-
+   plugins/genie-dsh/src/host/refusals.js     |  31 +++-
+   6 files changed, 459 insertions(+), 111 deletions(-)
+---- isolation.test.js: tests 51 pass 51 fail 0 
+---- the six older files at this SHA vs the baseline (03ad576 green evidence)
+file                   baseline                   this SHA
+cleanup.test.js        19/19                      19/19
+copies.test.js         13/13                      13/13
+foundations.test.js    24/25                      24/25
+genie.test.js          37/37                      37/37
+reap.test.js           54/54                      55/55
+setup-cleanup.test.js  6/6                        6/6
+  foundations: the one failure is T3, the known zod-import failure; reap 55 = 54 + the restored legacy borrowed-tag case (T4); copies 13 = same count (S4 renamed, S5 strengthened)
+---- each new or changed test: before (red SHA, reason) -> after (this SHA)
+C20.a two processes at once          red 13c1c9e: Y.turn/X.turn = 2, not 20 (a sticky dirty mark rewrote the other's record) -> pass
+C20.b slow live writer past any age  red 13c1c9e: lock taken by age (lock.kept no, no refusal, holder exit 1) -> pass (history-locked)
+C20.c dead / foreign / old / reused  red 13c1c9e+5074e4b: dead pid's lock not taken (5 s wait, refused); foreign aged lock taken; old-format refused with the old text; reused pid not taken -> pass
+C20.d A, B changes, A again          red 13c1c9e: B's no-change reverted to working by A's next save -> pass
+C20 found: JSON temp file            red 5b53f40: writeJson consumed the other writer's <file>.tmp -> pass
+B1 refused start (levelNotSet)       red 13c1c9e: refused grant's refs/genie/grants/<id>/base left -> pass
+B2a feature unreturned               red 13c1c9e: copy removed while refs/heads/feature differed -> pass
+B2b wish branch unreturned           passes both (no defect; guards against keeping the copy for ever)
+C7 / C19.a copy-only-root (quoted)   red: unquoted folder; C19.a errors.surfaces <other> -> pass
+C10 plain copy-only-moved            red: sentence not the catalog's (unquoted) -> pass
+sentence copy-only-other             red: unquoted folder -> pass
+sentence copy-only-root-unfetched    red: claimed the remote lacks the root without proof -> pass
+sentence missing-object-side-unknown passes both (catalog coverage of an existing sentence)
+sentence local-copy-failed           passes both (catalog coverage of an existing sentence)
+copy folder with a space             red: the copied git -C ... fetch command failed (folder split) -> pass
+C12.fail / C19.b errors.surfaces     T3: exact prefix + catalog equality, shown vs empty surfaces; pass both (sentences unchanged)
+S5 v0 (copies)                       red: packet trace shows "version 2" (carried GIT_CONFIG_* replaced protocol.version=0) -> pass
+S4 renamed (copies)                  passes both (the name now says what it proves; pin-only holder asserted)
+T2 fetch-other equality (foundations) passes both (exact catalog sentence, no open regex)
+legacy borrowed tag (reap, T4)       passes both (reap-gates borrowed-tag compatibility now tested)
+---- isolation.test.js normalized observations of C20 and its sub-cases
+C20	A.granted	yes
+C20	B.granted	yes
+C20	records.on-disk	2
+C20	A.state	local-only
+C20	A.project.ref.wish	@A_HEAD
+C20	B.state	copy-only
+C20	B.error-present	yes
+C20.a	X.granted	yes
+C20.a	Y.granted	yes
+C20.a	children.exit	0 0
+C20.a	file.parses	yes
+C20.a	records.on-disk	2
+C20.a	X.turn	20
+C20.a	Y.turn	20
+C20.a	X.state	no-change
+C20.a	Y.state	no-change
+C20.a	lock.after	absent
+C20.b	grant.granted	yes
+C20.b	holder.held	yes
+C20.b	lock.kept	yes
+C20.b	other.record.state	working
+C20.b	other.refusal	history-locked
+C20.b	holder.exit	0
+C20.b	file.parses	yes
+C20.b	holder.write	yes
+C20.b	lock.after	absent
+C20.c	grant.granted	yes
+C20.c	dead.pid-alive	no
+C20.c	dead.record.state	local-only
+C20.c	dead.record.checkpoint	turn=1 seq=1
+C20.c	dead.lock.after	absent
+C20.c	dead.file.parses	yes
+C20.c	dead.refusal	<none>
+C20.c	foreign.lock.kept	yes
+C20.c	foreign.history	unchanged
+C20.c	foreign.refusal	history-lock-unproven
+C20.c	old.lock.kept	yes
+C20.c	old.history	unchanged
+C20.c	old.refusal	history-lock-unproven
+C20.c	reused.record.checkpoint	turn=4 seq=4
+C20.c	reused.lock.after	absent
+C20.c	reused.refusal	<none>
+C20.d	R.granted	yes
+C20.d	S.granted	yes
+C20.d	after-B.state	no-change
+C20.d	after-B.checkpoint	turn=1 seq=1
+C20.d	T.granted	yes
+C20.d	after-A.state	no-change
+C20.d	after-A.checkpoint	turn=1 seq=1
+C20.d	records.on-disk	3
+---- stability: the C20 cases run 4 more times at this SHA (--test-name-pattern=C20): 8/8 pass each time
