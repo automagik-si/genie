@@ -84,10 +84,11 @@ lock, below), the record stays as it was, and the same end delivered again class
 git commands run again) and is saved then. The outcome is
   one of **Local branch** (`local-only`: a branch moved and its return was verified; it is in your
   repository as a local branch, not published), **In its copy, not brought back** (`copy-only`:
-  the work is only in its copy; the error names why and the command that brings it back; a
-  shallow copy's root is called missing from your repository's remote only with proof, an
-  empty-repository fetch of that root the remote refuses, and every other failure says the root
-  could not be fetched),
+  the work is only in its copy; the error names why and the command that brings it back; for
+  a shallow copy's root your repository lacks, the error says the project has no remote to fetch
+  it from, or that its remote did not serve that history (only when an empty-repository fetch of
+  that root saw the remote refuse it, which shows it was not served, not that it is absent), and
+  every other failure says the root could not be fetched),
   **No change** (no branch moved),
   **Stopped**, **Failed** or **Lost** (the team no longer has the task's record). If the Bot team
   saw a step of the wish stop on a permission (its permission stops, kept in memory for up to
@@ -169,10 +170,17 @@ and copy reports. Several hosts on one team home may write it:
   and a token. A lock is taken over only from a writer proven dead: same host identity, and its
   pid gone, a zombie, or alive with another start time (a reused pid). Age proves nothing, so a
   slow writer keeps its lock. A lock from another host, from another PID namespace (a container
-  that shares this host's boot id and name), from an earlier build that did not name its
-  namespace, from a Genie before this one (`<pid> <uuid>`) or one that cannot be read is never
-  taken: the writer waits (5 s, or the plugin config's `lockWaitMs`) and refuses the change with
-  a fixed sentence (`history-locked`, or `history-lock-unproven`).
+  that shares this host's boot id and name), of another lock format (the lock is format 2; an
+  earlier build wrote format 1, which named no namespace), from a Genie before this one
+  (`<pid> <uuid>`) or one that cannot be read is never taken: the writer waits (5 s, or the
+  plugin config's `lockWaitMs`) and refuses the change with a fixed sentence (`history-locked`,
+  or `history-lock-unproven`). A format-1 reader (the builds before this one) likewise reads a
+  format-2 lock as one it cannot check, so neither takes the other's lock.
+- Upgrading or rolling back: stop every Genie writer of the old build for this team, on every
+  computer and in every container, keep them from restarting by themselves, and only then open
+  the same team home with the new build. No gradual update, and no rollback while writers of
+  both builds run: a lock either build leaves is one the other refuses, and is then removed by
+  hand as below.
 - Takeovers are serialized by `genie.json.lock.takeover`: only a taker holding it removes a
   lock that is not its own. That file is never recovered automatically. When its taker is proven
   dead the writer refuses at once, and when its taker cannot be checked it refuses after the
@@ -188,6 +196,15 @@ and copy reports. Several hosts on one team home may write it:
   ever proven dead, and on a file system without hard links a lock is made in place, so a
   crash can leave a partial lock that reads as uncheckable. In both, a lock a writer left
   behind is refused, never taken: there is no guarantee of progress until it is removed by hand.
+- The root probe (above) works in a folder `.probe-*` beside the copies, in
+  `<wishes root>/<project>/`, and removes it when done. Its removal is best effort: a folder
+  that cannot be removed leaves a local warning naming it, and the outcome stands. A SIGKILL or
+  a machine crash during the probe can leave one too. Each holds only an empty bare repository
+  and what the probe fetched; remove any `.probe-*` there by hand while no wish is ending.
+- The probe is a new request to your repository's remote with the authentication your
+  repository has configured (its credential helper, user name and SSH command are carried, as
+  for the store fetch). Each fetch has its own 10-minute limit, so at a turn end the root fetch
+  and the probe can take up to 20 minutes together, per missing root.
 - Open: an automatic recovery of an orphaned takeover file needs an exclusive primitive (two
   recoverers must not both act on the same file) and a test with two recoverers held at
   barriers; until then it stays manual.
