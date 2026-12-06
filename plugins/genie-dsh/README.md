@@ -81,7 +81,12 @@ can have many Genies, one per repository, each in its own color.
   ordered by the host's `data.turn` and `seq`; a replayed or older end runs no git. A turn end
 takes effect in memory only with the save that writes it: when the save is refused (the history
 lock, below), the record stays as it was, and the same end delivered again classifies again (its
-git commands run again) and is saved then. The outcome is
+git commands run again) and is saved then. A record from an older Genie (version 1, no start
+commits) has its given branch's "before" read from your repository before the first fetch-back;
+that reading is kept for the record until a save writes, so a later end, the same or another
+turn, compares against it and never reads the moved branch again. It is held in this host's
+memory only: if the host restarts before a save writes, the reading is gone, and a later end of
+that record reads your branch after it moved and can record `no-change` (open, below). The outcome is
   one of **Local branch** (`local-only`: a branch moved and its return was verified; it is in your
   repository as a local branch, not published), **In its copy, not brought back** (`copy-only`:
   the work is only in its copy; the error names why and the command that brings it back; for
@@ -201,10 +206,19 @@ and copy reports. Several hosts on one team home may write it:
   that cannot be removed leaves a local warning naming it, and the outcome stands. A SIGKILL or
   a machine crash during the probe can leave one too. Each holds only an empty bare repository
   and what the probe fetched; remove any `.probe-*` there by hand while no wish is ending.
+- A grant whose base fetch misses an object probes the same way, to tell whether the remote or
+  Genie's object store lacks it: its folder `.probe-*` is beside the object stores, in
+  `<team home>/genie-stores/`. Its removal is best effort too: a folder that cannot be removed
+  leaves a local warning naming it, and the grant answers the same. Remove any `.probe-*` there
+  by hand while no grant is starting.
 - The probe is a new request to your repository's remote with the authentication your
   repository has configured (its credential helper, user name and SSH command are carried, as
   for the store fetch). Each fetch has its own 10-minute limit, so at a turn end the root fetch
   and the probe can take up to 20 minutes together, per missing root.
+- Open: the "before" kept for a version-1 record whose save was refused is in memory only. A
+  host restart before a save writes loses it, and that record's next end can record `no-change`
+  for work it did bring back (the work itself is in your repository). Keeping it across a
+  restart needs new persistence, not added here.
 - Open: an automatic recovery of an orphaned takeover file needs an exclusive primitive (two
   recoverers must not both act on the same file) and a test with two recoverers held at
   barriers; until then it stays manual.
