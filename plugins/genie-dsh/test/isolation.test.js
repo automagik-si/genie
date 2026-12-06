@@ -1434,6 +1434,14 @@ const CASE = {
         o.set('old.lock.kept', textOf(lock) === old);
         o.set('old.history', same(before, digest(history)));
         o.raw('old.refusal', warningSentences(o, h));
+        // iv: this host's lock naming a live pid with another start time: the pid was reused.
+        writeFileSync(lock, JSON.stringify({ ...JSON.parse(dead), pid: process.pid, start: '1', token: 'reused' }));
+        commit(entry.folder, 'four', 'four.txt');
+        h.warnings.length = 0;
+        const four = await turnEnd(h, entry);
+        o.set('reused.record.checkpoint', checkpointOf(four));
+        o.set('reused.lock.after', presence(lock));
+        o.raw('reused.refusal', warningSentences(o, h));
         rmSync(lock, { force: true });
       }),
     );

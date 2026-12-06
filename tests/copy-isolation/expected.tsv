@@ -58,7 +58,7 @@ C7	grant.granted	=	yes
 C7	project.ref.wish	=	<none>
 C7	record.state	=	copy-only
 C7	record.error	~	@ROOT
-C7	record.error	~	fetch <FOLDER> <BRANCH>:<BRANCH>
+C7	record.error	~	fetch '<FOLDER>' <BRANCH>:<BRANCH>
 C7	record.error	!~	--update-shallow
 C7	project.shallow-before	=	absent
 C7	project.shallow-after	=	absent
@@ -271,6 +271,9 @@ C20.c	foreign.refusal	=	history-lock-unproven
 C20.c	old.lock.kept	=	yes
 C20.c	old.history	=	unchanged
 C20.c	old.refusal	=	history-lock-unproven
+C20.c	reused.record.checkpoint	=	turn=4 seq=4
+C20.c	reused.lock.after	=	absent
+C20.c	reused.refusal	=	<none>
 C20.d	R.granted	=	yes
 C20.d	S.granted	=	yes
 C20.d	after-B.state	=	no-change
