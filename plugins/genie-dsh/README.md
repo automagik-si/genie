@@ -78,10 +78,16 @@ can have many Genies, one per repository, each in its own color.
   commit it was given on), fetches the given branches back on every turn end, and the wish branch
   whenever it is ahead, and checks each return: your repository's branch must then be the copy's
   head and its `.git/shallow` unchanged (`+` and `--update-shallow` are never used). Turn ends are
-  ordered by the host's `data.turn` and `seq`; a replayed or older end runs no git. The outcome is
+  ordered by the host's `data.turn` and `seq`; a replayed or older end runs no git. A turn end
+takes effect in memory only with the save that writes it: when the save is refused (the history
+lock, below), the record stays as it was, and the same end delivered again classifies again (its
+git commands run again) and is saved then. The outcome is
   one of **Local branch** (`local-only`: a branch moved and its return was verified; it is in your
   repository as a local branch, not published), **In its copy, not brought back** (`copy-only`:
-  the work is only in its copy; the error names why and the command that brings it back),
+  the work is only in its copy; the error names why and the command that brings it back; a
+  shallow copy's root is called missing from your repository's remote only with proof, an
+  empty-repository fetch of that root the remote refuses, and every other failure says the root
+  could not be fetched),
   **No change** (no branch moved),
   **Stopped**, **Failed** or **Lost** (the team no longer has the task's record). If the Bot team
   saw a step of the wish stop on a permission (its permission stops, kept in memory for up to
@@ -159,14 +165,32 @@ and copy reports. Several hosts on one team home may write it:
 
 - Each write holds `genie.json.lock`. The lock is created whole (written and fsynced under a
   temporary name, then hard-linked into place) and names its writer: the host's identity (its
-  boot id and host name), the pid, the process start time and a token. A lock is taken over
-  only from a writer proven dead: same host, and its pid gone, a zombie, or alive with another
-  start time (a reused pid). Age proves nothing, so a slow writer keeps its lock. A lock from
-  another host, from a Genie before this one (`<pid> <uuid>`) or one that cannot be read is
-  never taken: the writer waits (5 s, or the plugin config's `lockWaitMs`) and refuses the
-  change with a fixed sentence (`history-locked`, or `history-lock-unproven`, which tells you
-  to delete `genie.json.lock` only if no app on any computer uses the team). Takeovers are
-  serialized by `genie.json.lock.takeover`, and a taker removes only the lock it judged.
+  boot id, host name and PID namespace, `/proc/self/ns/pid`), the pid, the process start time
+  and a token. A lock is taken over only from a writer proven dead: same host identity, and its
+  pid gone, a zombie, or alive with another start time (a reused pid). Age proves nothing, so a
+  slow writer keeps its lock. A lock from another host, from another PID namespace (a container
+  that shares this host's boot id and name), from an earlier build that did not name its
+  namespace, from a Genie before this one (`<pid> <uuid>`) or one that cannot be read is never
+  taken: the writer waits (5 s, or the plugin config's `lockWaitMs`) and refuses the change with
+  a fixed sentence (`history-locked`, or `history-lock-unproven`).
+- Takeovers are serialized by `genie.json.lock.takeover`: only a taker holding it removes a
+  lock that is not its own. That file is never recovered automatically. When its taker is proven
+  dead the writer refuses at once, and when its taker cannot be checked it refuses after the
+  wait, with `history-takeover-orphaned`; nothing is removed.
+- Recovering by hand. Stop every Genie writer for this team on every computer (every DSH with
+  this team home open, in every container) and make sure none can restart. Then remove, from the
+  team home beside `genie.json`, the file the sentence names: `genie.json.lock.takeover` for
+  `history-takeover-orphaned` (a dead writer's `genie.json.lock` left beside it is then taken
+  over as usual), `genie.json.lock` for `history-lock-unproven`. If you cannot confirm that
+  no writer runs, leave the files in place. Never remove them to get past `history-locked`: its
+  writer is alive.
+- Without `/proc` (not Linux: no boot id, namespace or process table to read) no writer is
+  ever proven dead, and on a file system without hard links a lock is made in place, so a
+  crash can leave a partial lock that reads as uncheckable. In both, a lock a writer left
+  behind is refused, never taken: there is no guarantee of progress until it is removed by hand.
+- Open: an automatic recovery of an orphaned takeover file needs an exclusive primitive (two
+  recoverers must not both act on the same file) and a test with two recoverers held at
+  barriers; until then it stays manual.
 - Under the lock the write reads the file again and merges record by record by revision. Each
   record carries `rev`, and the host remembers each record as it last read or wrote it. Changed
   only here: written with `rev + 1`. Changed only on disk: the disk's version is taken. Changed
