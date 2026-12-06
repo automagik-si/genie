@@ -1753,6 +1753,24 @@ test('sentence copy-only-root-unfetched: an ambiguous stderr ("unable to read â€
   assert.equal(sentenceOf(o, ended.error), 'copy-only-root-unfetched', o.norm(ended.error));
 });
 
+test('sentence copy-only-root: the remoteâ€™s own refusal of the root, seen by the empty-repository probe, is the proof', async () => {
+  const o = observer('sentence.copy-only-root-remote');
+  const f = o.fx('remote-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'Remote lacks');
+  fixture('advance.sh', join(dir, 'fx'));
+  fixture('advance.sh', join(dir, 'fx'));
+  o.fx('agent-own-shallow.sh', entry.folder, f.UPSTREAM_URL);
+  // The remote's dev goes back to the base and the newer commits are pruned: it no longer has the root.
+  gitIn(f.UPSTREAM, 'update-ref', 'refs/heads/dev', f.BASE);
+  gitIn(f.UPSTREAM, 'reflog', 'expire', '--expire=now', '--all');
+  gitIn(f.UPSTREAM, 'gc', '-q', '--prune=now');
+  const ended = await turnEnd(h, entry);
+  assert.ok(h.seam.calls.includes('back-probe-fetch'), 'the probe ran');
+  assert.equal(ended.state, 'copy-only');
+  assert.equal(sentenceOf(o, ended.error), 'copy-only-root', o.norm(ended.error));
+});
+
 test('sentence missing-object-side-unknown: a missing object the probe cannot attribute', async () => {
   const o = observer('sentence.missing-object-side-unknown');
   const f = o.fx('remote-project.sh', join(dir, 'fx'));
