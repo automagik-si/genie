@@ -22,13 +22,21 @@ can have many Genies, one per repository, each in its own color.
 - **Granting a wish**: Genie's `grant_wish` tool (Genie only) first binds the wish to its
   repository, fresh each time: the base branch is `genie context`'s (a local `dev`, else the
   remote's default branch, `<remote>/HEAD`), and the remote is `branch.<base>.remote`, else
-  `origin`, else the only one. The host fetches that branch in your repository, with your own
-  git configuration and credentials (`git fetch --no-tags --recurse-submodules=no <remote>
-  refs/heads/<base>`), and takes the commit from that fetch's `FETCH_HEAD`, never from a
-  remote-tracking ref. A failed fetch refuses the wish with git's error and its fix; it never
-  falls back to your local HEAD. A repository with no remote runs from local HEAD (`local` mode).
-  Then it creates a Git copy in `<team workspace>/wishes/<project>/<name>`, on a new branch
-  `wish/<name>` from that commit, and hands the wish to a Tasks session there (the Bot team's
+  `origin`, else the only one. Your repository is not fetched into: the host fetches that branch
+  from the remote's URL (`git remote get-url <remote>`) into Genie's object store, as a private
+  ref of this grant only (`refs/genie/grants/<id>/base`, its pin). That one fetch alone gets, as
+  `GIT_CONFIG_*` variables, the URL and exactly your repository's local `credential.helper`,
+  `credential.useHttpPath`, `credential.username` and `core.sshCommand`; nothing is written to a
+  config file, a record or a log. A failed fetch refuses the wish with one fixed sentence (the
+  remote's name, git's exit code and the fix), never git's own text; it never falls back to your
+  local HEAD. A repository with no remote runs from local HEAD (`local` mode); one that is
+  shallow or partial is refused, since its history cannot be copied.
+  Then it creates a Git copy in `<team workspace>/wishes/<project>/<name>` holding only the pin
+  (as `origin/<base>`) and any given branches, no tag, on a new branch `wish/<name>` from that
+  commit. Before any task starts the copy must prove the base's whole history (store and copy not
+  shallow, `rev-list` to the roots, `fsck --connectivity-only` clean); otherwise the wish is
+  refused, the copy and its pin are discarded, and the sentence says whether the remote or
+  Genie's store lacks the object. It then and hands the wish to a Tasks session there (the Bot team's
   `startTask`). The thread plans, makes the change, runs the project's own checks, commits on its
   branch and ends with a short report. It reports a step refused for a permission at once, and
   again in that report. A plain wish's copy has no push route: its `origin` (your
@@ -61,15 +69,21 @@ can have many Genies, one per repository, each in its own color.
   copied into its copy, and the branch wishes start from is never grantable either.
 - **When it ends**: the team brings the thread's report to Genie's chat. This plugin counts what
   moved in the wish's copy (the wish branch against its base, each given branch against the
-  commit it was given on), fetches the given branches back on every end, and the wish branch
-  whenever it is ahead. The outcome is one of **Local branch** (`local-only`: a branch moved; it
-  is in your repository as a local branch, not published), **No change** (no branch moved),
+  commit it was given on), fetches the given branches back on every turn end, and the wish branch
+  whenever it is ahead, and checks each return: your repository's branch must then be the copy's
+  head and its `.git/shallow` unchanged (`+` and `--update-shallow` are never used). Turn ends are
+  ordered by the host's `data.turn` and `seq`; a replayed or older end runs no git. The outcome is
+  one of **Local branch** (`local-only`: a branch moved and its return was verified; it is in your
+  repository as a local branch, not published), **In its copy, not brought back** (`copy-only`:
+  the work is only in its copy; the error names why and the command that brings it back),
+  **No change** (no branch moved),
   **Stopped**, **Failed** or **Lost** (the team no longer has the task's record). If the Bot team
   saw a step of the wish stop on a permission (its permission stops, kept in memory for up to
   six hours), the row keeps its outcome and its tooltip adds *a step stopped on a permission*.
   A stop does not say why the wish ended. Nothing is
   called done or delivered. A wish that ended while DSH was closed is settled at the next start,
-  from the team's task record, once the team's resume pass is over.
+  from the team's task record, once the team's resume pass is over. Genie's `list_wishes` tool
+  gives Genie each wish's words and error, so it can tell you the outcome.
 - **In the sidebar**: a running wish shows as a thread under Genie (the team's task threads); the
   last ended ones stay listed under Genie with their outcome, and open their thread.
 - **No git**: on a Mac without the Command Line Tools, Genie says so with the one-line fix
@@ -79,10 +93,11 @@ can have many Genies, one per repository, each in its own color.
 
 Each wish has its own `.git`, index, refs and new objects, so DSH can confine writes to that
 folder. Existing objects are borrowed read-only from a bare store at
-`<team home>/genie-objects/<project hash>.git`. The host refreshes the store from the project
-before each grant, including the exact base commit when it exists only in `FETCH_HEAD`.
-Branches and tags mirror the project's current refs, and normal Git GC retains objects from
-earlier grants. The store is independent of the project, so rewriting or deleting the project
+`<team home>/genie-stores/<project hash>.git`. Each grant adds only its own pin (and its given
+branches) there; the pin is deleted when the grant fails or right after its copy is removed, and
+normal Git GC retains objects from earlier grants. The store of earlier versions,
+`<team home>/genie-objects/<project hash>.git`, is kept for the copies that still borrow from
+it, and never fetched into. The store is independent of the project, so rewriting or deleting the project
 leaves its borrowers readable. Keep the store while copies borrow from it, and avoid manual
 `git prune` or `git repack -a -d` there.
 
@@ -103,9 +118,11 @@ next idle deadline. It removes a copy only when:
 - Git reports a clean tree with no untracked files or hidden index entries. The host uses an
   isolated Git environment, so a global excludes file can cause extra files to be reported.
 - The project's local branches or tags retain every local tip and its objects. An unchanged
-  wish base also qualifies, including when the base came from `FETCH_HEAD`. Stash entries
-  keep the copy. Remote-tracking refs alone cannot retain wish work. A tag the copy borrowed
-  from the project at the grant does not count as wish work, even after the project drops it.
+  wish base also qualifies. Stash entries keep the copy. Remote-tracking refs alone cannot
+  retain wish work. A tag a copy of an earlier version borrowed at its grant does not count as
+  wish work, even after the project drops it.
+- A `copy-only` wish keeps its copy, whatever else the project holds, until the project's
+  branch is the copy's head.
 
 Not covered: a file hidden by the copy's own `.git/info/exclude` counts as ignored output,
 and commits reachable only from the copy's reflog are not wish work. A wish whose task could
@@ -131,7 +148,9 @@ can exceed eight because admission is serialized within each host.
   `git+https://github.com/automagik-si/genie.git#<commit>&path:/plugins/genie-dsh`.
 
 The team home (`~/.omni/ui`) holds the wish history in `genie.json`, beside the object stores
-and copy reports. Genie keeps a wish record while its folder is present, plus up to 30 records
+and copy reports. Two hosts on one team home may both write it: each write takes
+`genie.json.lock` (made exclusively, naming its writer), reads the file again and merges per
+record, so a record one host wrote is never dropped by the other's write. Genie keeps a wish record while its folder is present, plus up to 30 records
 whose folders are gone. The team view projects the newest 30 records. A wish record (v2) keeps its binding (the remote only in the form
 above: an `http(s)` URL without its user name or password), its base commit, its outcome, and
 the evidence: every git command the host ran for it as `{ step, argv, code, ms }` (the newest 40),
@@ -198,9 +217,9 @@ fake fails on any member that is not in this table, so a new use has to be added
 | `rt.hooks.endpoint` | `src/host/extend.js` | `genie-create` |
 | `ctx.agents` | DSH (`@deepseek-ai/dsh-agent`, optional at runtime) | live session activity for wish cleanup |
 | `ctx.agents.list` | DSH (`dsh-agent/lib/types/index.d.ts:371`, `AgentRegistry.list`) | live agent ID, status and `session.meta.cwd`. DSH's `archive-admission.ts:16` treats a running turn as active while awaiting approval |
-| `ctx.on` | DSH (cordis `Context`) | `session/event`, for `turn/start`, `turn/end`, `approval/asked` and `approval/decided` |
+| `ctx.on` | DSH (cordis `Context`) | `session/event`, for `turn/start`, `turn/end`, `approval/asked` and `approval/decided`. Required: every event's numeric `seq`, increasing within its session, and a `turn/end`'s numeric `data.turn` (`@deepseek-ai/dsh-session` `types.d.ts:279-282`, `:503-505`); a turn end without both is not counted and warns |
 | `ctx.effect` | DSH (cordis `Context`) | plugin-scoped registrations and timer disposal, following bots-dsh's `src/host/groups.js:947` |
-| `ctx.tools.register` | DSH (`@deepseek-ai/dsh-tools`, the `tools` service) | `grant_wish` |
+| `ctx.tools.register` | DSH (`@deepseek-ai/dsh-tools`, the `tools` service) | `grant_wish`, `list_wishes` |
 
 ## Develop
 
