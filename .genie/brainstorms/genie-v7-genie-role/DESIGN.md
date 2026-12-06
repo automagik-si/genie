@@ -61,8 +61,8 @@ Make the Desktop's Genie the same Genie the skills describe. The route table alr
 - One isolate routine covers base fetch, named branches only, push lockout, bring-back verification and reaping; the modes differ only in the final step; one parameterized suite runs over both modes (`genie-v7-host-contract` deliverable 5, T4).
 - An acceptance case starts a DSH copy and a Herdr worktree at once on the same project and `genie.db`, and the push lockout is proven in both modes (`genie-v7-host-contract` T4).
 - Task start, lead time and cost are defined mode-neutrally, and `mode` is exposed on task, run and board (`genie-v7-host-contract` deliverables 4 and 6, `genie-v7-host-surfaces` deliverables 4–5).
-- The JS fallback gets a dated removal trigger and no new features (`genie-v7-host-contract` deliverable 9).
-- `genie.json` v2 is kept backed up until a rollback window closes (`genie-v7-host-contract` deliverable 10).
+- The JS fallback gets a dated removal trigger (2027-03-31 at the latest, proposed, pending owner) and no new features (`genie-v7-host-contract` deliverable 9).
+- `genie.json` v2 is kept backed up until a rollback window closes (30 days, proposed, pending owner; `genie-v7-host-contract` deliverable 10).
 - Exit trigger: if the modes need mode-specific logic beyond the target dir and the final step, Q-E1 is reopened toward (b) (Risk 1).
 
 Alternatives considered:
