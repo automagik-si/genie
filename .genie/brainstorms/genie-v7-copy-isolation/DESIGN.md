@@ -154,9 +154,8 @@ After an independent design review returns SHIP, persist the evidence below and 
 <!-- genie-design-review:start -->
 ## Design Review Evidence
 
-- **Status:** awaiting independent design review (revised after FIX-FIRST review of 576f9dc and after its FIX-FIRST re-review)
-- **Verdict:** PENDING
-- **Reviewed content SHA-256:** PENDING
-- **Reviewer:** PENDING
-- **Reviewed at:** PENDING
+- **Verdict:** SHIP
+- **Reviewed content SHA-256:** `c7d6b294202115bbb32479220c8e32ff57cae694452e5ba2d094ae9fbf845172`
+- **Reviewer:** independent reviewer (Hermes ACP bot)
+- **Reviewed at:** 2026-12-06T12:04:29.000Z
 <!-- genie-design-review:end -->
