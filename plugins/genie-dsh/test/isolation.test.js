@@ -6,11 +6,12 @@
 // prints them normalized, and diffs them against tests/copy-isolation/expected.tsv. It holds
 // no expected value of its own; the catalog self-check at the end proves the diff bites.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -20,7 +21,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { afterEach, beforeEach, mock, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { format } from 'node:util';
 import { gitIn, grant, savedWishes } from './team.js';
 import { commit, host, scratch } from './wish-fixture.js';
@@ -322,12 +325,75 @@ function open(repo, options, context, root = dir) {
     seam.calls.push(call.step);
     return seam.hook ? seam.hook(call, next) : next();
   };
-  const h = host(root, repo, options, { ...context, config: { git } });
+  const h = host(root, repo, options, { ...context, config: { git, ...context?.config } });
   h.seam = seam;
   h.warnings = [];
   h.team.warn = (...args) => h.warnings.push(format(...args));
   hosts.push(h);
   return h;
+}
+
+// C20: other processes on the same team home (test/c20-child.mjs).
+const CHILD = join(import.meta.dirname, 'c20-child.mjs');
+const RESOLVE = join(import.meta.dirname, 'harness-resolve.mjs');
+const C20_TURNS = 20;
+
+/**
+ * A child process: `next()` resolves with its next stdout line (null once it exited),
+ * `ask(command)` sends one JSON line and parses the answer, `end()` asks it to exit; `exited`
+ * resolves with its exit code. Its stderr goes to the test's own.
+ */
+function child(...args) {
+  const proc = spawn(process.execPath, ['--import', RESOLVE, CHILD, ...args], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const queued = [];
+  const waiting = [];
+  let closed = false;
+  createInterface({ input: proc.stdout })
+    .on('line', (line) => (waiting.length > 0 ? waiting.shift()(line) : queued.push(line)))
+    .on('close', () => {
+      closed = true;
+      for (const resolve of waiting.splice(0)) resolve(null);
+    });
+  const exited = new Promise((resolve) => proc.on('exit', (code) => resolve(code)));
+  const next = () =>
+    queued.length > 0
+      ? Promise.resolve(queued.shift())
+      : closed
+        ? Promise.resolve(null)
+        : new Promise((resolve) => waiting.push(resolve));
+  return {
+    next,
+    exited,
+    async ask(command) {
+      proc.stdin.write(`${JSON.stringify(command)}\n`);
+      const line = await next();
+      if (line === null) throw new Error(`the child exited before answering ${command.op}`);
+      return JSON.parse(line);
+    },
+    end() {
+      if (proc.stdin.writable) proc.stdin.end(`${JSON.stringify({ op: 'exit' })}\n`);
+      return exited;
+    },
+  };
+}
+
+/** Whether a process with `pid` exists here (a pid of another user's process counts). */
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== 'ESRCH';
+  }
+}
+
+/** A JSON file, parsed; undefined when it is missing or does not parse. */
+function parsedJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return undefined;
+  }
 }
 
 /** Waits until every turn end and sweep already queued has run: two passes through the queue. */
@@ -458,16 +524,35 @@ async function listWishes(h) {
 }
 const viewOf = (h) => h.team.record.views.map((fn) => fn()).find((view) => view?.genie)?.genie;
 
-/** Whether `text` is one fixed sentence of sentences.tsv (alone, or after a `…: ` prefix such as a warning's). */
-function fixedSentence(o, text) {
+// The prefix each surface may put before a fixed sentence: a refused grant's answer may lead
+// with "The wish did not start: ", a warning names its wish ("genie: wish <branch>: "), and a
+// view row, a list item and a saved record show the sentence alone.
+const PREFIXES = {
+  answer: /^(?:The wish did not start: )?/,
+  warning: /^genie: wish \S+: /,
+  view: /^/,
+  list: /^/,
+  record: /^/,
+};
+
+/** The sentences.tsv id `text` is on `surface`: its allowed prefix, then exactly one sentence; else <other>. */
+function surfaceSentence(o, surface, text) {
   const said = o.norm(text);
-  return SENTENCES.some(({ sentence }) => said === sentence || said.endsWith(`: ${sentence}`));
+  const lead = PREFIXES[surface].exec(said);
+  if (lead === null) return '<other>';
+  const rest = said.slice(lead[0].length);
+  return SENTENCES.find(({ sentence }) => rest === sentence)?.id ?? '<other>';
 }
+
+/** Whether `text` is one fixed sentence of sentences.tsv on `surface`, after only that surface's prefix. */
+const fixedSentence = (o, surface, text) => surfaceSentence(o, surface, text) !== '<other>';
 
 /**
  * Every error text a surface shows: a refused grant's answer, each warning, each view row's
  * and list item's error, each saved record's error. Observes `errors.unfixed`, the surfaces
- * whose text is not a fixed sentence.
+ * whose text is not a fixed sentence, and `errors.surfaces`, every `surface:sentence-id` shown:
+ * the catalog names the surfaces that must show a sentence, so one that shows nothing, or an
+ * extra one, fails the case.
  */
 async function errorSurfaces(o, h, answer) {
   const shown = [];
@@ -478,7 +563,15 @@ async function errorSurfaces(o, h, answer) {
   for (const item of Array.isArray(listed?.list) ? listed.list : []) if (item.error) shown.push(['list', item.error]);
   const records = existsSync(historyFile(h)) ? savedWishes(h.team) : [];
   for (const wish of records) if (wish.error) shown.push(['record', wish.error]);
-  o.set('errors.unfixed', shown.filter(([, text]) => !fixedSentence(o, text)).map(([where]) => where));
+  o.set('errors.unfixed', shown.filter(([where, text]) => !fixedSentence(o, where, text)).map(([where]) => where));
+  const surfaces = shown.map(([where, text]) => `${where}:${surfaceSentence(o, where, text)}`).sort();
+  o.raw('errors.surfaces', surfaces.join(' ') || '<none>');
+}
+
+/** The sentence ids of the warnings a wish left ("genie: wish <branch>: <sentence>"), or <none>. */
+function warningSentences(o, h) {
+  const ids = h.warnings.filter((w) => w.startsWith('genie: wish ')).map((w) => surfaceSentence(o, 'warning', w));
+  return ids.join(' ') || '<none>';
 }
 
 // ---------------------------------------------------------------------------------------
@@ -677,13 +770,14 @@ const CASE = {
       const f = o.fx('local-project.sh', join(dir, 'fx'));
       const h = open(f.PROJECT);
       // Plain: the project's wish/<slug> appears at a commit the copy lacks.
-      const { entry: plain } = await grantStep(o, h, 'Diverge', { prefix: 'plain', name: 'PLAIN_' });
+      const { entry: plain } = await grantStep(o, h, 'Diverge', { prefix: 'plain' });
       commit(plain.folder, 'wish work', 'work.txt');
       o.label('MOVED', fixture('move-branch.sh', f.PROJECT, plain.branch).MOVED);
       const one = await turnEnd(h, plain);
       o.set('plain.project.ref.wish', refAt(f.PROJECT, `refs/heads/${plain.branch}`));
       o.set('plain.record.state', one.state);
       o.set('plain.record.error', one.error);
+      o.raw('plain.record.error.sentence', sentenceOf(o, one.error));
       // Scoped: a given branch moved in the project meanwhile.
       const { entry: scoped } = await grantStep(o, h, 'Repair', {
         branches: ['feature'],
@@ -1203,33 +1297,170 @@ const CASE = {
     );
   },
 
-  C20: (t) =>
-    runCase(t, 'C20', async (o) => {
-      const f = o.fx('local-project.sh', join(dir, 'fx'));
-      const a = open(f.PROJECT);
-      const b = open(f.PROJECT);
-      // Distinct session ids, as two real hosts give.
-      const start = b.team.startTask;
-      b.team.startTask = async (task) => `b-${await start(task)}`;
-      a.rt.genieWishes();
-      b.rt.genieWishes();
-      const { entry: alpha } = await grantStep(o, a, 'Alpha', { prefix: 'A', name: 'A_' });
-      const { entry: beta } = await grantStep(o, b, 'Beta', { prefix: 'B', name: 'B_' });
-      o.label('A_HEAD', commit(alpha.folder, 'alpha work', 'alpha.txt'));
-      commit(beta.folder, 'beta work', 'beta.txt');
-      fixture('move-branch.sh', f.PROJECT, beta.branch);
-      a.turnEnd(alpha.sessionId);
-      await quiesce(a);
-      b.turnEnd(beta.sessionId);
-      await quiesce(b);
-      const disk = savedWishes(a.team);
-      const onDisk = (slug) => disk.find((wish) => wish.slug === slug);
-      o.set('records.on-disk', [alpha.slug, beta.slug].filter(onDisk).length);
-      o.set('A.state', onDisk(alpha.slug)?.state);
-      o.set('A.project.ref.wish', refAt(f.PROJECT, `refs/heads/${alpha.branch}`));
-      o.set('B.state', onDisk(beta.slug)?.state);
-      o.set('B.error-present', typeof onDisk(beta.slug)?.error === 'string');
-    }),
+  async C20(t) {
+    await t.test('two hosts in one process', (st) =>
+      runCase(st, 'C20', async (o) => {
+        const f = o.fx('local-project.sh', join(dir, 'fx'));
+        const a = open(f.PROJECT);
+        const b = open(f.PROJECT);
+        // Distinct session ids, as two real hosts give.
+        const start = b.team.startTask;
+        b.team.startTask = async (task) => `b-${await start(task)}`;
+        a.rt.genieWishes();
+        b.rt.genieWishes();
+        const { entry: alpha } = await grantStep(o, a, 'Alpha', { prefix: 'A', name: 'A_' });
+        const { entry: beta } = await grantStep(o, b, 'Beta', { prefix: 'B', name: 'B_' });
+        o.label('A_HEAD', commit(alpha.folder, 'alpha work', 'alpha.txt'));
+        commit(beta.folder, 'beta work', 'beta.txt');
+        fixture('move-branch.sh', f.PROJECT, beta.branch);
+        a.turnEnd(alpha.sessionId);
+        await quiesce(a);
+        b.turnEnd(beta.sessionId);
+        await quiesce(b);
+        const disk = savedWishes(a.team);
+        const onDisk = (slug) => disk.find((wish) => wish.slug === slug);
+        o.set('records.on-disk', [alpha.slug, beta.slug].filter(onDisk).length);
+        o.set('A.state', onDisk(alpha.slug)?.state);
+        o.set('A.project.ref.wish', refAt(f.PROJECT, `refs/heads/${alpha.branch}`));
+        o.set('B.state', onDisk(beta.slug)?.state);
+        o.set('B.error-present', typeof onDisk(beta.slug)?.error === 'string');
+      }),
+    );
+    await t.test('a: two processes save many times at once; no update is lost', (st) =>
+      runCase(st, 'C20.a', async (o) => {
+        const root = variantRoot('a');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const x = child('host', root, f.PROJECT, 'x');
+        const y = child('host', root, f.PROJECT, 'y');
+        let codes;
+        let gx;
+        let gy;
+        try {
+          [gx, gy] = await Promise.all([x.ask({ op: 'grant', title: 'Ex' }), y.ask({ op: 'grant', title: 'Why' })]);
+          o.set('X.granted', typeof gx?.sessionId === 'string');
+          o.set('Y.granted', typeof gy?.sessionId === 'string');
+          if (!gx?.sessionId || !gy?.sessionId) o.stop('a child did not grant');
+          const ends = (h, session, turns) => h.ask({ op: 'ends', session, turns });
+          // Turn 1: each ends its own wish, so each holds both records.
+          await Promise.all([ends(x, gx.sessionId, [1]), ends(y, gy.sessionId, [1])]);
+          // Turn 2: each ends the other's wish once.
+          await Promise.all([ends(x, gy.sessionId, [2]), ends(y, gx.sessionId, [2])]);
+          // Turns 3..C20_TURNS: each its own, both at once.
+          const turns = Array.from({ length: C20_TURNS - 2 }, (_, i) => i + 3);
+          await Promise.all([ends(x, gx.sessionId, turns), ends(y, gy.sessionId, turns)]);
+        } finally {
+          codes = await Promise.all([x.end(), y.end()]);
+        }
+        o.set('children.exit', codes);
+        const history = join(root, 'home', 'genie.json');
+        const parsed = parsedJson(history);
+        o.set('file.parses', parsed !== undefined);
+        const record = (slug) => parsed?.wishes?.find((wish) => wish.slug === slug);
+        o.set('records.on-disk', [gx.slug, gy.slug].filter(record).length);
+        o.set('X.turn', record(gx.slug)?.ended?.turn);
+        o.set('Y.turn', record(gy.slug)?.ended?.turn);
+        o.set('X.state', record(gx.slug)?.state);
+        o.set('Y.state', record(gy.slug)?.state);
+        o.set('lock.after', presence(`${history}.lock`));
+      }),
+    );
+    await t.test('b: a slow live writer past any age keeps its lock; the other waits and refuses', (st) =>
+      runCase(st, 'C20.b', async (o) => {
+        const root = variantRoot('b');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const h = open(f.PROJECT, undefined, { config: { lockWaitMs: 300 } }, root);
+        const { entry } = await grantStep(o, h, 'Slow');
+        const history = historyFile(h);
+        const lock = `${history}.lock`;
+        const holder = child('hold', lock, '4000', history);
+        o.set('holder.held', (await holder.next()) === 'held');
+        const held = textOf(lock);
+        // Older than any stale limit: only the holder's death may free it.
+        const past = new Date(Date.now() - 120_000);
+        utimesSync(lock, past, past);
+        await turnEnd(h, entry);
+        o.set('lock.kept', textOf(lock) === held);
+        o.set('other.record.state', recordOf(h, entry.slug)?.state);
+        o.raw('other.refusal', warningSentences(o, h));
+        o.set('holder.exit', await holder.exited);
+        const after = parsedJson(history);
+        o.set('file.parses', after !== undefined);
+        o.set('holder.write', after?.holder !== undefined && after.holder === JSON.parse(held).token);
+        o.set('lock.after', presence(lock));
+      }),
+    );
+    await t.test('c: a dead writer’s lock on this host is taken over; another host’s or an older Genie’s is not', (st) =>
+      runCase(st, 'C20.c', async (o) => {
+        const root = variantRoot('c');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const h = open(f.PROJECT, undefined, { config: { lockWaitMs: 300 } }, root);
+        const { entry } = await grantStep(o, h, 'Crash');
+        const history = historyFile(h);
+        const lock = `${history}.lock`;
+        // i: a writer on this host that crashed holding the lock (its process has exited).
+        const dead = execFileSync(process.execPath, ['--import', RESOLVE, CHILD, 'lockinfo'], { encoding: 'utf8' }).trim();
+        const { pid } = JSON.parse(dead);
+        o.set('dead.pid-alive', alive(pid));
+        writeFileSync(lock, dead);
+        commit(entry.folder, 'one', 'one.txt');
+        const one = await turnEnd(h, entry);
+        o.set('dead.record.state', one?.state);
+        o.set('dead.record.checkpoint', checkpointOf(one));
+        o.set('dead.lock.after', presence(lock));
+        o.set('dead.file.parses', parsedJson(history) !== undefined);
+        o.raw('dead.refusal', warningSentences(o, h));
+        // ii: another host's lock, older than any age rule, naming a pid that is dead here.
+        const foreign = JSON.stringify({
+          ...JSON.parse(dead),
+          host: { boot: '00000000-0000-0000-0000-000000000000', name: 'elsewhere' },
+          token: 'foreign',
+        });
+        writeFileSync(lock, foreign);
+        const past = new Date(Date.now() - 120_000);
+        utimesSync(lock, past, past);
+        const before = digest(history);
+        commit(entry.folder, 'two', 'two.txt');
+        h.warnings.length = 0;
+        await turnEnd(h, entry);
+        o.set('foreign.lock.kept', textOf(lock) === foreign);
+        o.set('foreign.history', same(before, digest(history)));
+        o.raw('foreign.refusal', warningSentences(o, h));
+        // iii: an older Genie's lock ("<pid> <uuid>", no host named), its pid dead here.
+        const old = `${pid} ${randomUUID()}\n`;
+        writeFileSync(lock, old);
+        commit(entry.folder, 'three', 'three.txt');
+        h.warnings.length = 0;
+        await turnEnd(h, entry);
+        o.set('old.lock.kept', textOf(lock) === old);
+        o.set('old.history', same(before, digest(history)));
+        o.raw('old.refusal', warningSentences(o, h));
+        rmSync(lock, { force: true });
+      }),
+    );
+    await t.test('d: A writes, B changes the record, A writes again: B’s change survives', (st) =>
+      runCase(st, 'C20.d', async (o) => {
+        const root = variantRoot('d');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const a = open(f.PROJECT, undefined, undefined, root);
+        const b = open(f.PROJECT, undefined, undefined, root);
+        const start = b.team.startTask;
+        b.team.startTask = async (task) => `b-${await start(task)}`;
+        a.rt.genieWishes();
+        b.rt.genieWishes();
+        const { entry: shared } = await grantStep(o, a, 'Shared', { prefix: 'R', name: 'R_' });
+        // B's own grant reads the file again, so B holds A's record too.
+        await grantStep(o, b, 'Other', { prefix: 'S', name: 'S_' });
+        await turnEnd(b, shared);
+        o.set('after-B.state', recordOf(a, shared.slug)?.state);
+        o.set('after-B.checkpoint', checkpointOf(recordOf(a, shared.slug)));
+        // A saves again for something unrelated.
+        await grantStep(o, a, 'Unrelated', { prefix: 'T', name: 'T_' });
+        o.set('after-A.state', recordOf(a, shared.slug)?.state);
+        o.set('after-A.checkpoint', checkpointOf(recordOf(a, shared.slug)));
+        o.set('records.on-disk', savedWishes(a.team).length);
+      }),
+    );
+  },
 };
 
 // ---------------------------------------------------------------------------------------
@@ -1280,4 +1511,165 @@ test('catalog self-check: one mutated expected value makes the runner fail', () 
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------------------
+// Review regressions (phase A, FIX-FIRST): each holds a defect 03ad576 had, or the sentence a
+// real failure gives, linked from sentences.tsv by its test name.
+
+const refusedStart = () =>
+  Object.assign(new Error('The permission level could not be set'), { code: 'bot/refused', levelNotSet: true });
+
+test('B1: a start the team refuses (levelNotSet) leaves no folder and no ref of its grant; an open grant keeps its own', async () => {
+  const f = fixture('local-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const first = await grantWish(h, 'Open');
+  assert.ok(first.granted, first.answer);
+  const store = storeOf(first.entry.folder);
+  const before = refsOf(store, 'refs/genie/grants/');
+  assert.ok(before.some((ref) => PIN.test(ref)), 'the open grant has its pin');
+  h.team.startTask = async () => {
+    throw refusedStart();
+  };
+  // The start's own error comes back (thrown, or as the tool's answer); nothing is granted.
+  const refused = await grantWish(h, 'Refused').catch((error) => ({ granted: false, answer: error.message }));
+  assert.equal(refused.granted, false, refused.answer);
+  assert.equal(existsSync(join(dirname(first.entry.folder), 'refused')), false, 'the refused copy is gone');
+  assert.deepEqual(refsOf(store, 'refs/genie/grants/'), before, "only the open grant's refs are left");
+  assert.equal(existsSync(first.entry.folder), true);
+  assert.equal(refAt(store, first.entry.pin), first.entry.baseSha);
+  assert.equal(
+    savedWishes(h.team).some((wish) => wish.title === 'Refused'),
+    false,
+  );
+});
+
+/** A scoped wish that committed on its own branch and on feature; `moved` moved in the project first. */
+async function scopedCopyOnly(moved) {
+  const f = fixture('local-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry, answer } = await grantWish(h, 'Both', ['feature']);
+  assert.ok(entry, answer);
+  commit(entry.folder, 'wish work', 'work.txt');
+  gitIn(entry.folder, 'switch', '-q', 'feature');
+  commit(entry.folder, 'feature work', 'feat.txt');
+  gitIn(entry.folder, 'switch', '-q', entry.branch);
+  fixture('move-branch.sh', f.PROJECT, moved === 'wish' ? entry.branch : 'feature');
+  const ended = await turnEnd(h, entry);
+  assert.equal(ended.state, 'copy-only');
+  return { f, h, entry };
+}
+
+test('B2a: the wish branch came back, feature did not: the copy stays until the project’s feature is the copy’s', async () => {
+  const { f, h, entry } = await scopedCopyOnly('feature');
+  const wishHead = refAt(entry.folder, `refs/heads/${entry.branch}`);
+  assert.equal(refAt(f.PROJECT, `refs/heads/${entry.branch}`), wishHead, 'the wish branch came back');
+  const tip = refAt(entry.folder, 'refs/heads/feature');
+  // The project reaches the feature commit, by another ref only.
+  gitIn(f.PROJECT, 'fetch', '-q', entry.folder, 'refs/heads/feature:refs/tags/elsewhere');
+  age(entry.folder);
+  await sweep(h);
+  assert.equal(existsSync(entry.folder), true, 'another ref holding the commit is not a return');
+  assert.deepEqual(keptReasons(h, entry.folder), ['copy-only']);
+  gitIn(f.PROJECT, 'update-ref', 'refs/heads/feature', tip);
+  age(entry.folder);
+  await sweep(h);
+  assert.equal(existsSync(entry.folder), false, 'released once refs/heads/feature is the copy’s');
+});
+
+test('B2b: feature came back, the wish branch did not: kept until it is the copy’s, then released', async () => {
+  const { f, h, entry } = await scopedCopyOnly('wish');
+  assert.equal(refAt(f.PROJECT, 'refs/heads/feature'), refAt(entry.folder, 'refs/heads/feature'), 'feature came back');
+  const head = refAt(entry.folder, `refs/heads/${entry.branch}`);
+  gitIn(f.PROJECT, 'fetch', '-q', entry.folder, `refs/heads/${entry.branch}:refs/tags/elsewhere`);
+  age(entry.folder);
+  await sweep(h);
+  assert.equal(existsSync(entry.folder), true);
+  assert.deepEqual(keptReasons(h, entry.folder), ['copy-only']);
+  gitIn(f.PROJECT, 'update-ref', `refs/heads/${entry.branch}`, head);
+  age(entry.folder);
+  await sweep(h);
+  assert.equal(existsSync(entry.folder), false, 'released, not kept for ever');
+});
+
+test('sentence copy-only-other: a fetch-back git refuses, with the project branch untouched', async () => {
+  const o = observer('sentence.copy-only-other');
+  const f = o.fx('local-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'Locked ref');
+  commit(entry.folder, 'wish work', 'work.txt');
+  // A ref lock another git left: the fetch-back cannot update the branch.
+  const refLock = join(f.PROJECT, '.git', 'refs', 'heads', `${entry.branch}.lock`);
+  mkdirSync(dirname(refLock), { recursive: true });
+  writeFileSync(refLock, '');
+  const ended = await turnEnd(h, entry);
+  rmSync(refLock);
+  assert.equal(ended.state, 'copy-only');
+  assert.equal(sentenceOf(o, ended.error), 'copy-only-other', o.norm(ended.error));
+});
+
+test('sentence copy-only-root-unfetched: the root could not be fetched, so its absence is not claimed', async () => {
+  const o = observer('sentence.copy-only-root-unfetched');
+  const f = o.fx('remote-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'Own remote');
+  fixture('advance.sh', join(dir, 'fx'));
+  fixture('advance.sh', join(dir, 'fx'));
+  o.fx('agent-own-shallow.sh', entry.folder, f.UPSTREAM_URL);
+  // The project's remote is gone at the turn end: the root fetch fails, proving nothing.
+  const upstream = fileURLToPath(f.UPSTREAM_URL);
+  execFileSync('mv', [upstream, `${upstream}.gone`]);
+  const ended = await turnEnd(h, entry);
+  assert.equal(ended.state, 'copy-only');
+  assert.equal(sentenceOf(o, ended.error), 'copy-only-root-unfetched', o.norm(ended.error));
+});
+
+test('sentence missing-object-side-unknown: a missing object the probe cannot attribute', async () => {
+  const o = observer('sentence.missing-object-side-unknown');
+  const f = o.fx('remote-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'First', { prefix: 'first' });
+  const oid = gitIn(f.SEED, 'rev-parse', `${f.BASE}:keep.txt`);
+  o.label('OID', oid);
+  fixture('drop-object.sh', storeOf(entry.folder), oid);
+  o.fx('advance.sh', join(dir, 'fx'));
+  // The empty probe repository cannot be made, so neither side is proven.
+  h.seam.hook = (call, next) =>
+    call.step === 'probe-init' ? { ok: false, code: 1, stdout: '', stderr: '' } : next();
+  const result = await grantWish(h, 'Second');
+  assert.equal(result.granted, false);
+  assert.equal(sentenceOf(o, result.answer), 'missing-object-side-unknown', o.norm(result.answer));
+});
+
+test('sentence local-copy-failed: the copy of a local project’s HEAD into the store fails', async () => {
+  const o = observer('sentence.local-copy-failed');
+  const f = o.fx('local-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  h.seam.hook = (call, next) =>
+    call.step === 'store-fetch' ? { ok: false, code: 128, stdout: '', stderr: '' } : next();
+  const result = await grantWish(h, 'Local');
+  assert.equal(result.granted, false);
+  assert.equal(sentenceOf(o, result.answer), 'local-copy-failed', o.norm(result.answer));
+});
+
+test('a copy folder with a space: the command its sentence gives works as copied', async () => {
+  setEnv({ GENIE_WISHES_DIR: join(dir, 'wishes with space') });
+  const o = observer('sentence.space');
+  const f = o.fx('local-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'Spaced');
+  assert.match(entry.folder, / /);
+  commit(entry.folder, 'wish work', 'work.txt');
+  o.label('MOVED', fixture('move-branch.sh', f.PROJECT, entry.branch).MOVED);
+  const ended = await turnEnd(h, entry);
+  assert.equal(ended.state, 'copy-only');
+  const command = /Bring it back with (git -C <a checkout that has the history> fetch .+)\.$/.exec(ended.error)?.[1];
+  assert.ok(command, ended.error);
+  const checkout = join(dir, 'a checkout');
+  gitIn(dir, 'clone', '-q', f.PROJECT, checkout);
+  execFileSync('sh', ['-c', command.replace('<a checkout that has the history>', `'${checkout}'`)], {
+    stdio: 'pipe',
+  });
+  assert.equal(refAt(checkout, `refs/heads/${entry.branch}`), refAt(entry.folder, `refs/heads/${entry.branch}`));
+  assert.equal(sentenceOf(o, ended.error), 'copy-only-moved', o.norm(ended.error));
 });

@@ -306,6 +306,17 @@ test('T2: the remote configuration is byte-identical after a wish, and no secret
   }
 });
 
+/** One sentence of tests/copy-isolation/sentences.tsv, by id, in its catalog form. */
+function catalogSentence(id) {
+  const file = join(import.meta.dirname, '..', '..', '..', 'tests', 'copy-isolation', 'sentences.tsv');
+  const row = readFileSync(file, 'utf8')
+    .split('\n')
+    .map((line) => line.split('\t'))
+    .find((cells) => cells[0] === id);
+  assert.ok(row, `${id} is in sentences.tsv`);
+  return row[2];
+}
+
 test('T2: a failing fetch from a URL with a credential is refused without the credential in any word', async () => {
   for (const url of ['https://user:ghp_FAKEtoken@127.0.0.1:1/o/r.git', 'https://ghp_FAKEtoken@127.0.0.1:1/o/r.git']) {
     rmSync(join(dir, 'app'), { recursive: true, force: true });
@@ -315,10 +326,13 @@ test('T2: a failing fetch from a URL with a credential is refused without the cr
     const { rt, tools } = compose(team);
     await rt.genieReady;
     const answer = await grant(tools, 'g', { title: 'Offline', wish: 'w' });
-    // One fixed sentence: the remote's name, git's exit code and the fix, never git's text.
-    const fixed = /^Genie could not fetch refs\/heads\/dev from origin \(git exited \d+\), so Genie did not start/;
-    assert.match(answer, fixed);
-    assert.match(answer, /Run git fetch origin dev in .* to see git's own message, then ask again\./);
+    // Exactly the catalog's fetch-other sentence (tests/copy-isolation/sentences.tsv), with this
+    // project and git's exit code in their places: the remote's name, the code and the fix,
+    // never git's text.
+    const code = /\(git exited (\d+)\)/.exec(answer)?.[1];
+    assert.ok(code, answer);
+    const sentence = catalogSentence('fetch-other').replace('(git exited 128)', `(git exited ${code})`);
+    assert.equal(answer, sentence.replaceAll('<PROJECT>', repo));
     assert.ok(!answer.includes('ghp_FAKE') && !answer.includes('token'), answer);
     const saved = existsSync(join(team.home, 'genie.json')) ? readFileSync(join(team.home, 'genie.json'), 'utf8') : '';
     assert.ok(!saved.includes('ghp_FAKE') && !saved.includes('token'));

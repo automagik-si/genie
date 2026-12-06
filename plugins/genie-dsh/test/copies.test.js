@@ -15,7 +15,7 @@ import os from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { NO_PUSH_URL } from '../src/host/git.js';
-import { gitIn } from './team.js';
+import { gitIn, savedWishes } from './team.js';
 import { commit, end, host, localRepo, scratch, wish } from './wish-fixture.js';
 
 let dir;
@@ -105,7 +105,7 @@ test('S3: pruning and deleting the project leaves the wish usable', async () => 
   assert.equal(gitIn(folder, 'log', '-1', '--format=%H', baseSha), baseSha);
 });
 
-test('S4: normal gc in the store retains a base no longer on any store ref', async () => {
+test('S4: normal gc in the store keeps a base whose only store ref is its grant pin', async () => {
   const repo = localRepo(dir);
   const team = host(dir, repo);
   const { folder, baseSha } = await grantCopy(team, 'Old base');
@@ -116,6 +116,9 @@ test('S4: normal gc in the store retains a base no longer on any store ref', asy
   gitIn(repo, 'branch', '-m', 'dev');
   await grantCopy(team, 'New base');
   assert.equal(gitIn(store, 'branch', '--contains', baseSha), '');
+  // No branch or tag holds the old base: only the grant's pin (refs/genie/grants/<id>/base) does.
+  const holders = gitIn(store, 'for-each-ref', '--contains', baseSha, '--format=%(refname)').split('\n');
+  assert.ok(holders.length > 0 && holders.every((ref) => /^refs\/genie\/grants\/[^/]+\/base$/.test(ref)), holders.join(','));
   assert.equal(gitIn(store, 'config', 'gc.pruneExpire'), 'never');
   gitIn(store, 'gc');
   gitIn(folder, 'gc', '--auto');
@@ -150,17 +153,32 @@ test('S5: no by-SHA fetch from the project: protocol v0 without allowAnySHA1InWa
   const team = host(dir, up.repo);
   const first = await grantCopy(team, 'First');
   const store = lender(first.folder);
-  advance(up);
+  const tip = advance(up);
   gitIn(up.repo, 'config', 'uploadpack.allowAnySHA1InWant', 'false');
-  const env = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
+  const trace = join(dir, 'packet.trace');
+  const env = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'GIT_TRACE_PACKET'];
   const prior = env.map((key) => process.env[key]);
-  Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'protocol.version', GIT_CONFIG_VALUE_0: '0' });
+  Object.assign(process.env, {
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'protocol.version',
+    GIT_CONFIG_VALUE_0: '0',
+    GIT_TRACE_PACKET: trace,
+  });
   try {
     // The base comes by its ref from the remote into the grant's pin, never by SHA from the project.
     assert.match((await wish(team, 'Refused')).answer, /granted/);
     assert.equal(team.team.record.tasks.length, 2);
     assert.ok(existsSync(join(dirname(first.folder), 'refused')));
     assert.ok(existsSync(store));
+    // The second grant's copy is the remote's fresh base.
+    const second = savedWishes(team.team).find((wish) => wish.title === 'Refused');
+    assert.equal(second.baseSha, tip);
+    assert.equal(gitIn(second.folder, 'rev-parse', 'HEAD'), tip);
+    // The decisive fetch (the store's, from the remote, carrying its own GIT_CONFIG_*) spoke
+    // protocol v0: no side announced version 2, and the remote advertised its refs v0-style.
+    const packets = readFileSync(trace, 'utf8');
+    assert.doesNotMatch(packets, /version 2/);
+    assert.match(packets, new RegExp(`fetch< ${tip} refs/heads/dev`));
   } finally {
     env.forEach((key, i) => {
       if (prior[i] === undefined) delete process.env[key];

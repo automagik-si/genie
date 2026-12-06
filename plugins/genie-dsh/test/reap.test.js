@@ -481,6 +481,23 @@ test('a project tag deleted after the grant does not pin the copy', async () => 
   assert.equal(existsSync(folder), false);
 });
 
+test('a legacy copy’s borrowed project tag, deleted from the project after the grant, does not pin the copy', async () => {
+  gitIn(repo, 'checkout', '-qb', 'side');
+  const side = commit(repo, 'side only', 'side.txt');
+  gitIn(repo, 'tag', 'v-side');
+  gitIn(repo, 'checkout', '-q', 'dev');
+  gitIn(repo, 'branch', '-D', 'side');
+  const { h, folder } = await ended();
+  // A copy granted before copy isolation borrowed the project's tags, and noted each one
+  // under refs/genie-borrowed/tags/ (git.js BORROWED_TAGS): this copy is made that way.
+  gitIn(folder, 'fetch', '-q', '--no-tags', repo, 'refs/tags/v-side:refs/tags/v-side');
+  gitIn(folder, 'update-ref', 'refs/genie-borrowed/tags/v-side', side);
+  assert.equal(gitIn(folder, 'tag', '--list', 'v-side'), 'v-side');
+  gitIn(repo, 'tag', '-d', 'v-side');
+  await sweep(h);
+  assert.equal(existsSync(folder), false);
+});
+
 test('a tag the wish made on an existing commit, or a borrowed tag it moved, keeps the copy', async () => {
   gitIn(repo, 'tag', 'v-old');
   const { h, folder } = await ended();
