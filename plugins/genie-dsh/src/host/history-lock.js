@@ -1,12 +1,14 @@
 // genie.json's lock (C20): one writer at a time among every host on one team home. A lock is
 // created whole (written and fsynced under a temporary name, then hard-linked to
 // `<file>.lock`; EEXIST means another writer holds it), and names its writer: this host's
-// identity (boot id and host name), the pid, the process start time (/proc/<pid>/stat field 22)
-// and a token. A lock is taken over only from a writer proven dead: same host identity, and
-// the pid gone, a zombie, or alive with another start time (a reused pid). Age proves
-// nothing: a slow live writer keeps its lock however old it is, and another host's lock, an
-// older Genie's (`<pid> <uuid>`, no host named) or an unreadable one is never taken; the
-// writer waits up to its limit, then refuses with a fixed sentence.
+// identity (boot id, host name and PID namespace, the link /proc/self/ns/pid names), the pid,
+// the process start time (/proc/<pid>/stat field 22) and a token. A lock is taken over only
+// from a writer proven dead: same host identity, and the pid gone, a zombie, or alive with
+// another start time (a reused pid). Age proves nothing: a slow live writer keeps its lock
+// however old it is, and another host's lock, another PID namespace's (a container sharing
+// this boot id and host name: its pids are not this namespace's), one with no namespace (an
+// earlier build), an older Genie's (`<pid> <uuid>`, no host named) or an unreadable one is
+// never taken; the writer waits up to its limit, then refuses with a fixed sentence.
 //
 // Takeover is serialized by `<file>.lock.takeover`, made the same way: only a taker holding it
 // removes a lock that is not its own, so under it the lock read again is still the one judged
@@ -15,7 +17,7 @@
 // taker is proven dead refuses at once, one whose taker cannot be checked refuses after the
 // wait, each with the fixed sentence that names that file, and nothing is removed.
 import { randomUUID } from 'node:crypto';
-import { closeSync, fsyncSync, linkSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, linkSync, openSync, readFileSync, readlinkSync, unlinkSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { historyLockUnproven, historyLocked, historyTakeoverOrphaned } from './refusals.js';
 
@@ -51,11 +53,15 @@ function writeWhole(path, text) {
   }
 }
 
-/** This host: its boot id and name, or null where the boot id cannot be read (not Linux). */
+/**
+ * This host: its boot id, name and PID namespace, or null where the boot id or the namespace
+ * cannot be read (not Linux, no /proc): then no lock is ever proven dead here.
+ */
 function thisHost() {
   try {
     const boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
-    return boot === '' ? null : { boot, name: hostname() };
+    const pidns = readlinkSync('/proc/self/ns/pid');
+    return boot === '' || pidns === '' ? null : { boot, name: hostname(), pidns };
   } catch {
     return null;
   }
@@ -88,8 +94,8 @@ const gone = (pid) => {
 
 /**
  * Whether the writer a lock's text names is `dead` (proven), `alive` (on this host and
- * running), or `unknown` (another host, an older Genie's format, an unreadable lock, or no
- * host identity here).
+ * running), or `unknown` (another host or PID namespace, an older Genie's format, an
+ * unreadable lock, or no host identity here).
  */
 export function writerOf(text, here = thisHost()) {
   let lock;
@@ -100,7 +106,9 @@ export function writerOf(text, here = thisHost()) {
   }
   if (lock === null || typeof lock !== 'object' || lock.v !== 1) return 'unknown';
   if (!Number.isSafeInteger(lock.pid) || lock.pid <= 0 || typeof lock.token !== 'string') return 'unknown';
-  if (here === null || lock.host?.boot !== here.boot || lock.host?.name !== here.name) return 'unknown';
+  const host = lock.host;
+  if (here === null || host?.boot !== here.boot || host?.name !== here.name || host?.pidns !== here.pidns)
+    return 'unknown';
   if (gone(lock.pid)) return 'dead';
   const stat = processStat(lock.pid);
   if (stat === null) return gone(lock.pid) ? 'dead' : 'alive';
