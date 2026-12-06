@@ -26,8 +26,9 @@ can have many Genies, one per repository, each in its own color.
   from the remote's URL (`git remote get-url <remote>`) into Genie's object store, as a private
   ref of this grant only (`refs/genie/grants/<id>/base`, its pin). That one fetch alone gets, as
   `GIT_CONFIG_*` variables, the URL and exactly your repository's local `credential.helper`,
-  `credential.useHttpPath`, `credential.username` and `core.sshCommand`; nothing is written to a
-  config file, a record or a log. A failed fetch refuses the wish with one fixed sentence (the
+  `credential.useHttpPath`, `credential.username` and `core.sshCommand`, numbered after any
+  `GIT_CONFIG_*` pairs the host process itself was started with (those still apply, as global
+  config does); nothing is written to a config file, a record or a log. A failed fetch refuses the wish with one fixed sentence (the
   remote's name, git's exit code and the fix), never git's own text; it never falls back to your
   local HEAD. A repository with no remote runs from local HEAD (`local` mode); one that is
   shallow or partial is refused, since its history cannot be copied.
@@ -36,7 +37,11 @@ can have many Genies, one per repository, each in its own color.
   commit. Before any task starts the copy must prove the base's whole history (store and copy not
   shallow, `rev-list` to the roots, `fsck --connectivity-only` clean); otherwise the wish is
   refused, the copy and its pin are discarded, and the sentence says whether the remote or
-  Genie's store lacks the object. It then and hands the wish to a Tasks session there (the Bot team's
+  Genie's store lacks the object. The fixed sentences are in `tests/copy-isolation/sentences.tsv`.
+  Two of them, `given-missing-object` and `missing-object-side-unknown`, name your project's
+  folder: they are a diagnostic for you on this machine, not cleaned for a public channel. The
+  copy-only sentences show the copy's folder, which their recovery command needs, quoted as one
+  shell word so the command works as copied. It then and hands the wish to a Tasks session there (the Bot team's
   `startTask`). The thread plans, makes the change, runs the project's own checks, commits on its
   branch and ends with a short report. It reports a step refused for a permission at once, and
   again in that report. A plain wish's copy has no push route: its `origin` (your
@@ -45,7 +50,8 @@ can have many Genies, one per repository, each in its own color.
 - **When the wish does not start**: a clone or branch set-up that fails removes its own partial
   clone, as it always did. After a failed `startTask` the clone is removed only for one failure:
   the team's refusal of a start whose permission level did not hold (an error whose own
-  `levelNotSet` is exactly `true`), which the team throws before the first turn. After any other
+  `levelNotSet` is exactly `true`), which the team throws before the first turn; every ref of
+  that grant in the store (its pin, its given branches) goes with it, and no other grant's. After any other
   failed start the clone is kept, since a turn may have run there, and Genie's answer says so.
   The flag is taken on trust: nothing checks who set it. A removal is tried only on the folder
   the grant made, recognised by the device, inode and real path it had when it was made; a file
@@ -121,8 +127,9 @@ next idle deadline. It removes a copy only when:
   wish base also qualifies. Stash entries keep the copy. Remote-tracking refs alone cannot
   retain wish work. A tag a copy of an earlier version borrowed at its grant does not count as
   wish work, even after the project drops it.
-- A `copy-only` wish keeps its copy, whatever else the project holds, until the project's
-  branch is the copy's head.
+- A `copy-only` wish keeps its copy, whatever else the project holds, until, for every branch
+  whose return failed (the wish branch, a given branch, or both), the project's branch of the
+  same name is the copy's; another branch or tag reaching the commit is not enough.
 
 Not covered: a file hidden by the copy's own `.git/info/exclude` counts as ignored output,
 and commits reachable only from the copy's reflog are not wish work. A wish whose task could
@@ -148,9 +155,27 @@ can exceed eight because admission is serialized within each host.
   `git+https://github.com/automagik-si/genie.git#<commit>&path:/plugins/genie-dsh`.
 
 The team home (`~/.omni/ui`) holds the wish history in `genie.json`, beside the object stores
-and copy reports. Two hosts on one team home may both write it: each write takes
-`genie.json.lock` (made exclusively, naming its writer), reads the file again and merges per
-record, so a record one host wrote is never dropped by the other's write. Genie keeps a wish record while its folder is present, plus up to 30 records
+and copy reports. Several hosts on one team home may write it:
+
+- Each write holds `genie.json.lock`. The lock is created whole (written and fsynced under a
+  temporary name, then hard-linked into place) and names its writer: the host's identity (its
+  boot id and host name), the pid, the process start time and a token. A lock is taken over
+  only from a writer proven dead: same host, and its pid gone, a zombie, or alive with another
+  start time (a reused pid). Age proves nothing, so a slow writer keeps its lock. A lock from
+  another host, from a Genie before this one (`<pid> <uuid>`) or one that cannot be read is
+  never taken: the writer waits (5 s, or the plugin config's `lockWaitMs`) and refuses the
+  change with a fixed sentence (`history-locked`, or `history-lock-unproven`, which tells you
+  to delete `genie.json.lock` only if no app on any computer uses the team). Takeovers are
+  serialized by `genie.json.lock.takeover`, and a taker removes only the lock it judged.
+- Under the lock the write reads the file again and merges record by record by revision. Each
+  record carries `rev`, and the host remembers each record as it last read or wrote it. Changed
+  only here: written with `rev + 1`. Changed only on disk: the disk's version is taken. Changed
+  on both: merged field by field against that base; the outcome fields (`state`, `endedAt`,
+  `ended`, `evidence`, `error`) go together from the side whose turn checkpoint `ended` is
+  later, and any other field both changed keeps the disk's value and leaves a warning. A
+  record another host removed is not written back unless this host changed it since; one this
+  host removed is not deleted if another host changed it since. Records without `rev` load as
+  revision 0. Genie keeps a wish record while its folder is present, plus up to 30 records
 whose folders are gone. The team view projects the newest 30 records. A wish record (v2) keeps its binding (the remote only in the form
 above: an `http(s)` URL without its user name or password), its base commit, its outcome, and
 the evidence: every git command the host ran for it as `{ step, argv, code, ms }` (the newest 40),
