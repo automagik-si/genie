@@ -390,6 +390,45 @@ export async function probeBase({ store, base, carried, oid, g = plainGit }) {
   }
 }
 
+// The remote's own refusal of one object id, as git prints it for a fetch by id ("not our ref",
+// "unadvertised object", "couldn't find remote ref"); a read error or a broken pack proves nothing.
+const REMOTE_REFUSED = /not our ref|unadvertised object|couldn't find remote ref/i;
+
+/**
+ * Whether `remote` (a remote of `repo`) is proven not to have `oid`, by deliverable 4's probe:
+ * the fetch of that object alone into an empty temporary repository (made in `near`) fails, and
+ * a line of git's stderr names that very object with the remote's refusal. A probe that cannot
+ * run, that gets the object, or that fails otherwise proves nothing.
+ */
+async function remoteLacks({ repo, near, remote, oid, g }) {
+  let temp;
+  try {
+    const url = await g('back-probe-url', ['remote', 'get-url', remote], repo);
+    if (!url.ok || url.stdout === '') return false;
+    const format = await g('back-probe-format', ['rev-parse', '--show-object-format'], repo);
+    if (!format.ok) return false;
+    temp = mkdtempSync(join(near, '.probe-'));
+    const init = await g('back-probe-init', ['init', '--bare', '--quiet', '--template=', `--object-format=${format.stdout}`], temp);
+    if (!init.ok) return false;
+    const carried = await carriedConfig(repo, url.stdout, g);
+    const got = await g(
+      'back-probe-fetch',
+      [...storeFetch, 'genie-base', `${oid}:refs/genie/probe`],
+      temp,
+      STORE_TIMEOUT_MS,
+      carried,
+    );
+    if (got.ok) return false;
+    return String(got.stderr ?? '')
+      .split('\n')
+      .some((line) => line.includes(oid) && REMOTE_REFUSED.test(line));
+  } catch {
+    return false;
+  } finally {
+    if (temp !== undefined) rmSync(temp, { recursive: true, force: true });
+  }
+}
+
 const readBytes = (path) => {
   try {
     return readFileSync(path);
@@ -426,8 +465,9 @@ export async function bringBack({ repo, dir, branch, remote = null, g = plainGit
   };
   // Read before any fetch-back: a refused fetch still stores the objects it received.
   const fetched = [];
-  // A root is called missing from the remote too only when the remote said so (or there is
-  // no remote): a root fetch that failed for another reason proves nothing.
+  // A root is called missing from the remote too only with proof (or with no remote): the
+  // empty-repository probe saw the remote refuse that root. Any other failure of the root
+  // fetch, whatever its text ("unable to read", "missing"), proves nothing.
   let proven = true;
   let missing = await lacking();
   if (missing.length > 0 && typeof remote === 'string') {
@@ -436,7 +476,7 @@ export async function bringBack({ repo, dir, branch, remote = null, g = plainGit
       const ref = `refs/genie/roots/${nonce}-${i}`;
       const got = await g('back-fetch-root', [...fetchFlags, remote, `${root}:${ref}`], repo, STORE_TIMEOUT_MS);
       if (got.ok) fetched.push(ref);
-      else if (!looksMissing(got.stderr)) proven = false;
+      else if (!(await remoteLacks({ repo, near: dirname(dir), remote, oid: root, g }))) proven = false;
     }
     if (fetched.length > 0) missing = await lacking();
   }
