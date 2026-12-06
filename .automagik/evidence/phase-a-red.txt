@@ -1,0 +1,937 @@
+# genie-v7-copy-isolation phase A: RED run of tests/copy-isolation against unchanged genie-dsh 0.2.3
+tested SHA: b2d6a89552360d4d600bf18a1768c1a0e02df2ed (branch wish/genie-v7-copy-isolation, clean work tree: yes)
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md = rfc 5cb2debec (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 600 node --import ./test/harness-resolve.mjs --test [--test-reporter=spec] test/<file>.test.js (one file at a time)
+src: git diff --stat 96ed73b b2d6a89552360d4d600bf18a1768c1a0e02df2ed -- plugins/genie-dsh/src
+  (empty: src identical to 96ed73b)
+versions: node v22.23.1; git version 2.53.0; bun 1.4.3
+date: 2026-12-06T09:32:37-03:00; host: Linux 7.0.0-38-generic
+---- existing genie-dsh test files at this SHA (TAP summary; failing test names)
+cleanup.test.js rc=0 tests 19 pass 19 fail 0 
+copies.test.js rc=0 tests 13 pass 13 fail 0 
+foundations.test.js rc=1 tests 25 pass 24 fail 1 
+    not ok 9 - T3: local dev, else the remote default branch, else local — and the CLI agrees where it can
+genie.test.js rc=0 tests 37 pass 37 fail 0 
+reap.test.js rc=0 tests 54 pass 54 fail 0 
+setup-cleanup.test.js rc=0 tests 6 pass 6 fail 0 
+---- isolation.test.js rc=1 (spec reporter, normalized observations per case)
+✔ catalog: cases C1–C20, each run here; every expected row belongs to a case (18.411882ms)
+✖ C1 partial project [common] (258.653952ms)
+ℹ observed (normalized):
+C1	grant.granted	no
+✖ C2 a bad local branch [common] (312.931488ms)
+ℹ observed (normalized):
+C2	grant.granted	no
+✖ C3 project untouched [common] (307.694807ms)
+ℹ observed (normalized):
+C3	grant.granted	yes
+C3	record.baseSha	@TIP
+C3	project.refs	changed
+C3	project.HEAD	unchanged
+C3	project.FETCH_HEAD	changed
+C3	project.packed-refs	unchanged
+C3	project.config	unchanged
+C3	project.shallow	unchanged
+✖ C4 scoped breadth [common] (338.184841ms)
+ℹ observed (normalized):
+C4	grant.granted	yes
+C4	copy.refs	refs/genie-borrowed/tags/v1 refs/heads/wish/a refs/heads/<BRANCH> refs/remotes/origin/dev refs/remotes/origin/wish/a refs/remotes/origin/wish/b refs/tags/v1
+C4	copy.ref.origin/dev	@BASE
+C4	copy.ref.wish/a	@A_SHA
+C4	copy.ref.origin/wish/a	@A_SHA
+C4	copy.reads.B_SHA	yes
+✖ C5 base pinned per grant [common] (643.930242ms)
+ℹ observed (normalized):
+C5	A.granted	yes
+C5	B.granted	yes
+C5	A.baseSha	@BASE
+C5	A.origin/dev	@BASE
+C5	B.baseSha	@TIP
+C5	B.origin/dev	@BASE
+C5	A.pin	<none>
+C5	B.pin	<none>
+C5	pins.distinct	no
+C5	store.A.pin	no pin recorded
+C5	store.B.pin	no pin recorded
+C5	A.copy-after-sweep	absent
+C5	store.A.pin-after-sweep	no pin recorded
+C5	store.B.pin-after-sweep	no pin recorded
+✖ C6 legacy store upgrade [common] (386.818152ms)
+ℹ observed (normalized):
+C6	fresh.granted	yes
+C6	fresh.alternates	<LEGACY_STORE>/objects
+C6	fresh.store.refs	refs/heads/dev refs/tags/v0
+C6	legacy.project.ref	@LEGACY_HEAD
+C6	legacy.state	local-only
+C6	legacy.store.refs	unchanged
+C6	legacy.store.objects	unchanged
+✖ C7 shallow copy, foreign root [common] (315.493524ms)
+ℹ observed (normalized):
+C7	grant.granted	yes
+C7	project.shallow-before	absent
+C7	project.ref.wish	<none>
+C7	record.state	local-only
+C7	record.error	<none>
+C7	project.shallow-after	absent
+✖ C8 shallow copy, own remote [common] (452.072856ms)
+ℹ observed (normalized):
+C8	grant.granted	yes
+C8	project.ref.wish	<none>
+C8	project.roots-refs	<none>
+C8	project.shallow	absent
+C8	record.state	local-only
+C8	record.error	<none>
+error: Could not read 2e1bc580ca3093a399f51799c23f96c82c1ca930
+fatal: Failed to traverse parents of commit 16d5ce9ad5e194ba5779e1e8ed31a81e8d45ad47
+error: Could not read 2e1bc580ca3093a399f51799c23f96c82c1ca930
+fatal: Failed to traverse parents of commit 16d5ce9ad5e194ba5779e1e8ed31a81e8d45ad47
+fatal: Not a valid commit name 0410207cf8dc3b421b23d5a701775462ef2393b7
+error: Could not read 2e1bc580ca3093a399f51799c23f96c82c1ca930
+fatal: Failed to traverse parents of commit 16d5ce9ad5e194ba5779e1e8ed31a81e8d45ad47
+▶ C9 project or remote already shallow [common]
+  ✖ project: a shallow project with a complete remote (748.161587ms)
+  ℹ observed (normalized):
+C9.project	grant.granted	yes
+C9.project	grant.project	changed
+C9.project	tasks	1
+C9.project	at-start.history	incomplete: unwalkable of 3 commits, 1 missing objects, shallow false, fsck missing 2
+C9.project	record.baseSha	@BASE
+C9.project	store.is-shallow	false
+C9.project	copy.is-shallow	false
+C9.project	copy.shallow-file	absent
+C9.project	copy.rev-list-count	<none>
+C9.project	copy.merge-base-root	<none>
+C9.project	copy.log	<none>
+C9.project	copy.fsck	missing 2
+C9.project	project.ref.wish	@HEAD
+C9.project	project.shallow	unchanged
+C9.project	record.state	local-only
+  ✖ upstream: the remote itself is shallow (388.188462ms)
+  ℹ observed (normalized):
+C9.upstream	grant.granted	yes
+C9.upstream	tasks	1
+C9.upstream	answer.sentence	<other>
+C9.upstream	grant.project	changed
+C9.upstream	copy-folders	shallow-upstream
+✖ C9 project or remote already shallow [common] (1154.124013ms)
+✖ C10 divergent destination [common] (53437.754607ms)
+ℹ observed (normalized):
+C10	plain.granted	yes
+C10	plain.project.ref.wish	@MOVED
+C10	plain.record.state	local-only
+C10	plain.record.error	<PLAIN_BRANCH>: Command failed: git fetch --quiet <PLAIN_FOLDER> refs/heads/<PLAIN_BRANCH>:refs/heads/<PLAIN_BRANCH>
+C10	scoped.granted	yes
+C10	scoped.project.ref.feature	@MOVED_FEATURE
+C10	scoped.record.state	local-only
+C10	scoped.record.error	feature: Command failed: git fetch --quiet <SCOPED_FOLDER> refs/heads/feature:refs/heads/feature
+✖ C11 later turn [common] (632.896989ms)
+ℹ observed (normalized):
+C11	grant.granted	yes
+C11	end1.project.ref.wish	@C1
+C11	end2.project.ref.wish	@C1
+C11	end2.record.state	local-only
+C11	end2.evidence.headSha	@C1
+▶ C12 config allowlist [common]
+  ✖ ok: the store fetch gets exactly the allowlisted config (409.490501ms)
+  ℹ observed (normalized):
+C12.ok	grant.granted	yes
+C12.ok	ssh.served	yes
+C12.ok	ssh.env.keys	<none>
+C12.ok	ssh.env.remote.genie-base.url	<none>
+C12.ok	ssh.env.credential.helper	<none>
+C12.ok	ssh.env.credential.usehttppath	<none>
+C12.ok	ssh.env.credential.username	<none>
+C12.ok	ssh.env.core.sshcommand	<none>
+C12.ok	ssh.env.sentinels-other	<none>
+C12.ok	sentinels.copy	<none>
+C12.ok	sentinels.store-config	<none>
+C12.ok	sentinels.genie-json	<none>
+  ✖ fail: a transport failure answers only the fixed sentence (226.512224ms)
+  ℹ observed (normalized):
+C12.fail	transport.emitted	yes
+C12.fail	grant.granted	no
+C12.fail	tasks	0
+C12.fail	answer.sentence	<other>
+C12.fail	sentinels.answer	STDERR
+C12.fail	sentinels.genie-json	<none>
+C12.fail	errors.unfixed	answer
+✖ C12 config allowlist [common] (657.993438ms)
+▶ C13 missing object attributed by proof [common]
+  ✖ i: a given branch missing a blob in the project (292.181728ms)
+  ℹ observed (normalized):
+C13.i	grant.granted	no
+C13.i	tasks	0
+C13.i	grant.project	changed
+C13.i	answer	The wish did not start: remote: fatal: unable to read @OID        \nerror: git upload-pack: git-pack-objects died with error.\nfatal: git upload-pack: aborting due to possible repository corruption on the remote side.\nremote: aborting due to possible repository corruption on the remote side.\nfatal: protocol error: bad pack header
+C13.i	answer.sentence	<other>
+C13.i	answer.raw-git	yes
+  ✖ ii: a store object deleted while the upstream is complete (528.372954ms)
+  ℹ observed (normalized):
+C13.ii	first.granted	yes
+C13.ii	grant.granted	yes
+C13.ii	tasks	2
+C13.ii	second.record	second
+C13.ii	grant.project	changed
+C13.ii	answer.sentence	<other>
+C13.ii	answer	Wish "Second" is granted as a thread on branch wish/second. Its report comes back to you as a message when it ends; do not wait or poll.
+  ✖ iii: an object deleted in the upstream (321.52997ms)
+  ℹ observed (normalized):
+C13.iii	grant.granted	no
+C13.iii	tasks	0
+C13.iii	grant.project	changed
+C13.iii	answer	The wish did not start: Genie could not fetch dev from origin (<UPSTREAM_URL>): remote: fatal: unable to read @OID        . Run git fetch origin dev in <PROJECT>, then ask again.
+C13.iii	answer.sentence	<other>
+C13.iii	answer.raw-git	yes
+✖ C13 missing object attributed by proof [common] (1157.038407ms)
+▶ C14 local-mode shallow or partial [common]
+  ✖ shallow (317.220668ms)
+  ℹ observed (normalized):
+C14.shallow	answer.sentence	<other>
+C14.shallow	answer	Wish "Local shallow" is granted as a thread on branch wish/local-shallow. Its report comes back to you as a message when it ends; do not wait or poll.
+C14.shallow	tasks	1
+C14.shallow	copy-folders	local-shallow
+C14.shallow	project.shallow	unchanged
+  ✖ partial (335.184199ms)
+  ℹ observed (normalized):
+C14.partial	answer.sentence	<other>
+C14.partial	answer	The wish did not start: remote: fatal: unable to read f719efd430d52bcfc8566a43b2eb655688d38871        \nerror: git upload-pack: git-pack-objects died with error.\nfatal: git upload-pack: aborting due to possible repository corruption on the remote side.\nremote: aborting due to possible repository corruption on the remote side.\nfatal: protocol error: bad pack header
+C14.partial	tasks	0
+C14.partial	copy-folders	<none>
+C14.partial	project.shallow	unchanged
+✖ C14 local-mode shallow or partial [common] (661.40707ms)
+▶ C15 interleaved grants [race]
+  ✖ a: a grant lands between another grant’s store fetch and copy fetch (580.459543ms)
+  ℹ observed (normalized):
+C15.a	gate.reached	no
+C15.a	alpha.granted	yes
+C15.a	beta.granted	yes
+C15.a	alpha.origin/dev	@BASE
+C15.a	alpha.wish	@BASE
+C15.a	beta.origin/dev	@BASE
+C15.a	beta.wish	@TIP
+  ✖ b: both grants create the absent store; the rename loser adopts the winner (405.392013ms)
+  ℹ observed (normalized):
+C15.b	gate.reached	no
+C15.b	alpha.granted	yes
+C15.b	beta.granted	yes
+C15.b	stores.same	yes
+C15.b	alpha.wish	@BASE
+C15.b	beta.wish	@BASE
+  ✖ c: two hosts in the same process grant 8 valid requests (268.680722ms)
+  ℹ C15 c answers: The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F | The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F | The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F | The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F | The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F | The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F | The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F | The wish did not start: Another fetch in $SCRATCH/run/genie-dsh-isolation-ymYsFT/race-c/fx/project wrote F
+  ℹ observed (normalized):
+C15.c	granted	0
+C15.c	copies	0
+C15.c	pins.match	0
+C15.c	store.pins	0
+C15.c	store.other-refs	<none>
+C15.c	pins.one-to-one	no
+  ✖ d: an induced copy-fetch failure leaves no pin (339.135169ms)
+  ℹ observed (normalized):
+C15.d	first.granted	yes
+C15.d	induced.failed	no
+C15.d	failing.granted	yes
+C15.d	failing.record	failing
+C15.d	copies	2
+C15.d	store.refs	refs/heads/dev
+C15.d	pins.match	0
+✖ C15 interleaved grants [race] (1622.59547ms)
+✖ C16 unreturned copy kept [adapter] (306.464455ms)
+ℹ observed (normalized):
+C16	grant.granted	yes
+C16	record.state-after-turn	local-only
+C16	first-sweep.copy	absent
+C16	first-sweep.reasons	<none>
+C16	first-sweep.pin	no pin recorded
+C16	second-sweep.copy	absent
+C16	second-sweep.pin	no pin recorded
+✔ C17 legacy alternates accepted [adapter] (364.999187ms)
+ℹ observed (normalized):
+C17	first-sweep.copy	present
+C17	first-sweep.reasons	unpublished:refs/heads/extra
+C17	second-sweep.copy	absent
+C17	legacy.store	present
+C17	legacy.store.refs	unchanged
+✖ C18 turn-end ordering [adapter] (701.000117ms)
+ℹ observed (normalized):
+C18	noseq.granted	yes
+C18	noseq.state	local-only
+C18	noseq.git-calls	0
+C18	noseq.warned	no
+C18	noturn.granted	yes
+C18	noturn.state	local-only
+C18	noturn.git-calls	0
+C18	noturn.warned	no
+C18	grant.granted	yes
+C18	end2.git-calls-seen	no
+C18	end2.checkpoint	<none>
+C18	end2.project.ref.wish	@C1
+C18	replay.git-calls	0
+C18	replay.checkpoint	<none>
+C18	replay.evidence	unchanged
+C18	restart.git-calls	0
+C18	restart.checkpoint	<none>
+C18	restart.evidence	unchanged
+C18	final.project.ref.wish	@C1
+C18	final.record.state	local-only
+C18	final.evidence.headSha	@C1
+C18	final.evidence.ahead	1
+C18	final.record.error	<none>
+▶ C19 outcome to Genie [adapter]
+  ✖ a: after C7, list_wishes and the view carry copy-only and the error (314.779479ms)
+  ℹ observed (normalized):
+C19.a	grant.granted	yes
+C19.a	record.state	local-only
+C19.a	list.registered	no
+C19.a	view.error-present	no
+C19.a	view.error-is-record	no
+C19.a	sentinels.list	<none>
+C19.a	sentinels.view	<none>
+C19.a	sentinels.warnings	<none>
+C19.a	errors.unfixed	<none>
+  ✖ b: after C12’s failure run, only the fixed sentence anywhere (155.756642ms)
+  ℹ observed (normalized):
+C19.b	transport.emitted	yes
+C19.b	grant.granted	no
+C19.b	answer.sentence	<other>
+C19.b	list.registered	no
+C19.b	sentinels.answer	STDERR
+C19.b	sentinels.genie-json	<none>
+C19.b	sentinels.warnings	<none>
+C19.b	sentinels.view	<none>
+C19.b	sentinels.list	<none>
+C19.b	errors.unfixed	answer
+✖ C19 outcome to Genie [adapter] (480.152037ms)
+✖ C20 two hosts, one team home [adapter] (361.842055ms)
+ℹ observed (normalized):
+C20	A.granted	yes
+C20	B.granted	yes
+C20	records.on-disk	1
+C20	A.state	<none>
+C20	A.project.ref.wish	@A_HEAD
+C20	B.state	local-only
+C20	B.error-present	yes
+✔ catalog self-check: one mutated expected value makes the runner fail (1.611312ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 3
+ℹ fail 34
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 64806.864775
+
+✖ failing tests:
+
+test at test/isolation.test.js:1260:3
+✖ C1 partial project [common] (258.653952ms)
+  AssertionError [ERR_ASSERTION]: C1: 6 expectation(s) of expected.tsv not met
+    - grant.granted = "yes": got "no"
+    - at-start.history = "complete": not observed (stopped: grant "Partial" refused: The wish did not start: remote: warning: lazy fetching disabled; some objects may not be available        
+  remote: fatal: could not fetch f719efd430d52bcfc8566a43b2eb655688d38871 from promisor remote        
+  error: git upload-pack: git-pack-objects died with error.
+  remote: aborting due to possible repository corruption on the remote side.
+  fatal: protocol error: bad pack header
+  fatal: git upload-pack: aborting due to possible repository corruption on the remote side.)
+    - copy.ref.wish = "@BASE": not observed (stopped: grant "Partial" refused: The wish did not start: remote: warning: lazy fetching disabled; some objects may not be available        
+  remote: fatal: could not fetch f719efd430d52bcfc8566a43b2eb655688d38871 from promisor remote        
+  error: git upload-pack: git-pack-objects died with error.
+  remote: aborting due to possible repository corruption on the remote side.
+  fatal: protocol error: bad pack header
+  fatal: git upload-pack: aborting due to possible repository corruption on the remote side.)
+    - record.baseSha = "@BASE": not observed (stopped: grant "Partial" refused: The wish did not start: remote: warning: lazy fetching disabled; some objects may not be available        
+  remote: fatal: could not fetch f719efd430d52bcfc8566a43b2eb655688d38871 from promisor remote        
+  error: git upload-pack: git-pack-objects died with error.
+  remote: aborting due to possible repository corruption on the remote side.
+  fatal: protocol error: bad pack header
+  fatal: git upload-pack: aborting due to possible repository corruption on the remote side.)
+    - copy.files-identical = "yes": not observed (stopped: grant "Partial" refused: The wish did not start: remote: warning: lazy fetching disabled; some objects may not be available        
+  remote: fatal: could not fetch f719efd430d52bcfc8566a43b2eb655688d38871 from promisor remote        
+  error: git upload-pack: git-pack-objects died with error.
+  remote: aborting due to possible repository corruption on the remote side.
+  fatal: protocol error: bad pack header
+  fatal: git upload-pack: aborting due to possible repository corruption on the remote side.)
+    - copy.missing-objects = "0": not observed (stopped: grant "Partial" refused: The wish did not start: remote: warning: lazy fetching disabled; some objects may not be available        
+  remote: fatal: could not fetch f719efd430d52bcfc8566a43b2eb655688d38871 from promisor remote        
+  error: git upload-pack: git-pack-objects died with error.
+  remote: aborting due to possible repository corruption on the remote side.
+  fatal: protocol error: bad pack header
+  fatal: git upload-pack: aborting due to possible repository corruption on the remote side.)
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C2 a bad local branch [common] (312.931488ms)
+  AssertionError [ERR_ASSERTION]: C2: 3 expectation(s) of expected.tsv not met
+    - grant.granted = "yes": got "no"
+    - copy.HEAD = "@BASE": not observed (stopped: grant "Bad branch" refused: The wish did not start: remote: fatal: bad tree object @MISSING_TREE        
+  error: git upload-pack: git-pack-objects died with error.
+  fatal: git upload-pack: aborting due to possible repository corruption on the remote side.
+  remote: aborting due to possible repository corruption on the remote side.
+  fatal: protocol error: bad pack header)
+    - store.refs = "refs/genie/grants/<id>/base": not observed (stopped: grant "Bad branch" refused: The wish did not start: remote: fatal: bad tree object @MISSING_TREE        
+  error: git upload-pack: git-pack-objects died with error.
+  fatal: git upload-pack: aborting due to possible repository corruption on the remote side.
+  remote: aborting due to possible repository corruption on the remote side.
+  fatal: protocol error: bad pack header)
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C3 project untouched [common] (307.694807ms)
+  AssertionError [ERR_ASSERTION]: C3: 2 expectation(s) of expected.tsv not met
+    - project.refs = "unchanged": got "changed"
+    - project.FETCH_HEAD = "unchanged": got "changed"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C4 scoped breadth [common] (338.184841ms)
+  AssertionError [ERR_ASSERTION]: C4: 2 expectation(s) of expected.tsv not met
+    - copy.refs = "refs/heads/wish/a refs/heads/<BRANCH> refs/remotes/origin/dev refs/remotes/origin/wish/a": got "refs/genie-borrowed/tags/v1 refs/heads/wish/a refs/heads/<BRANCH> refs/remotes/origin/dev refs/remotes/origin/wish/a refs/remotes/origin/wish/b refs/tags/v1"
+    - copy.reads.B_SHA = "no": got "yes"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C5 base pinned per grant [common] (643.930242ms)
+  AssertionError [ERR_ASSERTION]: C5: 8 expectation(s) of expected.tsv not met
+    - B.origin/dev = "@TIP": got "@BASE"
+    - A.pin = "refs/genie/grants/<id>/base": got "<none>"
+    - B.pin = "refs/genie/grants/<id>/base": got "<none>"
+    - pins.distinct = "yes": got "no"
+    - store.A.pin = "@BASE": got "no pin recorded"
+    - store.B.pin = "@TIP": got "no pin recorded"
+    - store.A.pin-after-sweep = "<none>": got "no pin recorded"
+    - store.B.pin-after-sweep = "@TIP": got "no pin recorded"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C6 legacy store upgrade [common] (386.818152ms)
+  AssertionError [ERR_ASSERTION]: C6: 2 expectation(s) of expected.tsv not met
+    - fresh.alternates = "<HOME>/genie-stores/<STORE_KEY>.git/objects": got "<LEGACY_STORE>/objects"
+    - fresh.store.refs = "refs/genie/grants/<id>/base": got "refs/heads/dev refs/tags/v0"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C7 shallow copy, foreign root [common] (315.493524ms)
+  AssertionError [ERR_ASSERTION]: C7: 3 expectation(s) of expected.tsv not met
+    - record.state = "copy-only": got "local-only"
+    - record.error ~ "@ROOT": got "<none>"
+    - record.error ~ "fetch <FOLDER> <BRANCH>:<BRANCH>": got "<none>"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C8 shallow copy, own remote [common] (452.072856ms)
+  AssertionError [ERR_ASSERTION]: C8: 1 expectation(s) of expected.tsv not met
+    - project.ref.wish = "@HEAD": got "<none>"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:621:13
+✖ project: a shallow project with a complete remote (748.161587ms)
+  AssertionError [ERR_ASSERTION]: C9.project: 6 expectation(s) of expected.tsv not met
+    - grant.project = "unchanged": got "changed"
+    - at-start.history = "complete": got "incomplete: unwalkable of 3 commits, 1 missing objects, shallow false, fsck missing 2"
+    - copy.rev-list-count = "3": got "<none>"
+    - copy.merge-base-root = "@ROOT": got "<none>"
+    - copy.log = "@BASE @SECOND @ROOT": got "<none>"
+    - copy.fsck = "clean": got "missing 2"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C9 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:621:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:658:13
+✖ upstream: the remote itself is shallow (388.188462ms)
+  AssertionError [ERR_ASSERTION]: C9.upstream: 5 expectation(s) of expected.tsv not met
+    - grant.granted = "no": got "yes"
+    - tasks = "0": got "1"
+    - answer.sentence = "base-incomplete": got "<other>"
+    - grant.project = "unchanged": got "changed"
+    - copy-folders = "<none>": got "shallow-upstream"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C9 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:658:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C10 divergent destination [common] (53437.754607ms)
+  AssertionError [ERR_ASSERTION]: C10: 5 expectation(s) of expected.tsv not met
+    - plain.record.state = "copy-only": got "local-only"
+    - plain.record.error ~ "moved": got "<PLAIN_BRANCH>: Command failed: git fetch --quiet <PLAIN_FOLDER> refs/heads/<PLAIN_BRANCH>:refs/heads/<PLAIN_BRANCH>"
+    - plain.record.error ~ "@MOVED": got "<PLAIN_BRANCH>: Command failed: git fetch --quiet <PLAIN_FOLDER> refs/heads/<PLAIN_BRANCH>:refs/heads/<PLAIN_BRANCH>"
+    - scoped.record.state = "copy-only": got "local-only"
+    - scoped.record.error ~ "moved": got "feature: Command failed: git fetch --quiet <SCOPED_FOLDER> refs/heads/feature:refs/heads/feature"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C11 later turn [common] (632.896989ms)
+  AssertionError [ERR_ASSERTION]: C11: 2 expectation(s) of expected.tsv not met
+    - end2.project.ref.wish = "@C2": got "@C1"
+    - end2.evidence.headSha = "@C2": got "@C1"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:720:13
+✖ ok: the store fetch gets exactly the allowlisted config (409.490501ms)
+  AssertionError [ERR_ASSERTION]: C12.ok: 6 expectation(s) of expected.tsv not met
+    - ssh.env.keys = "core.sshcommand credential.helper credential.helper credential.usehttppath credential.username remote.genie-base.url": got "<none>"
+    - ssh.env.remote.genie-base.url = "<REMOTE_URL>": got "<none>"
+    - ssh.env.credential.helper = "<HELPER1> <HELPER2>": got "<none>"
+    - ssh.env.credential.usehttppath = "true": got "<none>"
+    - ssh.env.credential.username = "<USERNAME>": got "<none>"
+    - ssh.env.core.sshcommand = "<SSH_COMMAND>": got "<none>"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C12 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:720:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:765:13
+✖ fail: a transport failure answers only the fixed sentence (226.512224ms)
+  AssertionError [ERR_ASSERTION]: C12.fail: 3 expectation(s) of expected.tsv not met
+    - answer.sentence = "fetch-other": got "<other>"
+    - sentinels.answer = "<none>": got "STDERR"
+    - errors.unfixed = "<none>": got "answer"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C12 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:765:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:785:13
+✖ i: a given branch missing a blob in the project (292.181728ms)
+  AssertionError [ERR_ASSERTION]: C13.i: 5 expectation(s) of expected.tsv not met
+    - grant.project = "unchanged": got "changed"
+    - answer ~ "refs/heads/<GIVEN>": got "The wish did not start: remote: fatal: unable to read @OID        \nerror: git upload-pack: git-pack-objects died with error.\nfatal: git upload-pack: aborting due to possible repository corruption on the remote side.\nremote: aborting due to possible repository corruption on the remote side.\nfatal: protocol error: bad pack header"
+    - answer ~ "git -C <PROJECT> fsck --connectivity-only refs/heads/<GIVEN>": got "The wish did not start: remote: fatal: unable to read @OID        \nerror: git upload-pack: git-pack-objects died with error.\nfatal: git upload-pack: aborting due to possible repository corruption on the remote side.\nremote: aborting due to possible repository corruption on the remote side.\nfatal: protocol error: bad pack header"
+    - answer.sentence = "given-missing-object": got "<other>"
+    - answer.raw-git = "no": got "yes"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C13 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:785:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:800:13
+✖ ii: a store object deleted while the upstream is complete (528.372954ms)
+  AssertionError [ERR_ASSERTION]: C13.ii: 5 expectation(s) of expected.tsv not met
+    - grant.granted = "no": got "yes"
+    - tasks = "1": got "2"
+    - second.record = "<none>": got "second"
+    - grant.project = "unchanged": got "changed"
+    - answer.sentence = "store-missing-object": got "<other>"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C13 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:800:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:820:13
+✖ iii: an object deleted in the upstream (321.52997ms)
+  AssertionError [ERR_ASSERTION]: C13.iii: 4 expectation(s) of expected.tsv not met
+    - grant.project = "unchanged": got "changed"
+    - answer.sentence = "remote-lacks-object": got "<other>"
+    - answer ~ "the remote's dev does not hold @OID": got "The wish did not start: Genie could not fetch dev from origin (<UPSTREAM_URL>): remote: fatal: unable to read @OID        . Run git fetch origin dev in <PROJECT>, then ask again."
+    - answer.raw-git = "no": got "yes"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C13 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:820:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:842:15
+✖ shallow (317.220668ms)
+  AssertionError [ERR_ASSERTION]: C14.shallow: 3 expectation(s) of expected.tsv not met
+    - answer.sentence = "local-shallow-or-partial": got "<other>"
+    - tasks = "0": got "1"
+    - copy-folders = "<none>": got "local-shallow"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C14 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:842:7)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:842:15
+✖ partial (335.184199ms)
+  AssertionError [ERR_ASSERTION]: C14.partial: 1 expectation(s) of expected.tsv not met
+    - answer.sentence = "local-shallow-or-partial": got "<other>"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C14 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:842:7)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:904:13
+✖ a: a grant lands between another grant’s store fetch and copy fetch (580.459543ms)
+  AssertionError [ERR_ASSERTION]: C15.a: 2 expectation(s) of expected.tsv not met
+    - gate.reached = "yes": got "no"
+    - beta.origin/dev = "@TIP": got "@BASE"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C15 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:904:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:927:13
+✖ b: both grants create the absent store; the rename loser adopts the winner (405.392013ms)
+  AssertionError [ERR_ASSERTION]: C15.b: 1 expectation(s) of expected.tsv not met
+    - gate.reached = "yes": got "no"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C15 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:927:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:949:13
+✖ c: two hosts in the same process grant 8 valid requests (268.680722ms)
+  AssertionError [ERR_ASSERTION]: C15.c: 5 expectation(s) of expected.tsv not met
+    - granted = "8": got "0"
+    - copies = "8": got "0"
+    - pins.match = "8": got "0"
+    - store.pins = "8": got "0"
+    - pins.one-to-one = "yes": got "no"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C15 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:949:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:989:13
+✖ d: an induced copy-fetch failure leaves no pin (339.135169ms)
+  AssertionError [ERR_ASSERTION]: C15.d: 6 expectation(s) of expected.tsv not met
+    - induced.failed = "yes": got "no"
+    - failing.granted = "no": got "yes"
+    - failing.record = "<none>": got "failing"
+    - copies = "1": got "2"
+    - store.refs = "refs/genie/grants/<id>/base": got "refs/heads/dev"
+    - pins.match = "1": got "0"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C15 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:989:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C16 unreturned copy kept [adapter] (306.464455ms)
+  AssertionError [ERR_ASSERTION]: C16: 5 expectation(s) of expected.tsv not met
+    - record.state-after-turn = "copy-only": got "local-only"
+    - first-sweep.copy = "present": got "absent"
+    - first-sweep.reasons ~ "copy-only": got "<none>"
+    - first-sweep.pin = "@BASE": got "no pin recorded"
+    - second-sweep.pin = "<none>": got "no pin recorded"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C18 turn-end ordering [adapter] (701.000117ms)
+  AssertionError [ERR_ASSERTION]: C18: 12 expectation(s) of expected.tsv not met
+    - end2.git-calls-seen = "yes": got "no"
+    - end2.checkpoint = "turn=2 seq=2": got "<none>"
+    - end2.project.ref.wish = "@C2": got "@C1"
+    - replay.checkpoint = "turn=2 seq=2": got "<none>"
+    - restart.checkpoint = "turn=2 seq=2": got "<none>"
+    - final.project.ref.wish = "@C2": got "@C1"
+    - final.evidence.headSha = "@C2": got "@C1"
+    - final.evidence.ahead = "2": got "1"
+    - noseq.state = "working": got "local-only"
+    - noseq.warned = "yes": got "no"
+    - noturn.state = "working": got "local-only"
+    - noturn.warned = "yes": got "no"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1148:13
+✖ a: after C7, list_wishes and the view carry copy-only and the error (314.779479ms)
+  AssertionError [ERR_ASSERTION]: C19.a: 11 expectation(s) of expected.tsv not met
+    - record.state = "copy-only": got "local-only"
+    - list.registered = "yes": got "no"
+    - list.state = "copy-only": not observed
+    - list.words = "In its copy, not brought back": not observed
+    - list.error-is-record = "yes": not observed
+    - list.copy = "<FOLDER>": not observed
+    - list.sessionId = "<SESSION>": not observed
+    - list.extra-fields = "<none>": not observed
+    - view.error-present = "yes": got "no"
+    - view.error-is-record = "yes": got "no"
+    - list.error.sentence = "copy-only-root": not observed
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C19 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:1148:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1182:13
+✖ b: after C12’s failure run, only the fixed sentence anywhere (155.756642ms)
+  AssertionError [ERR_ASSERTION]: C19.b: 4 expectation(s) of expected.tsv not met
+    - answer.sentence = "fetch-other": got "<other>"
+    - list.registered = "yes": got "no"
+    - sentinels.answer = "<none>": got "STDERR"
+    - errors.unfixed = "<none>": got "answer"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Object.C19 (file://$REPO/plugins/genie-dsh/test/isolation.test.js:1182:5)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
+
+test at test/isolation.test.js:1260:3
+✖ C20 two hosts, one team home [adapter] (361.842055ms)
+  AssertionError [ERR_ASSERTION]: C20: 3 expectation(s) of expected.tsv not met
+    - records.on-disk = "2": got "1"
+    - A.state = "local-only": got "<none>"
+    - B.state = "copy-only": got "local-only"
+      at new AssertionError (node:internal/assert/assertion_error:380:5)
+      at runCase (file://$REPO/plugins/genie-dsh/test/isolation.test.js:164:11)
+      at async Test.run (node:internal/test_runner/test:1054:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:744:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: undefined,
+    operator: undefined,
+    diff: 'simple'
+  }
