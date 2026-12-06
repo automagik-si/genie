@@ -18,7 +18,7 @@ normalized observations that missed expected.tsv:
   - replay.disk.state = "local-only": got "no-change"
   - replay.disk.given.feature.start = "@BASE": got "@TIP"
   - replay.disk.given.feature.moved = "yes": got "no"
-  - grant probe answer = "store-missing-object": got "<other>" (The wish did not start: EACCES: permission denied, unlink '$SCRATCH/red/tmp/<test dir>/home/genie-stores/.probe-<id>/HEAD')
+  - grant probe answer = "store-missing-object": got "<other>" (The wish did not start: EACCES: permission denied, unlink '<probe-dir>/HEAD') [path redacted: the test's scratch team-home path, replaced by <probe-dir>]
 C20.i observed (normalized) at this src:
   C20.i	project.feature-before	@BASE
   C20.i	holder.held	yes
