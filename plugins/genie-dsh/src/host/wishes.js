@@ -4,7 +4,9 @@
 // genie.json beside the v1 records it already holds.
 //
 // A v2 record: { v: 2, slug, title, branch, branches, starts, folder, repo, binding,
-// baseSha, sessionId, botId, at, state, evidence }. `binding` is binding.js's snapshot (no
+// baseSha, pin, sessionId, botId, at, state, evidence, ended, error, endedAt }. `pin` is the
+// grant's own base ref in the store (refs/genie/grants/<id>/base), `ended` the checkpoint
+// `{ turn, seq }` of the last turn end classified. `binding` is binding.js's snapshot (no
 // URL but remoteDisplay), `starts` the commit each given branch (#3184 scope) was on at the
 // grant. A v1 record has `base` (a commit) and none of the rest, and loads unchanged.
 
@@ -13,12 +15,25 @@ export const EVIDENCE_KEPT = 40;
 
 /**
  * The states. `working` until the task's turn ends, then: `local-only` (the wish branch is
- * ahead of its base, or a given branch moved from its start, so a local branch holds the
- * work, not published), `no-change` (no branch moved; a given branch is still fetched back,
+ * ahead of its base, or a given branch moved from its start, and that work was verified to
+ * be in the project: a local branch holds it, not published), `copy-only` (it committed, but
+ * the return was not verified: the work is only in its copy, and `error` says why and how to
+ * bring it back), `no-change` (no branch moved; a given branch is still fetched back,
  * and that attempt is in the evidence), `stopped`, `failed`, or `lost` (the team no longer
  * has the task's record). Program wish 2 adds the published ones.
  */
-export const STATES = Object.freeze(['working', 'local-only', 'no-change', 'stopped', 'failed', 'lost']);
+export const STATES = Object.freeze(['working', 'local-only', 'copy-only', 'no-change', 'stopped', 'failed', 'lost']);
+
+/** Each state in the words Genie tells the user (list_wishes; the rows use client/wishes.js). */
+export const STATE_WORDS = Object.freeze({
+  working: 'Working',
+  'local-only': 'Local branch, not published',
+  'copy-only': 'In its copy, not brought back',
+  'no-change': 'No change: no branch moved',
+  stopped: 'Stopped',
+  failed: 'Failed',
+  lost: 'Lost: the team no longer has its record',
+});
 
 /** The ended state for a task's outcome (`done`, `stopped`, `failed`, `lost`) and whether a branch moved. */
 export function endedState(outcome, moved) {

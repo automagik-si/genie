@@ -1,0 +1,48 @@
+// The fixed sentences a refused grant or an unreturned wish answers with (deliverables 2, 4,
+// 6). Git's own text never goes into one: only names Genie chose (the project, the remote's
+// name, the base, a branch), an exit code and hex object ids. tests/copy-isolation/sentences.tsv
+// holds each one with the case labels in place of the values.
+
+const short = (sha) => (typeof sha === 'string' && sha !== '' ? sha.slice(0, 12) : 'unknown');
+
+export const localShallowOrPartial = (project) =>
+  `The project ${project} is a shallow (or partial) clone with no remote, so Genie cannot copy its history. Run git fetch --unshallow (or git fetch --refetch) there, or add its remote, then ask again.`;
+
+export const baseIncomplete = (base, sha, remote) =>
+  `The base ${base} (${short(sha)}) came without its full history, so Genie did not start the wish: ${remote} is itself shallow or partial. Give it the full history, or bind the project to a complete remote, then ask again.`;
+
+export const storeMissingObject = (project, oid) =>
+  `Genie's object store for ${project} is missing ${oid}, so Genie did not start the wish. Ask again; if it repeats, report it.`;
+
+export const remoteLacksObject = (base, remote, oid) =>
+  `Genie could not copy refs/heads/${base} from ${remote}: the remote's ${base} does not hold ${oid}, so Genie did not start the wish. Repair ${base} on ${remote}, or bind the project to a complete remote, then ask again.`;
+
+export const givenMissingObject = (project, branch, oid) =>
+  `The project's branch ${branch} is missing ${oid}, so Genie did not start the wish. Run git -C ${project} fsck --connectivity-only refs/heads/${branch} to see what is broken, repair it, then ask again.`;
+
+export const fetchOther = (base, remote, code, project) =>
+  `Genie could not fetch refs/heads/${base} from ${remote} (git exited ${code}), so Genie did not start the wish. Run git fetch ${remote} ${base} in ${project} to see git's own message, then ask again.`;
+
+export const missingUnknown = (base, remote, oid, project) =>
+  `The base ${base} came with ${oid ?? 'an object'} missing, and Genie could not tell whether ${remote} or its own object store lacks it, so Genie did not start the wish. Run git fetch ${remote} ${base} in ${project} to see git's own message, then ask again.`;
+
+export const localCopyFailed = (project, code) =>
+  `Genie could not copy the HEAD of ${project} into its object store (git exited ${code}), so Genie did not start the wish. Run git -C ${project} fsck --connectivity-only to see what is broken, then ask again.`;
+
+const bringBy = (folder, branch) =>
+  `Bring it back with git -C <a checkout that has the history> fetch ${folder} ${branch}:${branch}.`;
+
+/** Why a wish branch stayed in its copy (deliverable 6): the branch, the copy, the reason, the safe command. */
+export function notBroughtBack({ branch, folder, reason, root, sha, code }) {
+  const why =
+    reason === 'root'
+      ? `it is built on ${root}, which the project and its remote do not have`
+      : reason === 'moved'
+        ? `the project's ${branch} moved to ${sha}`
+        : `git exited ${code ?? 'without a code'} and the project's ${branch} is not the copy's`;
+  return `${branch} is in its copy ${folder}, not brought back: ${why}. ${bringBy(folder, branch)}`;
+}
+
+/** genie.json is being written by another host and stayed locked. */
+export const historyLocked = (file) =>
+  `Genie's wish history ${file} is locked by another writer, so Genie did not change it. Ask again; if it repeats, close the other app using this team.`;
