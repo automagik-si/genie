@@ -240,6 +240,68 @@ function promisorPacks(dir) {
   }
 }
 
+// The fields a turn end writes together (classify): merged as one, never field by field.
+const RESULT_FIELDS = ['state', 'endedAt', 'ended', 'evidence', 'error'];
+const copyOf = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+/** JSON with sorted keys: two records with the same fields compare equal whatever their key order. */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map((item) => canonical(item === undefined ? null : item)).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    const keys = Object.keys(value)
+      .filter((key) => value[key] !== undefined)
+      .sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'undefined';
+}
+const sameValue = (a, b) => canonical(a) === canonical(b);
+const stripRev = (wish) => {
+  const { rev: _rev, ...fields } = wish ?? {};
+  return fields;
+};
+const revNumber = (wish) => (Number.isSafeInteger(wish?.rev) && wish.rev > 0 ? wish.rev : 0);
+/** Whether the disk's record moved since `base`: a higher rev, or other fields (a writer without revisions). */
+const changedSince = (base, wish) => revNumber(wish) !== base.rev || !sameValue(stripRev(wish), stripRev(base.fields));
+/** A turn checkpoint's order: (turn, seq); none is before every turn. */
+const checkpoint = (wish) =>
+  Number.isSafeInteger(wish?.ended?.turn) ? [wish.ended.turn, Number.isSafeInteger(wish.ended.seq) ? wish.ended.seq : 0] : null;
+function laterEnd(mine, theirs) {
+  const a = checkpoint(mine);
+  const b = checkpoint(theirs);
+  if (a === null) return false;
+  if (b === null) return true;
+  return a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+}
+
+/** Three-way merge of one record changed here (`mine`) and on disk (`theirs`) since `base`. */
+function mergeRecord(base, mine, theirs, conflicts) {
+  const merged = {};
+  const kept = [];
+  const differs = (side, field) => !sameValue(side[field], base[field]);
+  const mineResult = RESULT_FIELDS.some((field) => differs(mine, field));
+  const theirResult = RESULT_FIELDS.some((field) => differs(theirs, field));
+  let result = theirs;
+  if (mineResult && !theirResult) result = mine;
+  else if (mineResult && theirResult) {
+    const same = RESULT_FIELDS.every((field) => sameValue(mine[field], theirs[field]));
+    if (!same && laterEnd(mine, theirs)) result = mine;
+    else if (!same && !laterEnd(theirs, mine)) kept.push('its outcome');
+  }
+  for (const field of RESULT_FIELDS) if (result[field] !== undefined) merged[field] = copyOf(result[field]);
+  const fields = new Set([...Object.keys(base), ...Object.keys(mine), ...Object.keys(theirs)]);
+  for (const field of fields) {
+    if (field === 'rev' || RESULT_FIELDS.includes(field)) continue;
+    const mineChanged = differs(mine, field);
+    const theirsChanged = differs(theirs, field);
+    let value = theirs[field];
+    if (mineChanged && !theirsChanged) value = mine[field];
+    else if (mineChanged && theirsChanged && !sameValue(mine[field], theirs[field])) kept.push(field);
+    if (value !== undefined) merged[field] = copyOf(value);
+  }
+  if (kept.length > 0) conflicts.push({ branch: theirs.branch ?? mine.branch, fields: kept.join(', ') });
+  return merged;
+}
+
 // One grant's id, unique to it: `<slug>-<time>-<pid>-<counter>` (deliverable 1).
 let grants = 0;
 const grantIdOf = (slug) => `${slug}-${Date.now()}-${process.pid}-${++grants}`;
@@ -248,7 +310,25 @@ export function install(rt) {
   const { ctx } = rt;
   const file = () => join(rt.home, 'genie.json');
 
+  // genie.json may be shared by several hosts on one team home (C20). Every save holds
+  // genie.json.lock (history-lock.js), reads the file again and merges record by record by
+  // revision: each record carries `rev`, and this host keeps, per record, the base it last read
+  // or wrote (its rev and a copy of its fields). Disk at the base: this host's version is
+  // written with rev + 1. Disk past the base and nothing changed here since: the disk's version
+  // is taken. Both changed since the base: a three-way merge per field against the base, where
+  // a field changed only here keeps this host's value and one changed only there keeps the
+  // other's; the result fields (state, endedAt, ended, evidence, error) go together, from the
+  // side whose turn checkpoint `ended: {turn, seq}` is later; any other field changed on both
+  // sides, or a result with no later checkpoint, keeps the disk's value and leaves a warning.
+  // A record this host dropped (forgot or trimmed) is removed only while the disk still has the
+  // version it dropped; one another host removed is not written back unless this host changed
+  // it since its base. A record written before revisions (0.2.3, 03ad576) reads as rev 0.
   let data;
+  const bases = new Map();
+  const dropped = new Set();
+  const keyOf = (wish) => wish.folder ?? `${wish.repo}\0${wish.slug}`;
+  const revOf = revNumber;
+  const based = (wish) => bases.set(keyOf(wish), { rev: revOf(wish), fields: copyOf(wish) });
   const load = () => {
     if (data !== undefined) return data;
     try {
@@ -256,40 +336,78 @@ export function install(rt) {
     } catch {
       return { genieCreated: false, wishes: [] };
     }
+    for (const wish of data.wishes) based(wish);
     return data;
   };
-  // genie.json may be shared by two hosts on one team home (C20). Each save takes
-  // genie.json.lock, reads the file again and merges per record: the records this host wrote
-  // (granted, ended, forgot) are its own; every other record is taken from the file.
-  const touched = new Set();
-  const dropped = new Set();
-  const keyOf = (wish) => wish.folder ?? `${wish.repo}\0${wish.slug}`;
-  const touch = (wish) => touched.add(keyOf(wish));
+  const replaceIn = (target, source) => {
+    for (const field of Object.keys(target)) if (!Object.hasOwn(source, field)) delete target[field];
+    Object.assign(target, copyOf(source));
+  };
   const writeLock = { waitMs: rt.genieConfig?.lockWaitMs ?? LOCK_WAIT_MS };
   const save = () =>
-    withHistoryLock(file(), () => {
-      // An unreadable file never becomes removal authority or gets overwritten.
-      const disk = readHistory(file());
-      if (data === undefined) data = disk;
-      const onDisk = new Map(disk.wishes.map((wish) => [keyOf(wish), wish]));
-      const held = new Set(data.wishes.map(keyOf));
-      const theirs = disk.wishes.filter((wish) => !held.has(keyOf(wish)) && !dropped.has(keyOf(wish)));
-      // A record held here but written by another host is updated in place, so a settle
-      // already queued for it still works on the record this host saves.
-      const mine = data.wishes.filter((wish) => {
-        const key = keyOf(wish);
-        if (dropped.has(key)) return false;
-        if (touched.has(key)) return true;
-        const theirsNow = onDisk.get(key);
-        if (theirsNow === undefined) return false;
-        for (const field of Object.keys(wish)) if (!Object.hasOwn(theirsNow, field)) delete wish[field];
-        Object.assign(wish, theirsNow);
-        return true;
-      });
-      data.wishes = [...theirs, ...mine];
-      data.genieCreated = data.genieCreated || disk.genieCreated;
-      writeJson(file(), data);
-    }, writeLock);
+    withHistoryLock(
+      file(),
+      () => {
+        // An unreadable file never becomes removal authority or gets overwritten.
+        const disk = readHistory(file());
+        if (data === undefined) {
+          data = disk;
+          for (const wish of data.wishes) based(wish);
+        }
+        const onDisk = new Map(disk.wishes.map((wish) => [keyOf(wish), wish]));
+        const held = new Set(data.wishes.map(keyOf));
+        const conflicts = [];
+        const theirs = [];
+        for (const wish of disk.wishes) {
+          const key = keyOf(wish);
+          if (held.has(key)) continue;
+          const base = bases.get(key);
+          // Dropped here: gone only while the disk still has what was dropped.
+          if (dropped.has(key) && base !== undefined && !changedSince(base, wish)) continue;
+          theirs.push(wish);
+        }
+        const mine = [];
+        for (const wish of data.wishes) {
+          const key = keyOf(wish);
+          if (dropped.has(key)) continue;
+          const base = bases.get(key);
+          const other = onDisk.get(key);
+          const changed = base === undefined || !sameValue(stripRev(wish), stripRev(base.fields));
+          if (other === undefined) {
+            // Another host removed it: it stays removed unless this host changed it since.
+            if (base !== undefined && !changed) continue;
+            wish.rev = (base?.rev ?? 0) + 1;
+            mine.push(wish);
+            continue;
+          }
+          const otherChanged = base === undefined || changedSince(base, other);
+          if (!changed && !otherChanged) {
+            mine.push(wish);
+          } else if (!otherChanged) {
+            wish.rev = revOf(other) + 1;
+            mine.push(wish);
+          } else if (!changed) {
+            replaceIn(wish, other);
+            mine.push(wish);
+          } else {
+            const merged = mergeRecord(base?.fields ?? {}, wish, other, conflicts);
+            merged.rev = Math.max(revOf(other), base?.rev ?? 0) + 1;
+            replaceIn(wish, merged);
+            mine.push(wish);
+          }
+        }
+        data.wishes = [...theirs, ...mine];
+        data.genieCreated = data.genieCreated || disk.genieCreated;
+        writeJson(file(), data);
+        // What was written is every record's new base; nothing stays marked.
+        bases.clear();
+        for (const wish of data.wishes) based(wish);
+        dropped.clear();
+        for (const { branch, fields } of conflicts)
+          rt.warn?.('genie: wish %s: another host changed %s at the same time; its value was kept', branch, fields);
+      },
+      writeLock,
+    );
 
   const workspace = () => wishesRoot(rt.teamFolder?.());
   const copyClaims = new Set();
@@ -782,7 +900,6 @@ export function install(rt) {
       trimmed.push(keyOf(wish));
       return false;
     });
-    touch(entry);
     for (const key of trimmed) dropped.add(key);
     try {
       save();
@@ -854,7 +971,6 @@ export function install(rt) {
       entry.error = errors.join(' ');
       rt.warn?.('genie: wish %s: %s', branch, entry.error);
     } else entry.error = undefined; // JSON drops it
-    touch(entry);
     save();
   }
 
