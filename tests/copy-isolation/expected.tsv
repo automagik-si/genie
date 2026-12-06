@@ -308,4 +308,4 @@ C20.g	replay.disk.checkpoint-is-the-end	=	yes
 C20.g	replay.disk.evidence.head	=	@HEAD
 C20.g	replay.disk.error	=	<none>
 C20.g	replay.refusal	=	<none>
-C20.g	replay.classify-git-calls	~	^[1-9][0-9]*$
+C20.g	replay.classify-git-calls	=	6
