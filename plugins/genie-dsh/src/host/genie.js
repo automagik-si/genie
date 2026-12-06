@@ -921,10 +921,13 @@ export function install(rt) {
   // the commit it was given on. The given branches are brought back on every end (#3184), the
   // wish branch whenever it is ahead, and each return is verified (git.js bringBack): work
   // that did not come back leaves the wish `copy-only`, never `local-only`. `end` is the turn
-  // end's identity `{ turn, seq }`, kept as the record's checkpoint in the same save.
+  // end's identity `{ turn, seq }`, kept as the record's checkpoint in the same save. The record
+  // takes the outcome, its evidence and the checkpoint only with a save that wrote them: a save
+  // refused (genie.json's lock) leaves the record as it was, so the same end delivered again
+  // classifies again (its git commands run again; a branch already brought back verifies as
+  // returned) and is saved then.
   async function classify(entry, outcome, end) {
-    const evidence = entry.evidence ?? newEvidence();
-    entry.evidence = evidence;
+    const evidence = copyOf(entry.evidence) ?? newEvidence();
     const g = gitRunner({ note: (command) => noteCommand(evidence, command), wrap: rt.genieConfig?.git });
     const { repo, folder, branch } = entry;
     const remote = typeof entry.binding?.remote === 'string' ? entry.binding.remote : null;
@@ -973,14 +976,19 @@ export function install(rt) {
     else delete evidence.unreturned;
     Object.assign(evidence, { baseSha: baseSha ?? null, headSha: head, ahead });
     if (Object.keys(given).length > 0) evidence.given = given;
+    const before = copyOf(entry);
+    entry.evidence = evidence;
     entry.state = state;
     entry.endedAt = Date.now();
     if (end !== undefined) entry.ended = { turn: end.turn, seq: end.seq };
-    if (errors.length > 0) {
-      entry.error = errors.join(' ');
-      rt.warn?.('genie: wish %s: %s', branch, entry.error);
-    } else entry.error = undefined; // JSON drops it
-    save();
+    entry.error = errors.length > 0 ? errors.join(' ') : undefined; // JSON drops undefined
+    try {
+      save();
+    } catch (error) {
+      replaceIn(entry, before);
+      throw error;
+    }
+    if (entry.error !== undefined) rt.warn?.('genie: wish %s: %s', branch, entry.error);
   }
 
   // A turn end with its identity `{ turn, seq }` (deliverable 7) is classified only when its
