@@ -403,7 +403,7 @@ const sameBytes = (a, b) => (a === null || b === null ? a === b : a.equals(b));
  * the project's shallow file byte-identical, whatever git's exit code. Never `+`, never
  * --update-shallow. A shallow copy's roots the project lacks are fetched first from the
  * project's own remote into refs/genie/roots/<nonce> (deleted after), then one retry.
- * `{ ok: true, code }` or `{ ok: false, code, reason: 'root' | 'moved' | 'other', root, sha }`.
+ * `{ ok: true, code }` or `{ ok: false, code, reason: 'root' | 'moved' | 'other', root, proven, sha }`.
  */
 export async function bringBack({ repo, dir, branch, remote = null, g = plainGit }) {
   const head = await commitOf(dir, `refs/heads/${branch}`, g, 'back-head');
@@ -423,6 +423,9 @@ export async function bringBack({ repo, dir, branch, remote = null, g = plainGit
   };
   // Read before any fetch-back: a refused fetch still stores the objects it received.
   const fetched = [];
+  // A root is called missing from the remote too only when the remote said so (or there is
+  // no remote): a root fetch that failed for another reason proves nothing.
+  let proven = true;
   let missing = await lacking();
   if (missing.length > 0 && typeof remote === 'string') {
     const nonce = `${Date.now()}-${process.pid}-${Math.random().toString(16).slice(2, 10)}`;
@@ -430,6 +433,7 @@ export async function bringBack({ repo, dir, branch, remote = null, g = plainGit
       const ref = `refs/genie/roots/${nonce}-${i}`;
       const got = await g('back-fetch-root', [...fetchFlags, remote, `${root}:${ref}`], repo, STORE_TIMEOUT_MS);
       if (got.ok) fetched.push(ref);
+      else if (!looksMissing(got.stderr)) proven = false;
     }
     if (fetched.length > 0) missing = await lacking();
   }
@@ -441,7 +445,7 @@ export async function bringBack({ repo, dir, branch, remote = null, g = plainGit
       const after = await commitOf(repo, `refs/heads/${branch}`, g, 'back-verify');
       if (after === head && sameBytes(before, readBytes(shallowFile))) return { ok: true, code };
     }
-    if (missing.length > 0) return { ok: false, code, reason: 'root', root: missing[0] };
+    if (missing.length > 0) return { ok: false, code, reason: 'root', root: missing[0], proven };
     const now = await commitOf(repo, `refs/heads/${branch}`, g, 'back-verify');
     if (now !== null && now !== head) return { ok: false, code, reason: 'moved', sha: now };
     return { ok: false, code, reason: 'other' };

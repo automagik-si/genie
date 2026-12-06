@@ -29,14 +29,25 @@ export const missingUnknown = (base, remote, oid, project) =>
 export const localCopyFailed = (project, code) =>
   `Genie could not copy the HEAD of ${project} into its object store (git exited ${code}), so Genie did not start the wish. Run git -C ${project} fsck --connectivity-only to see what is broken, then ask again.`;
 
-const bringBy = (folder, branch) =>
-  `Bring it back with git -C <a checkout that has the history> fetch ${folder} ${branch}:${branch}.`;
+// A path as one POSIX shell word: the copy folder is shown (its recovery needs it) and its
+// command has to work as copied, spaces and all.
+const shellWord = (text) => `'${String(text).replaceAll("'", "'\\''")}'`;
 
-/** Why a wish branch stayed in its copy (deliverable 6): the branch, the copy, the reason, the safe command. */
-export function notBroughtBack({ branch, folder, reason, root, sha, code }) {
+const bringBy = (folder, branch) =>
+  `Bring it back with git -C <a checkout that has the history> fetch ${shellWord(folder)} ${branch}:${branch}.`;
+
+/**
+ * Why a wish branch stayed in its copy (deliverable 6): the branch, the copy, the reason, the
+ * safe command. A root the project lacks is called missing from the project and its remote
+ * only on proof (`proven`: no remote, or the remote's answer said it lacks the object);
+ * otherwise the sentence says only that Genie could not fetch that history.
+ */
+export function notBroughtBack({ branch, folder, reason, root, proven = true, sha, code }) {
   const why =
     reason === 'root'
-      ? `it is built on ${root}, which the project and its remote do not have`
+      ? proven
+        ? `it is built on ${root}, which the project and its remote do not have`
+        : `it is built on ${root}, and Genie could not fetch that history into the project`
       : reason === 'moved'
         ? `the project's ${branch} moved to ${sha}`
         : `git exited ${code ?? 'without a code'} and the project's ${branch} is not the copy's`;
