@@ -1,0 +1,46 @@
+# genie-v7-copy-isolation phase A, round 4 (on top of e5a7462): GREEN run at the fixes
+tested SHA: 014e64692ede7f22fa067cdf1dadfff0ad145a93 (branch wish/genie-v7-copy-isolation, clean work tree: yes); its src is the src of 651b436 (the last fix); later commits touch only .automagik/evidence
+spec: .genie/brainstorms/genie-v7-copy-isolation/DESIGN.md unchanged (blob d76c4d75147897979b2f23279af54d6954b917e4)
+command: cd plugins/genie-dsh && DSH_HARNESS=$DSH_HARNESS TMPDIR=$SCRATCH/run nice -n 10 timeout 1500 node --import ./test/harness-resolve.mjs --test --test-reporter=spec test/<file>.test.js (one file at a time); C20 alone: --test-name-pattern='^C20 ' test/isolation.test.js
+versions: node v22.23.1; git version 2.53.0; formatter: Biome not available here, files not reformatted; date: 2026-12-06T12:02:21-03:00; host: Linux 7.0.0-38-generic
+src against round 3's tested SHA: git diff --stat 38b7960 014e64692ede7f22fa067cdf1dadfff0ad145a93 -- plugins/genie-dsh/src
+   plugins/genie-dsh/src/host/genie.js | 17 ++++++++++-------
+   plugins/genie-dsh/src/host/git.js   | 12 ++++++++++--
+   2 files changed, 20 insertions(+), 9 deletions(-)
+---- isolation.test.js: tests 61 pass 61 fail 0 skipped 0 
+---- copies.test.js: tests 13 pass 13 fail 0 skipped 0 
+---- C20 alone, run 1 of 4 more: tests 12 pass 12 fail 0 skipped 0 
+---- C20 alone, run 2 of 4 more: tests 12 pass 12 fail 0 skipped 0 
+---- C20 alone, run 3 of 4 more: tests 12 pass 12 fail 0 skipped 0 
+---- C20 alone, run 4 of 4 more: tests 12 pass 12 fail 0 skipped 0 
+  each run: the C20 parent, its subtests (two hosts in one process, a to i) and 'C20 found', all pass
+---- the six older files at this SHA vs the baseline
+file                   baseline     this SHA
+cleanup.test.js        19/19        19/19
+copies.test.js         13/13        13/13
+foundations.test.js    24/25        24/25
+genie.test.js          37/37        37/37
+reap.test.js           55/55        55/55
+setup-cleanup.test.js  6/6          6/6
+  foundations: the one failure is T3, the known zod-import failure (Export named 'ZodEffects' not found)
+---- each round-4 point, red (at f14f17b, src of 38b7960) -> green (here)
+C20.i later turn end       no-change, start @TIP, moved no -> pass: local-only, start @BASE, head @TIP, moved yes, returned yes, checkpoint turn=2 seq=2, project feature @TIP, read from disk; C20.h still passes
+grant probe best effort    the grant answered with the EACCES of the probe folder's removal (<other>) -> pass: store-missing-object, one local warning naming the folder that stayed
+copy-only-root-no-remote   marked approved in sentences.tsv (data); catalog and C7, C19.a pass; copy-only-root stays PROPOSED
+---- isolation.test.js normalized observations of C20.i
+C20.i	project.feature-before	@BASE
+C20.i	holder.held	yes
+C20.i	first.refusal	history-locked
+C20.i	first.project.feature	@TIP
+C20.i	first.disk.state	<none>
+C20.i	holder.exit	0
+C20.i	first.end	turn=1 seq=1
+C20.i	replay.disk.state	local-only
+C20.i	replay.disk.checkpoint	turn=2 seq=2
+C20.i	replay.disk.given.feature.start	@BASE
+C20.i	replay.disk.given.feature.head	@TIP
+C20.i	replay.disk.given.feature.moved	yes
+C20.i	replay.disk.given.feature.returned	yes
+C20.i	replay.disk.error	<none>
+C20.i	replay.project.feature	@TIP
+C20.i	replay.refusal	<none>
