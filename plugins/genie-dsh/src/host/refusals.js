@@ -58,6 +58,13 @@ export function notBroughtBack({ branch, folder, reason, root, proven = true, sh
 export const historyLocked = () =>
   "Genie's wish history for this team is locked by another writer, so Genie did not change it. Ask again; if it repeats, close the other app using this team.";
 
-/** genie.json's lock names a writer Genie cannot check (another host, an older Genie): PROPOSED. */
+/**
+ * genie.json's lock names a writer Genie cannot check (another host or PID namespace, an older
+ * Genie): PROPOSED; its recovery text is the owner's (2026-12-06).
+ */
 export const historyLockUnproven = () =>
-  "Genie's wish history for this team is locked by a writer Genie cannot check (on another computer, or an older Genie), so Genie did not change it. If no app on any computer is using this team, delete the file genie.json.lock beside this team's genie.json, then ask again.";
+  "Genie's wish history for this team is locked by a writer Genie cannot check (on another computer, or an older Genie), so Genie did not change it. The lock is the file genie.json.lock beside this team's genie.json. Only after you have stopped all Genie writers for this team on every computer and confirmed none can restart, remove the stale lock. If you cannot confirm this, leave it in place.";
+
+/** genie.json.lock.takeover was left by a taker that died, or one Genie cannot check: PROPOSED. */
+export const historyTakeoverOrphaned = () =>
+  "Genie's wish history for this team is held by a takeover of its lock that never finished, so Genie did not change it. The takeover is the file genie.json.lock.takeover beside this team's genie.json. Only after you have stopped all Genie writers for this team on every computer and confirmed none can restart, remove that file. If you cannot confirm this, leave it in place.";

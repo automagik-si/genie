@@ -8,15 +8,16 @@
 // older Genie's (`<pid> <uuid>`, no host named) or an unreadable one is never taken; the
 // writer waits up to its limit, then refuses with a fixed sentence.
 //
-// Takeover is serialized by `<file>.lock.takeover`, made the same way: under it a taker reads
-// the lock again, renames it to a unique name, checks the renamed file is the one it judged
-// (by its whole content, which holds the token), and only then removes it. A takeover lock
-// left by a dead taker is removed by the same rename-and-check, and one that turns out not to
-// be what was judged is linked back, never removed.
+// Takeover is serialized by `<file>.lock.takeover`, made the same way: only a taker holding it
+// removes a lock that is not its own, so under it the lock read again is still the one judged
+// dead when it is removed (a dead writer releases nothing, and no writer makes a lock while one
+// is there). A takeover file is never recovered automatically (owner, 2026-12-06): one whose
+// taker is proven dead refuses at once, one whose taker cannot be checked refuses after the
+// wait, each with the fixed sentence that names that file, and nothing is removed.
 import { randomUUID } from 'node:crypto';
-import { closeSync, fsyncSync, linkSync, openSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { closeSync, fsyncSync, linkSync, openSync, readFileSync, unlinkSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { historyLockUnproven, historyLocked } from './refusals.js';
+import { historyLockUnproven, historyLocked, historyTakeoverOrphaned } from './refusals.js';
 
 export const LOCK_WAIT_MS = 5_000;
 const POLL_MS = 20;
@@ -134,44 +135,33 @@ function create(path, text, token) {
   }
 }
 
-/** Removes `path` only if it still holds exactly `seen`: rename aside, check, then unlink or link back. */
-function removeJudged(path, seen) {
-  const aside = `${path}.dead-${randomUUID()}`;
-  try {
-    renameSync(path, aside);
-  } catch (error) {
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  }
-  if (readText(aside) === seen) {
-    unlinkQuiet(aside);
-    return true;
-  }
-  // Not the file that was judged: it goes back where it was, and is never removed here.
-  try {
-    linkSync(aside, path);
-  } catch {}
-  unlinkQuiet(aside);
-  return false;
-}
-
 /** Releases `path` if it is still `mine`. */
 function release(path, mine) {
   if (readText(path) === mine) unlinkQuiet(path);
 }
 
-/** Removes the lock `seen`, judged dead, under the takeover lock. True when it was removed. */
+/**
+ * Removes the lock `seen`, judged dead, holding the takeover file: `taken`; `again` when it
+ * changed meanwhile or a live taker holds the takeover file; `orphaned` when the takeover
+ * file's taker is proven dead; `unchecked` when that taker cannot be checked.
+ */
 function takeOver(lock, seen, token) {
   const takeover = `${lock}.takeover`;
   const mine = JSON.stringify(lockOf(token));
   if (!create(takeover, mine, `${token}.t`)) {
     const held = readText(takeover);
-    if (held !== null && writerOf(held) === 'dead') removeJudged(takeover, held);
-    return false;
+    if (held === null) return 'again';
+    const taker = writerOf(held);
+    return taker === 'alive' ? 'again' : taker === 'dead' ? 'orphaned' : 'unchecked';
   }
   try {
-    // Under the takeover lock no other taker removes a lock, and a dead writer releases none.
-    return readText(lock) === seen && removeJudged(lock, seen);
+    if (readText(lock) !== seen) return 'again';
+    try {
+      unlinkSync(lock);
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    return 'taken';
   } finally {
     release(takeover, mine);
   }
@@ -179,7 +169,8 @@ function takeOver(lock, seen, token) {
 
 /**
  * Runs `work` (synchronous) holding `<file>.lock`. Waits up to `waitMs` for a live or
- * uncheckable writer, then throws the fixed sentence that fits it.
+ * uncheckable writer (or taker), then throws the fixed sentence that fits it; a takeover file
+ * whose taker is proven dead throws at once.
  */
 export function withHistoryLock(file, work, { waitMs = LOCK_WAIT_MS } = {}) {
   const lock = `${file}.lock`;
@@ -191,8 +182,14 @@ export function withHistoryLock(file, work, { waitMs = LOCK_WAIT_MS } = {}) {
     const seen = readText(lock);
     if (seen === null) continue;
     const writer = writerOf(seen);
-    if (writer === 'dead' && takeOver(lock, seen, token)) continue;
-    if (Date.now() >= until) throw new Error(writer === 'unknown' ? historyLockUnproven() : historyLocked());
+    let refusal = writer === 'unknown' ? historyLockUnproven : historyLocked;
+    if (writer === 'dead') {
+      const taken = takeOver(lock, seen, token);
+      if (taken === 'taken') continue;
+      if (taken === 'orphaned') throw new Error(historyTakeoverOrphaned());
+      if (taken === 'unchecked') refusal = historyTakeoverOrphaned;
+    }
+    if (Date.now() >= until) throw new Error(refusal());
     pause(POLL_MS);
   }
   try {
