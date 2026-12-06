@@ -1623,6 +1623,71 @@ const CASE = {
         o.raw('replay.refusal', warningSentences(o, h));
       }),
     );
+    await t.test('i: a v1 scoped wish whose save was refused keeps its first “before” until a save writes, even for a later turn end', (st) =>
+      runCase(st, 'C20.i', async (o) => {
+        const root = variantRoot('i');
+        const f = o.fx('local-project.sh', join(root, 'fx'));
+        const base = gitIn(f.PROJECT, 'rev-parse', 'HEAD');
+        o.label('BASE', base);
+        // A copy as a v1 grant made it: given branch feature, no starts, no state, no evidence.
+        const folder = join(root, 'wishes', basename(f.PROJECT), 'old');
+        mkdirSync(dirname(folder), { recursive: true });
+        gitIn(root, 'clone', '-q', '--local', f.PROJECT, folder);
+        gitIn(folder, 'switch', '-q', '-c', 'wish/old');
+        gitIn(folder, 'branch', 'feature', 'origin/feature');
+        gitIn(folder, 'switch', '-q', 'feature');
+        commit(folder, 'feature work', 'feat.txt');
+        gitIn(folder, 'switch', '-q', 'wish/old');
+        const tip = refAt(folder, 'refs/heads/feature');
+        o.label('TIP', tip);
+        o.set('project.feature-before', refAt(f.PROJECT, 'refs/heads/feature'));
+        const v1 = {
+          slug: 'old',
+          title: 'Old',
+          branch: 'wish/old',
+          branches: ['feature'],
+          folder,
+          repo: f.PROJECT,
+          base,
+          sessionId: 'session-old',
+          botId: 'g',
+          at: 1,
+        };
+        const home = join(root, 'home');
+        mkdirSync(home, { recursive: true });
+        writeFileSync(join(home, 'genie.json'), JSON.stringify({ genieCreated: true, wishes: [v1] }));
+        const h = open(f.PROJECT, undefined, { config: { lockWaitMs: 300 } }, root);
+        await h.rt.genieReady;
+        const history = historyFile(h);
+        const lock = `${history}.lock`;
+        // Another live process holds the lock past this host's wait.
+        const holder = child('hold', lock, '2000', history);
+        o.set('holder.held', (await holder.next()) === 'held');
+        const end = h.turnEnd(v1.sessionId);
+        await quiesce(h);
+        o.raw('first.refusal', warningSentences(o, h));
+        // The first classification brought feature back before its save was refused.
+        o.set('first.project.feature', refAt(f.PROJECT, 'refs/heads/feature'));
+        o.set('first.disk.state', recordOf(h, 'old')?.state);
+        o.set('holder.exit', await holder.exited);
+        // A later turn end (turn 2, seq 2), not the refused one, in the same process.
+        h.warnings.length = 0;
+        o.set('first.end', `turn=${end.data.turn} seq=${end.seq}`);
+        h.turnEnd(v1.sessionId);
+        await quiesce(h);
+        const disk = recordOf(h, 'old');
+        const given = disk?.evidence?.given?.feature;
+        o.set('replay.disk.state', disk?.state);
+        o.set('replay.disk.checkpoint', checkpointOf(disk));
+        o.set('replay.disk.given.feature.start', given?.start);
+        o.set('replay.disk.given.feature.head', given?.head);
+        o.set('replay.disk.given.feature.moved', given?.moved);
+        o.set('replay.disk.given.feature.returned', given?.returned);
+        o.set('replay.disk.error', disk?.error);
+        o.set('replay.project.feature', refAt(f.PROJECT, 'refs/heads/feature'));
+        o.raw('replay.refusal', warningSentences(o, h));
+      }),
+    );
   },
 };
 
@@ -1911,6 +1976,43 @@ test('sentence missing-object-side-unknown: a missing object the probe cannot at
   const result = await grantWish(h, 'Second');
   assert.equal(result.granted, false);
   assert.equal(sentenceOf(o, result.answer), 'missing-object-side-unknown', o.norm(result.answer));
+});
+
+test('the grant probe folder is removed best effort: one that cannot be leaves a local warning, and the grant answers the same', async () => {
+  const o = observer('sentence.store-missing-object-probe-left');
+  const f = o.fx('remote-project.sh', join(dir, 'fx'));
+  const h = open(f.PROJECT);
+  const { entry } = await grantStep(o, h, 'First', { prefix: 'first' });
+  const oid = gitIn(f.SEED, 'rev-parse', `${f.BASE}:keep.txt`);
+  o.label('OID', oid);
+  fixture('drop-object.sh', storeOf(entry.folder), oid);
+  o.fx('advance.sh', join(dir, 'fx'));
+  // Once the grant's probe has fetched, its folder can no longer be emptied: its removal fails.
+  const probes = [];
+  h.seam.hook = async (call, next) => {
+    const result = await next();
+    if (call.step === 'probe-fetch') {
+      chmodSync(call.cwd, 0o500);
+      probes.push(call.cwd);
+    }
+    return result;
+  };
+  let result;
+  try {
+    result = await grantWish(h, 'Second');
+  } finally {
+    h.seam.hook = undefined;
+    for (const probe of probes) chmodSync(probe, 0o700);
+  }
+  assert.equal(probes.length, 1, 'the probe ran');
+  assert.equal(existsSync(probes[0]), true, 'its folder was left');
+  assert.equal(result.granted, false);
+  // The remote serves the object, so the store is the side that lacks it: the answer a clean probe gives.
+  assert.equal(sentenceOf(o, result.answer), 'store-missing-object', o.norm(result.answer));
+  const warned = h.warnings.filter((w) => w.includes(probes[0]));
+  assert.equal(warned.length, 1, h.warnings.join('\n'));
+  assert.match(warned[0], /^genie: a probe folder was not removed: /);
+  rmSync(probes[0], { recursive: true, force: true });
 });
 
 test('sentence local-copy-failed: the copy of a local project’s HEAD into the store fails', async () => {

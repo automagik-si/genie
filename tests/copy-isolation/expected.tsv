@@ -324,3 +324,19 @@ C20.h	replay.disk.given.feature.returned	=	yes
 C20.h	replay.disk.error	=	<none>
 C20.h	replay.project.feature	=	@TIP
 C20.h	replay.refusal	=	<none>
+C20.i	project.feature-before	=	@BASE
+C20.i	holder.held	=	yes
+C20.i	first.refusal	=	history-locked
+C20.i	first.project.feature	=	@TIP
+C20.i	first.disk.state	=	<none>
+C20.i	holder.exit	=	0
+C20.i	first.end	=	turn=1 seq=1
+C20.i	replay.disk.state	=	local-only
+C20.i	replay.disk.checkpoint	=	turn=2 seq=2
+C20.i	replay.disk.given.feature.start	=	@BASE
+C20.i	replay.disk.given.feature.head	=	@TIP
+C20.i	replay.disk.given.feature.moved	=	yes
+C20.i	replay.disk.given.feature.returned	=	yes
+C20.i	replay.disk.error	=	<none>
+C20.i	replay.project.feature	=	@TIP
+C20.i	replay.refusal	=	<none>
