@@ -9,7 +9,9 @@ import * as genie from './src/host/genie.js';
 
 export const name = 'genie';
 // Without the team this plugin waits (DSH shows it pending), as Omni's own plugins do.
-export const inject = ['omniTeam', 'tools'];
+// 'agents' is dsh-agent's registry: the wish copy sweep (src/host/reap.js) asks it which
+// sessions still run before it removes an ended copy. Cordis refuses an un-injected read.
+export const inject = ['omniTeam', 'tools', 'agents'];
 
 export function apply(ctx, config = {}) {
   createRuntime(ctx, ctx.omniTeam, config);
