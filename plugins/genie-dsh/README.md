@@ -96,16 +96,29 @@ next idle deadline. It removes a copy only when:
 
 - The copy is an owned, standalone checkout in the wishes root, and the local Git config
   passes a key and value allowlist. Linked worktrees, submodules and an operation stopped
-  half way (a rebase, `am`, merge, cherry-pick, revert or bisect) keep the copy.
+  half way (a rebase, `am`, merge, cherry-pick, revert or bisect) keep the copy. A stray
+  `remote.<url>.promisor` or `.partialclonefilter` key, left by a `blob:none` fetch from a URL
+  that is not a remote of the copy, is tolerated only when no object of the wish's own commits
+  (its tips since its base) is missing from the copy, read with lazy fetch off.
 - No running session works in the copy or a folder inside it, no approval is pending, there
   are no Git locks, and the whole tree,
   including ignored output and `.git`, has been quiet for at least 30 minutes.
 - Git reports a clean tree with no untracked files or hidden index entries. The host uses an
   isolated Git environment, so a global excludes file can cause extra files to be reported.
-- The project's local branches or tags retain every local tip and its objects. An unchanged
-  wish base also qualifies, including when the base came from `FETCH_HEAD`. Stash entries
-  keep the copy. Remote-tracking refs alone cannot retain wish work. A tag the copy borrowed
-  from the project at the grant does not count as wish work, even after the project drops it.
+- The project's local branches, tags or `refs/genie/archive/` refs retain every local tip and
+  its objects. An unchanged wish base also qualifies, including when the base came from
+  `FETCH_HEAD`. Stash entries keep the copy. Remote-tracking refs alone cannot retain wish work.
+  A tag the copy borrowed from the project at the grant does not count as wish work, even after
+  the project drops it.
+- A branch or detached HEAD of the copy that the project does not retain yet is first fetched
+  into the project as `refs/genie/archive/<slug>/<branch>` (or `<slug>/HEAD`), never under
+  `refs/heads/` and never pushed anywhere. The wish's base must already be in the project, an
+  archive ref is never rewound (a different one there keeps the copy as `unarchived:<ref>`),
+  and each tip must be reachable from its archive ref afterwards. To bring that work back:
+  `git branch <name> refs/genie/archive/<slug>/<branch>` in the project.
+- Every object the wish's commits added since its base is read in the project with
+  `--missing=print` and lazy fetch off. A `blob:none` partial-clone project qualifies when none
+  is missing; one missing object keeps the copy as `unverifiable`.
 
 Not covered: a file hidden by the copy's own `.git/info/exclude` counts as ignored output,
 and commits reachable only from the copy's reflog are not wish work. A wish whose task could
@@ -118,7 +131,8 @@ file sizes. An interrupted or partial removal that leaves a folder requires insp
 excluded from automatic removal while the same folder remains on disk. A turn submitted
 after a recorded copy has been removed finds its working folder missing.
 
-The wishes root admits up to eight recognized copies across projects. Legacy copies without
+The wishes root admits up to eight recognized copies across projects. When it is full, the
+refusal lists every kept copy with its folder, its reason and what a person can do about it. Legacy copies without
 a record in this home are reported as `no-record` and require manual cleanup. Unrelated
 folders are listed separately and do not use a slot. Multiple homes can resolve to the same
 root. Each home removes only its recorded copies, and concurrent grants from different homes
