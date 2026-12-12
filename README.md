@@ -2,6 +2,8 @@
 
 <p align="center"><strong>Code is a commodity. Harnesses get replaced. Context stays.</strong></p>
 
+<p align="center">A wish becomes a branch, a test run, and a report you approve. Apache-2.0 open source, part of <a href="https://automagik.si">Automagik</a>.</p>
+
 <p align="center">
   <a href="https://docs.automagik.dev/genie/quickstart"><img src=".github/assets/wish-run.gif" width="640" alt="Time-lapse of a real /wish run in Claude Code, from the task to an open pull request"></a><br>
   <sub>A time-lapsed replay of a real <code>/wish</code> run, host details hidden and agent launch line removed. Its figures are one labelled sample, from its own <code>genie wish report</code>. <a href="https://docs.automagik.dev/genie/quickstart">Full video</a></sub>
@@ -53,7 +55,7 @@ Designs, plans and verdicts land in git under `.genie/brainstorms/<slug>/` and `
 <p align="center"><img src=".github/assets/skill-work.svg" width="400" alt="work"> <img src=".github/assets/skill-review.svg" width="400" alt="review"></p>
 <p align="center"><img src=".github/assets/skill-council.svg" width="400" alt="council"> <img src=".github/assets/skill-fix.svg" width="400" alt="fix"></p>
 
-Genie v6.261003.1 ships 18 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.dev/genie/skills) show a card for each one.
+Genie ships 18 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.dev/genie/skills) show a card for each one.
 
 <details>
 <summary>All 18 skills</summary>
@@ -76,11 +78,12 @@ Genie v6.261003.1 ships 18 skills. The [skill catalog](skills/README.md) groups 
 - `wish`: Deliver one task end to end, or plan a multi-group wish
 - `work`: Execute approved wishes with evidence
 - `workfly`: Build a saved workflow from a procedure
+
 </details>
 
 ## Workflows
 
-A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie v6.261003.1 ships 12. The [Workflows docs](https://docs.automagik.dev/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `docs`, `research`, `skill-audit`, `workfly`) run the same stages by hand.
+A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie ships 12. The [Workflows docs](https://docs.automagik.dev/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `docs`, `research`, `skill-audit`, `workfly`) run the same stages by hand.
 
 <details>
 <summary>All 12 saved workflows</summary>
@@ -97,6 +100,7 @@ A saved workflow is a Claude Code script for a procedure worth running the same 
 - `test-simplify`: audits every test file in scope and proposes batches of tests to delete or consolidate; deletes nothing
 - `wish`: the engine behind the `wish` skill: admission, one executor in a worktree, a gate, an independent review, bounded repair and a PR; merging stays with you
 - `workfly`: discovers a procedure and builds its saved workflow, checked by a static test and refuters
+
 </details>
 
 ## When not to use it, and what it costs
@@ -128,6 +132,7 @@ The one-paste install at the top fetches the signed binary for Linux or Apple Si
 <summary>What the install delivers, consent scopes and release verification</summary>
 
 Genie ships exactly two surfaces:
+
 - **The signed binary**, installed and updated by `install.sh` and `genie update`.
 - **The skills and the saved workflows**, delivered through the [skills.sh](https://skills.sh) channel. `genie install` and `genie update` run the pinned skills CLI over the tree the signed release put on disk, copy the workflows into `~/.claude/workflows`, and record what landed in `~/.genie/skills-install.json`.
 
@@ -144,7 +149,7 @@ Every release is cosign-signed with SLSA provenance, and `genie update` verifies
 
 ## Commands
 
-Genie v6.261003.1 has 18 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.dev/genie/cli-reference) has the full `--help` output.
+Genie has 18 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.dev/genie/cli-reference) has the full `--help` output.
 
 <details>
 <summary>All 18 commands</summary>
@@ -160,7 +165,7 @@ Genie v6.261003.1 has 18 CLI commands. Nothing runs in the background: every com
 | `genie idea` | Capture an idea into the roadmap board's Idea lane |
 | `genie init` | Set up per-repository state and remove Genie's own historical MCP entries, backup first |
 | `genie install` | Finish a verified install and deliver the skills under the consent scope you chose |
-| `genie metrics` | Opt-in lifecycle capture, off until `metrics enable`: a machine-local ledger of card events with the runtime session they ran in; `metrics export` reports time and tokens per lifecycle transition and, with `--phoenix`, sends them to a Phoenix you name; `metrics prices update` fetches an optional model price table so USD can be derived where the runtime did not price a call |
+| `genie metrics` | Opt-in lifecycle capture, off until `metrics enable`: a machine-local ledger of card events with the runtime session they ran in; `metrics export` reports time per lifecycle transition and each task's tokens and USD from the usage meter (`usagemeter`, through `genie-rs usage`; `–` when the meter cannot answer, never 0) and, with `--phoenix`, sends the intervals to a Phoenix you name; `metrics prices update` still stores an optional LiteLLM price table, which nothing prices with since the meter cutover |
 | `genie mikro` | Run and grow mikro microagents in any repository; `mikro call <agent>` returns validated JSON with every citation checked |
 | `genie orca` | Retired: a stub for one more release that prints a notice and writes nothing |
 | `genie setup` | Configure Genie |
@@ -169,6 +174,7 @@ Genie v6.261003.1 has 18 CLI commands. Nothing runs in the background: every com
 | `genie uninstall` | Remove the Genie CLI, its `~/.genie` home (backups kept), its client plugin registrations and the skills and workflows it recorded |
 | `genie update` | Update to the latest signed release, verified offline |
 | `genie wish` | `wish lint` checks any repository's wishes for structure; `wish report <runId>` prints a run's tokens and time per stage |
+
 </details>
 
 ## Repository packages
@@ -196,6 +202,21 @@ npm --prefix mikro test
 
 `mikro update` is for a standalone Mikro Git worktree, including linked worktrees. It refuses the nested package before acquiring update ownership or changing Git state. Update the owning Genie source checkout explicitly instead; `genie update` remains the signed installed-release update path.
 
+## Part of Automagik
+
+Genie is Apache-2.0 open source and part of [Automagik](https://automagik.si) — open building blocks that put your own agents to work. Use Genie on its own, or pair it with the rest of the family:
+
+| Project | How it pairs with Genie |
+|---|---|
+| **[Automagik](https://github.com/automagik-si/automagik)** | Desktop & mobile app and persistent Bot team — `genie desktop` opens your Genie wishes in the Automagik Desktop app |
+| **[Omni](https://github.com/automagik-si/omni)** | Omnichannel messaging platform (`WhatsApp`, `Telegram`, `Slack`, `Discord`, and more) to trigger and review wishes from chat |
+| **[Arca](https://github.com/automagik-si/arca)** | Self-hosted agent infrastructure — run agent workspaces, GitHub/GitLab build runners, and PostgreSQL on your own machines |
+| **[Arca OS](https://github.com/automagik-si/arca-os)** | Immutable bare-metal host OS dedicated to running Arca compute nodes |
+| **[Workit](https://github.com/automagik-si/workit)** | Google Workspace CLI (`wk`) and hosted Streamable HTTP MCP server (`https://workit.automagik.si/mcp`) |
+| **[Alex](https://github.com/automagik-si/alex)** | Agent harness and runtime for reproducible local and hosted execution |
+| **[Alexandria](https://github.com/automagik-si/alexandria)** | Open benchmarks and recipes ([live benchmarks](https://automagik.si/alexandria/benchmarks/)) |
+| **[automagik.si](https://automagik.si)** | Downloads, documentation, and invite-only early access waitlist for Automagik Cloud (not open for public signup yet) |
+
 ## Links
 
-[Docs](https://docs.automagik.dev/genie): [Skills](https://docs.automagik.dev/genie/skills), [Workflows](https://docs.automagik.dev/genie/workflows), [CLI reference](https://docs.automagik.dev/genie/cli-reference), [Security and releases](https://docs.automagik.dev/genie/security) · [UPGRADING.md](UPGRADING.md) · [Releases](https://github.com/automagik-si/genie/releases) · [automagik-si](https://github.com/automagik-si), the org behind Genie · [Discord](https://discord.gg/xcW8c7fF3R) · [Apache-2.0 License](LICENSE)
+[Automagik](https://automagik.si) · [Docs](https://docs.automagik.dev/genie): [Skills](https://docs.automagik.dev/genie/skills), [Workflows](https://docs.automagik.dev/genie/workflows), [CLI reference](https://docs.automagik.dev/genie/cli-reference), [Security and releases](https://docs.automagik.dev/genie/security) · [UPGRADING.md](UPGRADING.md) · [Releases](https://github.com/automagik-si/genie/releases) · [automagik-si](https://github.com/automagik-si), the org behind Genie · [Discord](https://discord.gg/xcW8c7fF3R) · [Apache-2.0 License](LICENSE)
