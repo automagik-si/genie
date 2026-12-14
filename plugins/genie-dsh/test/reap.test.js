@@ -12,6 +12,7 @@ import fs, {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { gitIn, savedWishes } from './team.js';
@@ -53,6 +54,53 @@ async function sweep(h, now = Date.now() + IDLE + 1000) {
   // Drain any settlement- or startup-triggered pass before setting the test clock.
   await h.rt.genieSweep?.();
   return h.rt.genieSweep?.({ now });
+}
+
+const ARCHIVE = 'refs/genie/archive';
+const archived = (project, slug) => gitIn(project, 'for-each-ref', '--format=%(refname)', `${ARCHIVE}/${slug}/`);
+const missing = (cwd, ...args) =>
+  execFileSync('git', ['rev-list', '--objects', '--missing=print', ...args], {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1' },
+  })
+    .split('\n')
+    .filter((line) => line.startsWith('?'));
+
+/** Deletes one loose object, as a damaged or partial object store would lack it. */
+function dropLoose(gitDir, oid) {
+  const path = join(gitDir, 'objects', oid.slice(0, 2), oid.slice(2));
+  assert.ok(existsSync(path), `${oid} should be a loose object in ${gitDir}`);
+  rmSync(path);
+}
+
+/**
+ * A real blob:none partial clone of an upstream, the way ~/workspace/repos/automagik is one:
+ * its local branch is whole, while an upstream branch it only tracks lacks its blob.
+ */
+function partialProject() {
+  const up = localRepo(dir, 'upstream');
+  gitIn(up, 'checkout', '-qb', 'other');
+  commit(up, 'only upstream holds this blob', 'other.txt');
+  gitIn(up, 'checkout', '-q', 'dev');
+  gitIn(up, 'config', 'uploadpack.allowFilter', 'true');
+  const project = join(dir, 'partial');
+  gitIn(dir, 'clone', '-q', '--filter=blob:none', `file://${up}`, project);
+  assert.equal(gitIn(project, 'config', 'remote.origin.promisor'), 'true');
+  assert.ok(readdirSync(join(project, '.git/objects/pack')).some((name) => name.endsWith('.promisor')));
+  assert.equal(missing(project, '--all').length, 1, 'the project really is partial');
+  return project;
+}
+
+/** An ended wish whose commit never reached the project: the fetch-back met a different branch. */
+async function unfetched(h) {
+  const entry = await granted(h);
+  const sha = commit(entry.folder, 'wish work never fetched back');
+  commit(repo, 'project moves on its own');
+  gitIn(repo, 'branch', entry.branch);
+  await end(h, entry, 'local-only');
+  assert.notEqual(gitIn(repo, 'rev-parse', entry.branch), sha);
+  return { entry, folder: entry.folder, sha };
 }
 
 function age(folder) {
@@ -130,32 +178,41 @@ for (const kind of ['branch', 'stash', 'detached HEAD', 'tag', 'failed fetch-bac
     const entry = await granted(h);
     const { folder } = entry;
     let expected;
+    // Local-only work the project lacks is kept in the project under refs/genie/archive, then
+    // the copy goes: [archived name, commit].
+    let archive;
     if (kind === 'stash') {
       writeFileSync(join(folder, 'f.txt'), 'stash me');
       gitIn(folder, 'stash', 'push', '-q');
       expected = 'stash';
     } else if (kind === 'failed fetch-back') {
-      commit(folder, 'wish changes');
+      archive = [entry.branch, commit(folder, 'wish changes')];
       commit(repo, 'different project head');
       gitIn(repo, 'branch', entry.branch);
-      expected = `unpublished:refs/heads/${entry.branch}`;
     } else {
       gitIn(folder, 'checkout', '-q', '--detach');
       const sha = commit(folder, 'side work');
-      if (kind === 'detached HEAD') expected = 'unpublished:HEAD';
+      if (kind === 'detached HEAD') archive = ['HEAD', sha];
       else {
         if (kind === 'branch') gitIn(folder, 'branch', 'side', sha);
         if (kind === 'tag') gitIn(folder, 'tag', '-am', 'release object', 'side', sha);
         if (kind === 'remote-tracking ref') gitIn(folder, 'update-ref', 'refs/remotes/origin/side', sha);
         gitIn(folder, 'checkout', '-q', entry.branch);
-        if (kind === 'branch') expected = 'unpublished:refs/heads/side';
+        if (kind === 'branch') archive = ['side', sha];
         if (kind === 'tag') expected = 'unpublished:refs/tags/side';
       }
     }
+    const projectBranch = kind === 'failed fetch-back' ? gitIn(repo, 'rev-parse', entry.branch) : undefined;
     await end(h, entry, kind === 'failed fetch-back' ? 'local-only' : 'no-change');
     await sweep(h);
     if (expected) assert.deepEqual(reasons(h, folder), [expected]);
     assert.equal(existsSync(folder), expected !== undefined);
+    if (archive) {
+      assert.equal(gitIn(repo, 'rev-parse', `${ARCHIVE}/${entry.slug}/${archive[0]}`), archive[1]);
+    } else {
+      assert.equal(archived(repo, entry.slug), '', 'nothing to archive writes no archive ref');
+    }
+    if (projectBranch) assert.equal(gitIn(repo, 'rev-parse', entry.branch), projectBranch, 'project branch untouched');
   });
 }
 
@@ -314,6 +371,10 @@ test('R10: eight dirty copies refuse a ninth before creating a folder or task', 
   const { answer } = await wish(h, 'Ninth');
   assert.match(answer, /at most 8 wish copies and 8 are on disk/);
   assert.match(answer, /dirty-.*\(dirty\)/);
+  // Every kept copy is named, with its folder and what a person can do about it.
+  for (const { slug, folder } of entries) {
+    assert.ok(answer.includes(`${slug} (dirty) at ${folder}: commit or discard`), `${slug} listed`);
+  }
   assert.ok(answer.includes(keptFile(h)));
   assert.equal(h.team.record.tasks.length, 0);
   assert.equal(existsSync(join(root(), 'app', 'ninth')), false);
@@ -590,13 +651,14 @@ test('foreign folder ownership is kept before Git inspection', async () => {
   }
 });
 
-test('a remote-tracking ref in the project is insufficient retention', async () => {
+test('a remote-tracking ref in the project is insufficient retention: the work is archived first', async () => {
   const { h, entry, folder } = await ended();
   const sha = commit(folder, 'more work');
   gitIn(repo, 'fetch', '-q', folder, `${entry.branch}:refs/remotes/origin/wish`);
   assert.equal(gitIn(repo, 'rev-list', '--objects', sha, '--not', '--remotes'), '');
   await sweep(h);
-  assert.deepEqual(reasons(h, folder), [`unpublished:refs/heads/${entry.branch}`]);
+  assert.equal(gitIn(repo, 'rev-parse', `${ARCHIVE}/${entry.slug}/${entry.branch}`), sha);
+  assert.equal(existsSync(folder), false);
 });
 
 test('gate 5: a retained project branch and commit with a missing blob do not authorize removal', async () => {
@@ -612,7 +674,8 @@ test('gate 5: a retained project branch and commit with a missing blob do not au
   assert.ok(existsSync(entry.folder));
 });
 
-for (const type of ['shallow', 'promisor', 'alternate']) {
+// A promisor or partial-clone project is no longer refused outright: see the partial-clone tests.
+for (const type of ['shallow', 'alternate']) {
   test(`gate 5: ${type} project retention is unverifiable`, async () => {
     const h = open();
     const entry = await granted(h);
@@ -627,6 +690,182 @@ for (const type of ['shallow', 'promisor', 'alternate']) {
     assert.deepEqual(reasons(h, entry.folder), ['unverifiable']);
   });
 }
+
+test('partial clone: a blob:none project holding every wish object is verifiable, so the copy goes', async () => {
+  repo = partialProject();
+  const h = open();
+  const entry = await granted(h);
+  const sha = commit(entry.folder, 'finished work');
+  await end(h, entry, 'local-only');
+  assert.equal(gitIn(repo, 'rev-parse', entry.branch), sha);
+  assert.deepEqual(missing(repo, sha, '--not', entry.baseSha), []);
+  await sweep(h);
+  assert.equal(existsSync(entry.folder), false);
+  assert.equal(gitIn(repo, 'rev-parse', entry.branch), sha);
+});
+
+test('partial clone: one object of the wish missing from the project keeps the copy unverifiable', async () => {
+  repo = partialProject();
+  const h = open();
+  const entry = await granted(h);
+  const sha = commit(entry.folder, 'blob only the copy holds');
+  await end(h, entry, 'local-only');
+  dropLoose(join(repo, '.git'), gitIn(repo, 'rev-parse', `${sha}:f.txt`));
+  await sweep(h);
+  assert.deepEqual(reasons(h, entry.folder), ['unverifiable']);
+  assert.ok(existsSync(entry.folder));
+});
+
+test('partial clone: local-only work is archived in the project, verified there, then the copy goes', async () => {
+  repo = partialProject();
+  const h = open();
+  const { entry, folder, sha } = await unfetched(h);
+  const projectBranch = gitIn(repo, 'rev-parse', entry.branch);
+  await sweep(h);
+  const ref = `${ARCHIVE}/${entry.slug}/${entry.branch}`;
+  assert.equal(gitIn(repo, 'rev-parse', ref), sha);
+  assert.deepEqual(missing(repo, sha, '--not', entry.baseSha), []);
+  assert.equal(existsSync(folder), false);
+  assert.equal(gitIn(repo, 'rev-parse', entry.branch), projectBranch, 'the project branch is never moved');
+  const heads = gitIn(repo, 'for-each-ref', '--format=%(refname)', 'refs/heads/');
+  assert.equal(heads, `refs/heads/dev\nrefs/heads/${entry.branch}`, 'no branch was added');
+  const [intent] = journal(h);
+  assert.equal(intent.sha, sha);
+});
+
+test('an archive ref is never rewound: a different one already there keeps the copy', async () => {
+  const h = open();
+  const { entry, folder, sha } = await unfetched(h);
+  const ref = `${ARCHIVE}/${entry.slug}/${entry.branch}`;
+  const other = gitIn(repo, 'rev-parse', 'dev');
+  gitIn(repo, 'update-ref', ref, other);
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), [`unarchived:refs/heads/${entry.branch}`]);
+  assert.equal(gitIn(repo, 'rev-parse', ref), other);
+  assert.ok(existsSync(folder));
+  assert.notEqual(other, sha);
+});
+
+test('a base the project no longer has keeps the copy, before anything is archived', async () => {
+  const h = open();
+  const base = commit(repo, 'base only the project head has');
+  const entry = await granted(h);
+  assert.equal(entry.baseSha, base);
+  commit(entry.folder, 'wish work');
+  gitIn(repo, 'reset', '-q', '--hard', 'HEAD~1');
+  commit(repo, 'the project went another way');
+  gitIn(repo, 'branch', entry.branch);
+  await end(h, entry, 'local-only');
+  gitIn(repo, 'reflog', 'expire', '--expire=now', '--all');
+  gitIn(repo, 'gc', '-q', '--prune=now');
+  assert.throws(() => gitIn(repo, 'cat-file', '-e', base));
+  await sweep(h);
+  assert.deepEqual(reasons(h, entry.folder), ['base-not-in-project']);
+  assert.equal(archived(repo, entry.slug), '');
+  assert.ok(existsSync(entry.folder));
+});
+
+const STRAY = 'https://example.invalid/other-project.git';
+
+/** What a blob:none fetch from another project leaves in a copy: a stray promisor and absent history. */
+function strayPartialFetch(folder) {
+  gitIn(folder, 'config', `remote.${STRAY}.promisor`, 'true');
+  gitIn(folder, 'config', `remote.${STRAY}.partialclonefilter`, 'blob:none');
+  const branch = gitIn(folder, 'rev-parse', '--abbrev-ref', 'HEAD');
+  gitIn(folder, 'checkout', '-q', '--detach');
+  const outside = commit(folder, 'other project history', 'other.txt');
+  gitIn(folder, 'update-ref', 'refs/remotes/upstream/dev', outside);
+  gitIn(folder, 'checkout', '-q', branch);
+  dropLoose(join(folder, '.git'), gitIn(folder, 'rev-parse', `${outside}:other.txt`));
+  assert.equal(missing(folder, '--all').length, 1);
+}
+
+test('a stray promisor naming no remote, with complete own commits, is archived and goes', async () => {
+  const h = open();
+  const entry = await granted(h);
+  const { folder } = entry;
+  strayPartialFetch(folder);
+  const sha = commit(folder, 'wish work');
+  commit(repo, 'project moves on its own');
+  gitIn(repo, 'branch', entry.branch);
+  await end(h, entry, 'local-only');
+  assert.deepEqual(missing(folder, sha, '--not', entry.baseSha), []);
+  await sweep(h);
+  assert.equal(gitIn(repo, 'rev-parse', `${ARCHIVE}/${entry.slug}/${entry.branch}`), sha);
+  assert.equal(existsSync(folder), false);
+});
+
+test('a stray promisor keeps the copy when an own commit lacks an object, even beside absent history', async () => {
+  const h = open();
+  const entry = await granted(h);
+  const { folder } = entry;
+  strayPartialFetch(folder);
+  const sha = commit(folder, 'wish work the copy lost a blob of');
+  await end(h, entry, 'local-only');
+  dropLoose(join(folder, '.git'), gitIn(folder, 'rev-parse', `${sha}:f.txt`));
+  assert.equal(missing(folder, '--all').length, 2);
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), [`config:remote.${STRAY}.promisor`]);
+  assert.ok(existsSync(folder));
+});
+
+test('a promisor key on a remote the copy has is still refused', async () => {
+  const { h, folder } = await ended();
+  gitIn(folder, 'config', 'remote.origin.promisor', 'true');
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), ['config:remote.origin.promisor']);
+});
+
+test('a running agent in the copy keeps it, and nothing is archived, even when the rest qualifies', async () => {
+  repo = partialProject();
+  const h = open();
+  const { entry, folder } = await unfetched(h);
+  h.dispose();
+  age(folder);
+  const reloaded = open(
+    dir,
+    {},
+    { agents: () => [{ id: 'other-session', status: 'running', session: { meta: { cwd: folder } } }] },
+  );
+  await sweep(reloaded);
+  assert.deepEqual(reasons(reloaded, folder), ['working']);
+  assert.equal(archived(repo, entry.slug), '');
+  assert.ok(existsSync(folder));
+});
+
+test('recent use keeps the copy, and nothing is archived, even when the rest qualifies', async () => {
+  repo = partialProject();
+  const h = open();
+  const { entry, folder } = await unfetched(h);
+  await sweep(h, Date.now());
+  assert.deepEqual(reasons(h, folder), ['recent']);
+  assert.equal(archived(repo, entry.slug), '');
+  assert.ok(existsSync(folder));
+});
+
+test('external worktrees on a local-only branch in a shallow copy keep it, and nothing is archived', async () => {
+  const h = open();
+  const { entry, folder } = await unfetched(h);
+  const lane = join(dir, 'lane');
+  gitIn(folder, 'worktree', 'add', '-qb', 'integrate/lane', lane);
+  const laneSha = commit(lane, 'lane work on no remote', 'lane.txt');
+  writeFileSync(join(folder, '.git/shallow'), `${entry.baseSha}\n`);
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), ['unsupported:worktrees']);
+  assert.equal(archived(repo, entry.slug), '');
+  assert.equal(gitIn(folder, 'rev-parse', 'integrate/lane'), laneSha);
+  assert.ok(existsSync(folder) && existsSync(lane));
+});
+
+test('a dirty copy with local-only work is kept dirty, and nothing is archived', async () => {
+  const h = open();
+  const { entry, folder } = await unfetched(h);
+  writeFileSync(join(folder, 'f.txt'), 'uncommitted');
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), ['dirty']);
+  assert.equal(archived(repo, entry.slug), '');
+  assert.equal(readFileSync(join(folder, 'f.txt'), 'utf8'), 'uncommitted');
+});
 
 function intent(folder, id) {
   const { dev, ino } = lstatSync(folder);

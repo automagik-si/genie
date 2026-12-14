@@ -5,6 +5,8 @@ import { BORROWED_TAGS, NO_PUSH_URL, run, storeFor } from './git.js';
 import { lstat, sameInode, within } from './paths.js';
 
 export const IDLE_MS = 30 * 60_000;
+/** Where a finished wish's local-only commits are kept in the project before its copy goes. */
+export const ARCHIVE_REFS = 'refs/genie/archive/';
 // A large tree's status or index listing outgrows run()'s defaults; a timeout only keeps a copy.
 const LIMITS = { timeout: 5 * 60_000, maxBuffer: 256 * 1024 * 1024 };
 const oidPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -79,16 +81,35 @@ function allowedConfig(key, value, repo) {
   }
 }
 
+/**
+ * A blob:none fetch by URL leaves `remote.<url>.promisor` and `.partialclonefilter` behind, for a
+ * "remote" the copy does not have. Such a key is tolerated only for a name that is not a remote of
+ * the copy, and only once the wish's own objects prove complete (see retained).
+ */
+function strayPromisor(key, value, remotes) {
+  const match = /^remote\.(.+)\.(promisor|partialclonefilter)$/.exec(key);
+  if (!match || remotes.has(match[1])) return false;
+  return match[2] === 'promisor' ? value === 'true' : typeof value === 'string';
+}
+
 async function copyConfig(git, gitDir, repo) {
   const entries = await configOf(git, join(gitDir, 'config'));
-  if (entries === null) return 'unreadable';
+  if (entries === null) return { keep: 'unreadable' };
+  const remotes = new Set(['origin', 'publish']);
+  for (const [key] of entries) {
+    const remote = /^remote\.(.+)\.[^.]+$/.exec(key)?.[1];
+    if (remote !== undefined && !/\.(promisor|partialclonefilter)$/.test(key)) remotes.add(remote);
+  }
+  let stray = null;
   for (const [key, value] of entries) {
-    if (!allowedConfig(key, value, repo)) return `config:${key}`;
+    if (allowedConfig(key, value, repo)) continue;
+    if (!strayPromisor(key, value, remotes)) return { keep: `config:${key}` };
+    stray ??= key;
   }
   for (const key of ['remote.origin.url', 'remote.origin.pushurl']) {
-    if (entries.filter(([name]) => name === key).length !== 1) return `config:${key}`;
+    if (entries.filter(([name]) => name === key).length !== 1) return { keep: `config:${key}` };
   }
-  return null;
+  return { stray };
 }
 
 /** Filesystem-only. Never open Git in the candidate before configOf has validated its config. */
@@ -164,7 +185,7 @@ function independentObjects(path, root, seen = new Set()) {
   if (seen.has(objects)) return true;
   seen.add(objects);
   // A project pack or loose object reachable only through a symlink into the copy
-  // is just as dependent as an alternate. Promisor markers can suppress fsck errors.
+  // is just as dependent as an alternate.
   if (!standaloneObjectFiles(objects)) return false;
   const stat = lstat(alternates);
   if (!stat) return true;
@@ -183,12 +204,9 @@ function standaloneObjectFiles(objects) {
     if (item.isSymbolicLink()) return false;
     if (!item.isDirectory() || !/^(pack|[0-9a-f]{2})$/.test(item.name)) continue;
     const directory = join(objects, item.name);
-    if (
-      readdirSync(directory, { withFileTypes: true }).some((entry) => {
-        return entry.isSymbolicLink() || entry.name.endsWith('.promisor');
-      })
-    )
-      return false;
+    // Promisor packs are allowed: a partial clone may lack objects others hold, so retained
+    // proves every object of the wish present with lazy fetch off, never through fsck.
+    if (readdirSync(directory, { withFileTypes: true }).some((entry) => entry.isSymbolicLink())) return false;
   }
   return true;
 }
@@ -200,9 +218,8 @@ function canonicalAlternatePath(path) {
 async function verifiableProject(git, root) {
   const shallow = await git(['rev-parse', '--is-shallow-repository']);
   if (!shallow.ok || shallow.stdout !== 'false') return false;
-  const config = await git(['config', '--null', '--list']);
-  const partialClone = /^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$/;
-  if (!config.ok || configEntries(config.stdout).some(([key]) => partialClone.test(key))) return false;
+  // A partial (promisor) project is accepted: retained reads every object the wish added in the
+  // project itself with --missing=print and lazy fetch off, so an absent one keeps the copy.
   const common = await git(['rev-parse', '--path-format=absolute', '--git-common-dir']);
   return (
     common.ok &&
@@ -212,13 +229,55 @@ async function verifiableProject(git, root) {
   );
 }
 
+/** Refs that hold the project's own work: branches, tags and wish work Genie archived there. */
+const RETAINING = ['--branches', '--tags', `--glob=${ARCHIVE_REFS}*`];
+
+/** Every object the wish's commits added since its base, lazy fetch off (inspectionGit). */
+const ownObjects = (git, oids, base) => git(['rev-list', '--objects', '--missing=print', ...oids, '--not', base]);
+const anyMissing = (result) => !result.ok || result.stdout.split('\n').some((line) => line.startsWith('?'));
+
 /** Names the first tip the project does not retain; only runs when the batched check failed. */
 async function firstUnretained(project, unique) {
   for (const [oid, ref] of unique) {
-    const objects = await project(['rev-list', '--objects', oid, '--not', '--branches', '--tags']);
+    const objects = await project(['rev-list', '--objects', oid, '--not', ...RETAINING]);
     if (!objects.ok || objects.stdout !== '') return ref;
   }
   return [...unique.values()][0];
+}
+
+function archiveRef(slug, ref) {
+  if (typeof slug !== 'string' || !/^[a-z0-9][a-z0-9-]*$/.test(slug)) return null;
+  if (ref === 'HEAD') return `${ARCHIVE_REFS}${slug}/HEAD`;
+  return ref.startsWith('refs/heads/') ? `${ARCHIVE_REFS}${slug}/${ref.slice('refs/heads/'.length)}` : null;
+}
+
+/**
+ * Keeps in the project, under refs/genie/archive/<slug>/<branch> (or <slug>/HEAD), each branch
+ * or detached HEAD of the copy the project does not already retain. Never a refs/heads name, no
+ * remote, no force: an archive ref that would rewind keeps the copy. Each tip must then be
+ * reachable from its archive ref. Other refs are left to the retention walk, which names them.
+ */
+async function archive({ project, folder, slug, unique }) {
+  for (const [oid, ref] of unique) {
+    const rest = await project(['rev-list', '-n', '1', oid, '--not', ...RETAINING]);
+    if (rest.ok && rest.stdout === '') continue;
+    const target = archiveRef(slug, ref);
+    if (target === null) continue;
+    const fetched = await project([
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      '--no-recurse-submodules',
+      '--no-auto-gc',
+      '--no-write-fetch-head',
+      folder,
+      `${ref}:${target}`,
+    ]);
+    if (!fetched.ok || !(await project(['merge-base', '--is-ancestor', oid, target])).ok) {
+      return `unarchived:${ref}`;
+    }
+  }
+  return null;
 }
 
 /** A tag the wish made or moved is its work by name too: the project must hold it as it is. */
@@ -237,7 +296,7 @@ async function unpublishedTag(project, tips, borrowed) {
   return missing === undefined ? null : `unpublished:${missing[1]}`;
 }
 
-async function retained({ git, project, root, copy, gitDir }) {
+async function retained({ git, project, root, copy, gitDir, stray }) {
   const refs = await git(['for-each-ref', '--format=%(objectname) %(refname)']);
   const head = await git(['rev-parse', '--verify', 'HEAD']);
   const branch = await git(['rev-parse', '--abbrev-ref', 'HEAD']);
@@ -266,18 +325,23 @@ async function retained({ git, project, root, copy, gitDir }) {
   const ownTag = await unpublishedTag(project, tips, borrowed);
   if (ownTag !== null) return { keep: ownTag };
   if (unique.size > 0) {
+    const oids = [...unique.keys()];
+    if (typeof base !== 'string') return { keep: 'unverifiable' };
+    // Objects reachable only from remote-tracking refs are that remote's, not the wish's work.
+    if (stray && anyMissing(await ownObjects(git, oids, base))) return { keep: `config:${stray}` };
     if (!(await verifiableProject(project, root))) return { keep: 'unverifiable' };
+    // Archived commits are only whole in the project when their base already is.
+    if (!(await project(['cat-file', '-e', `${base}^{commit}`])).ok) return { keep: 'base-not-in-project' };
+    const unsaved = await archive({ project, folder: copy.folder, slug: copy.slug, unique });
+    if (unsaved) return { keep: unsaved };
     for (const [oid, ref] of unique) {
       if (!(await project(['cat-file', '-e', oid])).ok) return { keep: `unpublished:${ref}` };
     }
-    const oids = [...unique.keys()];
-    const objects = await project(['rev-list', '--objects', ...oids, '--not', '--branches', '--tags']);
+    const objects = await project(['rev-list', '--objects', ...oids, '--not', ...RETAINING]);
     if (!objects.ok || objects.stdout !== '') return { keep: `unpublished:${await firstUnretained(project, unique)}` };
-    // Branch reachability prunes the walk at a retained tip, so read every object the wish
-    // added since its base in the project itself: a missing one fails the walk.
-    if (typeof base !== 'string' || !(await project(['cat-file', '-e', base])).ok) return { keep: 'unverifiable' };
-    const added = await project(['rev-list', '--objects', ...oids, '--not', base]);
-    if (!added.ok) return { keep: 'unverifiable' };
+    // Reachability prunes the walk at a retained tip, so read every object the wish added since
+    // its base in the project itself: in a partial clone too, none may be missing.
+    if (anyMissing(await ownObjects(project, oids, base))) return { keep: 'unverifiable' };
   }
   return { sha: head.stdout, branch: branch.stdout };
 }
@@ -291,7 +355,7 @@ export async function copyVerdict({ copy, root, home, now, git, activity }) {
     // A project's own working tree can never be a deletion candidate.
     if (within(folder, realpathSync(repo))) return { keep: 'no-project' };
     const config = await copyConfig(git, checked.gitDir, realpathSync(repo));
-    if (config) return { keep: config };
+    if (config.keep) return config;
     const inspect = (args) => git(args, undefined, folder);
     const dirs = await inspect(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir']);
     if (!dirs.ok || dirs.stdout !== `${checked.gitDir}\n${checked.gitDir}`) return { keep: 'unsupported:worktrees' };
@@ -304,7 +368,7 @@ export async function copyVerdict({ copy, root, home, now, git, activity }) {
     const status = await clean(inspect);
     if (status) return { keep: status };
     const project = (args) => git(args, repo);
-    const work = await retained({ git: inspect, project, root, copy, gitDir: checked.gitDir });
+    const work = await retained({ git: inspect, project, root, copy, gitDir: checked.gitDir, stray: config.stray });
     return { ...checked, ...work, bytes: tree.bytes };
   } catch {
     return { keep: 'unreadable' };
