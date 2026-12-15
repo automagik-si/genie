@@ -10,6 +10,7 @@
  */
 import type { MikroConfig, ValidateConfig } from "./config.js";
 import type { LoadedContext } from "./context.js";
+import { PgStorage } from "./storage.js";
 import { type ChatMessage, type UsageStats } from "./llm.js";
 import { type RLMResult } from "./output.js";
 import type { Logger } from "./logger.js";
@@ -18,8 +19,16 @@ import type { ToolResolver } from "./sdk/agent.js";
 import { type ValidateResult } from "./sdk/validate.js";
 /** `budgetHit` set by the consecutive-empty-response abort. */
 export declare const EMPTY_RESPONSES_BUDGET_HIT = "empty_responses";
+/** `budgetHit` set by wall-clock-timeout or caller abort when no prior budget hit occurred. */
+export declare const TIMEOUT_BUDGET_HIT = "timeout";
 /** Exact `answer` returned by the wall-clock-timeout abort. */
 export declare const TIMEOUT_ANSWER = "Error: RLM query timed out";
+/**
+ * True only when `rlmLoop("warmup", ..., { maxIterations: 1 })` ended solely
+ * because maxIterations was reached after at least one LLM call succeeded
+ * (not due to an LLM/auth/network failure, budget exhaustion, or timeout).
+ */
+export declare function isTolerableWarmupError(err: unknown): err is RLMRunError;
 /** Terminal run failure carrying observed cumulative subtotals, not inferred totals. */
 export declare class RLMRunError extends Error {
     readonly iterations: number;
@@ -41,6 +50,14 @@ export interface RLMOptions {
     cache: boolean;
     /** When true, route context through pgserve storage instead of REPL variable. */
     storageMode?: boolean;
+    /**
+     * Pre-started, pre-ingested PgStorage owned by an outer coordinator (e.g. runBatch).
+     * When set with `storageMode: true`, rlmLoop attaches an isolated non-owning client
+     * instead of spawning pgserve, re-ingesting `records`, or stopping the shared server.
+     */
+    sharedStorage?: PgStorage;
+    /** Pre-ingested record count corresponding to `sharedStorage`. */
+    storageRecordCount?: number;
     logger?: Logger;
     /**
      * Live SDK event bus (Wish B live-tui G2). Optional — pass a

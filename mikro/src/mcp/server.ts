@@ -49,8 +49,9 @@ import {
 import { randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { applyModelRef, loadConfig, type MikroConfig } from "../config.js";
+import { applyGlobalSettings, loadSettings } from "../settings.js";
 import { loadContext, type LoadedContext } from "../context.js";
-import { EMPTY_RESPONSES_BUDGET_HIT, TIMEOUT_ANSWER } from "../rlm.js";
+import { EMPTY_RESPONSES_BUDGET_HIT, TIMEOUT_ANSWER, TIMEOUT_BUDGET_HIT } from "../rlm.js";
 import { REPL_RESERVED_NAMES } from "../repl.js";
 import { resolvePythonScript } from "../sdk/python-plugin.js";
 import { resolvePluginPath } from "../sdk/tool-loader.js";
@@ -545,8 +546,21 @@ export function applyAgent(config: MikroConfig, agent: Microagent): MikroConfig 
     next.system = agent.system;
   }
 
-  if (agent.spec.budget?.maxCost !== undefined) {
-    next.budget = { ...config.budget, maxCost: agent.spec.budget.maxCost };
+  const maxCost = agent.spec.budget?.maxCost;
+  const maxDepth = agent.spec.budget?.maxDepth;
+  if (maxDepth !== undefined) {
+    if (typeof maxDepth !== "number" || !Number.isFinite(maxDepth) || !Number.isInteger(maxDepth) || maxDepth < 0) {
+      throw new Error(
+        `agent.yaml: budget.maxDepth must be a non-negative integer, got ${JSON.stringify(maxDepth)}`
+      );
+    }
+  }
+  if (maxCost !== undefined || maxDepth !== undefined) {
+    next.budget = {
+      ...config.budget,
+      ...(maxCost !== undefined ? { maxCost } : {}),
+      ...(maxDepth !== undefined ? { maxDepth } : {}),
+    };
   }
 
   // A declared `thinking:` writes the one field `--thinking` writes
@@ -624,7 +638,7 @@ export async function validateAgentModels(
   if (agents.length === 0) return [];
   let config: MikroConfig;
   try {
-    config = await loadConfig(cwd);
+    config = applyGlobalSettings(await loadConfig(cwd), await loadSettings());
   } catch (err: unknown) {
     // A broken mikro.yaml fails every run the same way; let the call surface it.
     process.stderr.write(
@@ -667,7 +681,7 @@ export async function validateAgentTools(
   let collisions = new Set<string>();
   let config: MikroConfig | undefined;
   try {
-    config = await loadConfig(cwd);
+    config = applyGlobalSettings(await loadConfig(cwd), await loadSettings());
     collisions = new Set(config.tools.map((tool) => tool.name.normalize("NFKC")));
   } catch {
     // Model validation reports config failures. Tool-file and reserved-name
@@ -847,6 +861,7 @@ export function isFailedRun(
 ): boolean {
   return result.validationFailed === true
     || result.budgetHit === EMPTY_RESPONSES_BUDGET_HIT
+    || result.budgetHit === TIMEOUT_BUDGET_HIT
     || result.answer === TIMEOUT_ANSWER;
 }
 
@@ -1162,7 +1177,7 @@ export async function runMcp(cwd: string = process.cwd()): Promise<void> {
       const engine: Engine = args && Object.hasOwn(args, "engine")
         ? parseEngine(args.engine)
         : parseEngine(agent?.spec.engine !== undefined ? agent.spec.engine : "rlm");
-      const baseConfig = await loadConfig(cwd);
+      const baseConfig = applyGlobalSettings(await loadConfig(cwd), await loadSettings());
       const runAgent = agent ? { ...agent, unavailable: undefined, spec: { ...agent.spec, engine } } : undefined;
       const modelOverride = !agent ? readArg(args?.model) : undefined;
       const config = runAgent ? applyAgent(baseConfig, runAgent) : modelOverride ? applyModelOverride(baseConfig, modelOverride) : baseConfig;

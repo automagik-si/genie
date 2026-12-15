@@ -56,17 +56,25 @@ export function outcomeOf(wish, stopped = false) {
   return { ...base, full: `${base.full}${end}` };
 }
 
+const firstLine = (value) =>
+  String(value ?? '')
+    .split('\n')[0]
+    .trim();
+
 function endedOutcome(wish) {
   const state = wish.state ?? wish.status;
+  const errorReason = firstLine(wish.error);
   if (state === 'failed') {
-    const reason = String(wish.summary ?? '')
-      .split('\n')[0]
-      .trim();
+    const reason = errorReason || firstLine(wish.summary);
     return { state: 'failed', short: 'Failed', full: reason ? `Failed: ${reason}` : 'Failed' };
   }
   if (wish.state !== undefined) {
     const words = STATE_WORDS[wish.state] ?? { short: 'Ended', full: 'Ended' };
-    return { state: wish.state, ...words };
+    return {
+      state: wish.state,
+      ...words,
+      full: errorReason ? `${words.full}: ${errorReason}` : words.full,
+    };
   }
   if (state === 'stopped') return { state: 'stopped', short: 'Stopped', full: 'Stopped' };
   return { state: 'done', short: 'Done', full: 'Done' };

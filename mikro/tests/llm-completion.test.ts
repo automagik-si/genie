@@ -9,7 +9,7 @@ import { loadConfig } from "../src/config.js";
 import { createToolRegistry, rlmDriver, runAgent } from "../src/sdk/index.js";
 import type { ModelConfig } from "../src/config.js";
 import { parseCustomProviders } from "../src/custom-providers.js";
-import { assertLLMCompletion, buildCompletionOptions, createPiModelRuntime, createUsage, getModelRuntime, handleLLMRequest, LLMCompletionError, llmComplete, llmCompleteBatched, resolveModel, streamLLMCompletion } from "../src/llm.js";
+import { assertLLMCompletion, buildCompletionOptions, createGeminiCallCounts, createPiModelRuntime, createUsage, getModelRuntime, handleLLMRequest, LLMCompletionError, llmComplete, llmCompleteBatched, resolveModel, streamLLMCompletion } from "../src/llm.js";
 import { createProvider } from "@earendil-works/pi-ai";
 import { openAICodexResponsesApi } from "@earendil-works/pi-ai/api/openai-codex-responses.lazy";
 
@@ -616,4 +616,39 @@ describe("Anthropic reported reasoning and fallback pricing", () => {
       } finally { delete process.env.MIKRO_FIXTURE_KEY; await local.close(); }
     });
   }
+});
+
+describe("genie-F10: generate_image fail-closed", () => {
+  it("throws not implemented without incrementing geminiCounts.generateImage or making LLM calls", async (t) => {
+    let fetchCalls = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+      fetchCalls++;
+      throw new Error("unexpected network fetch");
+    });
+
+    const dir = await mkdtemp(join(tmpdir(), "mikro-f10-"));
+    try {
+      const config = await loadConfig(dir);
+      config.model = { provider: "google", model: "gemini-3.1-flash-lite-preview" };
+      const usage = createUsage();
+      const geminiCounts = createGeminiCallCounts();
+
+      await assert.rejects(
+        () =>
+          handleLLMRequest(
+            { type: "llm_request", request_type: "generate_image", prompts: ["a cat"] },
+            config,
+            usage,
+            undefined,
+            geminiCounts
+          ),
+        /not implemented/i
+      );
+      assert.equal(geminiCounts.generateImage, 0);
+      assert.equal(usage.llmCalls, 0);
+      assert.equal(fetchCalls, 0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

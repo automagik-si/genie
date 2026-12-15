@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -250,5 +250,84 @@ describe('install.sh consults the second manifest source only where it can valid
 
   test.skipIf(!HAS_JQ)('with jq a genuine newer answer still wins, so the gate costs nothing where it applies', () => {
     expect(fetchLatest({ cdn: REAL, api: manifest('5.260918.4') }).out).toContain('5.260918.4');
+  });
+});
+
+describe('install.sh refuses INSECURE verification bypass (SECURITY.md parity)', () => {
+  const installBin = (dir: string): string => {
+    const bin = noJqBin(dir);
+    for (const tool of ['shasum', 'sha256sum', 'ps']) {
+      const real = Bun.which(tool);
+      if (real) symlinkSync(real, join(bin, tool));
+    }
+    return bin;
+  };
+
+  test('bash install.sh with INSECURE=1 fails closed with exit 4 and writes no audit log', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genie-insecure-main-'));
+    try {
+      const genieHome = join(dir, 'genie-home');
+      const binDir = installBin(dir);
+      writeFileSync(
+        join(dir, 'curl'),
+        `#!/bin/bash\nprintf '%s' ${JSON.stringify(manifest('6.260929.2', 'stable'))}\n`,
+        { mode: 0o755 },
+      );
+      const run = Bun.spawnSync(['bash', INSTALL_SH], {
+        env: {
+          PATH: `${dir}:${binDir}`,
+          HOME: dir,
+          GENIE_HOME: genieHome,
+          INSECURE: '1',
+        },
+      });
+      expect(run.exitCode).toBe(4);
+      expect(run.stderr.toString()).toMatch(/INSECURE|verification/i);
+      const auditPath = join(genieHome, 'audit', 'install.jsonl');
+      expect(() => readFileSync(auditPath, 'utf8')).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('sourced download_and_verify with INSECURE=1 fails closed with exit 4', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genie-insecure-dl-'));
+    try {
+      const binDir = installBin(dir);
+      writeFileSync(
+        join(dir, 'curl'),
+        '#!/bin/bash\nwhile [[ $# -gt 0 ]]; do if [[ "$1" == "-o" ]]; then printf "stub" > "$2"; shift 2; else shift; fi; done\nexit 0\n',
+        { mode: 0o755 },
+      );
+      const run = Bun.spawnSync(
+        [
+          'bash',
+          '-c',
+          'source "$1"; TMP_DIR="$2"; download_and_verify "6.260929.2" "darwin-arm64" "https://example.invalid"',
+          'bash',
+          INSTALL_SH,
+          dir,
+        ],
+        {
+          env: {
+            PATH: `${dir}:${binDir}`,
+            HOME: dir,
+            GENIE_HOME: join(dir, 'genie-home'),
+            GENIE_INSTALL_SOURCE_ONLY: '1',
+            INSECURE: '1',
+          },
+        },
+      );
+      expect(run.exitCode).toBe(4);
+      expect(run.stderr.toString()).toMatch(/INSECURE|verification/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('install.sh removes emit_insecure_banner and insecure_install audit bypass', () => {
+    const source = readFileSync(INSTALL_SH, 'utf8');
+    expect(source).not.toContain('emit_insecure_banner');
+    expect(source).not.toContain('insecure_install');
   });
 });

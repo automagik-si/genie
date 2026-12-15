@@ -40,6 +40,7 @@ import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { AgentSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError, } from "@agentclientprotocol/sdk";
 import { loadConfig } from "../config.js";
+import { applyGlobalSettings, loadSettings } from "../settings.js";
 import { rlmLoop } from "../rlm.js";
 import { createEmitter } from "../sdk/emitter.js";
 import { createTranslationContext, translateEvent } from "./session.js";
@@ -117,18 +118,12 @@ export class MikroAcpAgent {
                 // Group 3: session/load is durable (restore-on-empty from disk), so we
                 // advertise it truthfully. A host will now offer session resume.
                 loadSession: true,
-                // MCP-server support. mikro MATERIALIZES + STORES host MCP config
-                // (advertise-only): a host may pass `mcpServers` on session/new and
-                // session/load and mikro will persist them, but mikro has no MCP CLIENT
-                // yet — executing tools against those servers is a documented follow-on.
-                // We advertise the stdio/http/sse transports the host may hand us; the
-                // `_meta` note marks the store-only status so a strict host is not misled.
+                // MCP-server support. mikro stores host-supplied `mcpServers` on
+                // session/new and session/load, but has no MCP client yet — report
+                // unimplemented transports truthfully as false.
                 mcpCapabilities: {
-                    http: true,
-                    sse: true,
-                    _meta: {
-                        "mikro/mcp": "store-and-advertise-only; no MCP client execution yet",
-                    },
+                    http: false,
+                    sse: false,
                 },
                 promptCapabilities: {
                     image: false,
@@ -220,8 +215,8 @@ export class MikroAcpAgent {
         const emitter = createEmitter();
         this.activePrompt = { sessionId: params.sessionId, abort, emitter };
         try {
-            // Load the project config from the session cwd, exactly as the CLI does.
-            const config = await loadConfig(session.cwd);
+            // Load project config from session cwd and apply global settings (~/.mikro/settings.json).
+            const config = applyGlobalSettings(await loadConfig(session.cwd), await loadSettings());
             // Thread prior-turn context: a follow-up prompt in a durable session
             // resumes with the earlier turns folded into the query, so a session is
             // genuinely multi-turn (and survives an agent restart via restore-on-empty).
@@ -230,9 +225,8 @@ export class MikroAcpAgent {
             let messageChunksSent = 0;
             const drain = (async () => {
                 for await (const ev of emitter) {
-                    // Cooperative cancel: once aborted, stop forwarding updates. The
-                    // rlmLoop keeps running in-process (it exposes no abort option;
-                    // see cancel()), but the client sees no further output.
+                    // Stop forwarding updates immediately once aborted; abort.signal is
+                    // also passed to rlmLoop to cancel in-flight LLM/REPL/child work.
                     if (abort.signal.aborted)
                         break;
                     let updates;
@@ -284,6 +278,7 @@ export class MikroAcpAgent {
             const result = await rlmLoop(effectiveQuery, null, config, {
                 emitter,
                 output: "json",
+                signal: abort.signal,
                 ...(Number.isFinite(runTimeoutMs) && runTimeoutMs > 0
                     ? { timeout: runTimeoutMs }
                     : {}),
@@ -341,15 +336,9 @@ export class MikroAcpAgent {
         }
     }
     async cancel(params) {
-        // Cooperative cancellation. rlmLoop exposes no AbortSignal option in
-        // RLMOptions (src/rlm.ts) and this file is forbidden from refactoring it,
-        // so the minimal correct hook is to abort at the ACP boundary: the drain
-        // loop stops forwarding session/update notifications and the prompt turn
-        // resolves with stopReason "cancelled". LIMITATION: the underlying rlmLoop
-        // continues to completion in-process (its work is not interrupted); only
-        // the client-visible update stream is cut. Threading a real AbortSignal
-        // into rlmLoop is a documented follow-up (a tiny additive RLMOptions.signal
-        // that llmComplete's existing abortController would honor).
+        // Abort active prompt: closes the emitter (unblocking drain) and triggers
+        // abort.signal (passed to rlmLoop to cancel in-flight LLM requests, REPL
+        // execution, and recursive children so prompt() settles and frees promptInFlight).
         const active = this.activePrompt;
         if (active && active.sessionId === params.sessionId) {
             abortActivePrompt(active);
@@ -368,7 +357,7 @@ export class MikroAcpAgent {
     /** Best-effort model snapshot from a cwd's config for the stored record. */
     async configSnapshot(cwd) {
         try {
-            const config = await loadConfig(cwd);
+            const config = applyGlobalSettings(await loadConfig(cwd), await loadSettings());
             return { provider: config.model.provider, model: config.model.model };
         }
         catch {

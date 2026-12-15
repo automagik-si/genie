@@ -307,3 +307,57 @@ describe("validateContextSize", () => {
     assert.equal(result.message, undefined);
   });
 });
+
+describe("genie-F6: isTolerableWarmupError", () => {
+  it("tolerates only RLMRunError with no cause, null budgetHit, and llmCalls > 0", async () => {
+    const rlmMod = (await import("../src/rlm.js")) as Record<string, unknown>;
+    assert.equal(typeof rlmMod.isTolerableWarmupError, "function");
+    const isTolerableWarmupError = rlmMod.isTolerableWarmupError as (err: unknown) => boolean;
+    const RLMRunError = rlmMod.RLMRunError as new (
+      message: string,
+      iterations: number,
+      budgetHit: string | null,
+      usage?: {
+        inputTokens: number;
+        outputTokens: number;
+        cacheReadTokens: number;
+        cacheWriteTokens: number;
+        totalCost: number;
+        llmCalls: number;
+      },
+      options?: ErrorOptions
+    ) => Error;
+
+    const okUsage = {
+      inputTokens: 100,
+      outputTokens: 10,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      totalCost: 0.001,
+      llmCalls: 1,
+    };
+    const zeroUsage = { ...okUsage, llmCalls: 0 };
+
+    assert.equal(
+      isTolerableWarmupError(new RLMRunError("maxIterations exhausted", 1, null, okUsage)),
+      true
+    );
+    assert.equal(
+      isTolerableWarmupError(new RLMRunError("LLM failure", 1, null, okUsage, { cause: new Error("auth") })),
+      false
+    );
+    assert.equal(
+      isTolerableWarmupError(new RLMRunError("budget hit", 1, "max-cost", okUsage)),
+      false
+    );
+    assert.equal(
+      isTolerableWarmupError(new RLMRunError("zero calls", 0, null, zeroUsage)),
+      false
+    );
+    assert.equal(
+      isTolerableWarmupError(new RLMRunError("no usage", 0, null, undefined)),
+      false
+    );
+    assert.equal(isTolerableWarmupError(new Error("plain error")), false);
+  });
+});

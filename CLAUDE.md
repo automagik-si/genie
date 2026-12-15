@@ -272,6 +272,7 @@ When reviewing comments from automated bots (CodeRabbit, Gemini, Codex):
 - Regression log: if something broke once, a test permanently owns that scenario.
 - Test CLI commands as a user would invoke them, not just as unit tests exercise them.
 - Report blockers immediately — a workaround is a hidden defect.
+- Follow the canonical `## Integrity rules (hidden-downgrade prevention)` in `AGENTS.md` (no swallowed errors, no silent boundary fallbacks, no verification bypasses, reachability over existence, red-first tests).
 
 ## Release Discipline
 

@@ -682,6 +682,8 @@ export function install(rt) {
       // What the copy holds cannot be read, so nothing is claimed for it.
       errors.unshift(`${branch} could not be read in ${folder}`);
       state = outcome === 'done' ? 'failed' : outcome;
+    } else if (errors.length > 0) {
+      state = outcome === 'done' ? 'failed' : outcome;
     } else state = endedState(outcome, ahead > 0 || Object.values(given).some((b) => b.moved));
     Object.assign(evidence, { baseSha: baseSha ?? null, headSha: head, ahead });
     if (Object.keys(given).length > 0) evidence.given = given;
@@ -784,7 +786,7 @@ export function install(rt) {
           // A v2 wish carries its state (wishes.js), which the row shows instead of the task status.
           wishes: load()
             .wishes.slice(0, WISHES_KEPT)
-            .map(({ slug, title, branch, sessionId, botId, at, state }) => ({
+            .map(({ slug, title, branch, sessionId, botId, at, state, error }) => ({
               slug,
               title,
               branch,
@@ -792,6 +794,7 @@ export function install(rt) {
               botId,
               at,
               ...(state === undefined ? {} : { state }),
+              ...(error === undefined ? {} : { error }),
             })),
         },
       })),

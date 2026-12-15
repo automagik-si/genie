@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
+import { outcomeOf } from '../src/client/wishes.js';
 import {
   baseFromFetchHead,
   fetchBase,
@@ -756,4 +757,59 @@ test('T7: grant_wish exposes no argument that reaches a grant', async () => {
   const { rt, tools } = compose(team);
   await rt.genieReady;
   assert.deepEqual(Object.keys(tools.get('grant_wish').parameters.properties), ['title', 'wish', 'branches']);
+});
+
+test('T6/F5: failed fetchWishBranch on wish branch sets state=failed, preserves repo branch, and exposes error in team view', async () => {
+  const repo = localRepo('app', 'main');
+  const team = genieIn(repo);
+  const { rt, tools, turnEnd } = compose(team);
+  await rt.genieReady;
+  await grant(tools, 'g', { title: 'Diverged', wish: 'w' });
+  commit(wishFolder(repo, 'diverged'), 'wish work', 'wish.txt');
+  gitIn(repo, 'switch', '-q', '-c', 'wish/diverged');
+  const repoTipBefore = commit(repo, 'repo diverged', 'repo.txt');
+  gitIn(repo, 'switch', '-q', 'main');
+
+  turnEnd('session-1');
+  const wish = await settled(team, 'diverged');
+  assert.equal(wish.state, 'failed');
+  assert.equal(typeof wish.error, 'string');
+  assert.match(wish.error, /wish\/diverged/);
+  assert.equal(gitIn(repo, 'rev-parse', 'wish/diverged'), repoTipBefore);
+
+  const viewWish = team.record.views[0]().genie.wishes[0];
+  assert.equal(viewWish.state, 'failed');
+  assert.equal(viewWish.error, wish.error);
+  const out = outcomeOf(viewWish);
+  assert.equal(out.state, 'failed');
+  assert.equal(out.short, 'Failed');
+  assert.match(out.full, /^Failed: wish\/diverged/);
+});
+
+test('T6/F5: failed fetchWishBranch on scoped given branch sets state=failed and exposes error in team view', async () => {
+  const { repo } = scopedRepo();
+  const team = genieIn(repo);
+  const { rt, tools, turnEnd } = compose(team);
+  await rt.genieReady;
+  await grant(tools, 'g', { title: 'Scoped fail', wish: 'w', branches: ['wish/earlier'] });
+
+  const folder = wishFolder(repo, 'scoped-fail');
+  gitIn(folder, 'switch', '-q', 'wish/earlier');
+  commit(folder, 'wish repair', 'repair.txt');
+  gitIn(folder, 'switch', '-q', 'wish/scoped-fail');
+
+  gitIn(repo, 'switch', '-q', 'wish/earlier');
+  const repoTipBefore = commit(repo, 'repo diverged', 'conflict.txt');
+  gitIn(repo, 'switch', '-q', 'dev');
+
+  turnEnd('session-1');
+  const wish = await settled(team, 'scoped-fail');
+  assert.equal(wish.state, 'failed');
+  assert.equal(typeof wish.error, 'string');
+  assert.match(wish.error, /wish\/earlier/);
+  assert.equal(gitIn(repo, 'rev-parse', 'wish/earlier'), repoTipBefore);
+
+  const viewWish = team.record.views[0]().genie.wishes[0];
+  assert.equal(viewWish.state, 'failed');
+  assert.match(viewWish.error ?? '', /wish\/earlier/);
 });
