@@ -2226,6 +2226,7 @@ interface ArchivedBinaryGeneration {
 function archivedBinaryGenerations(genieHome: string): ArchivedBinaryGeneration[] {
   const historyRoot = join(genieHome, HISTORY_DIRECTORY);
   const generations: ArchivedBinaryGeneration[] = [];
+  if (!lstatSync(historyRoot, { throwIfNoEntry: false })?.isDirectory()) return generations;
   for (const name of readdirSync(historyRoot)) {
     const [id, outcome] = name.split('.');
     if (id === undefined || !TRANSACTION_ID_PATTERN.test(id) || outcome !== 'committed') continue;
@@ -2319,4 +2320,24 @@ export function prunePriorBinaryBackups(options: PrunePriorBinaryBackupsOptions)
     warnings.push(`could not prune old binary backups: ${errorMessage(error)}`);
   }
   return warnings;
+}
+
+/**
+ * {@link prunePriorBinaryBackups} for a process that did not run the promotion. The transaction is
+ * the one whose journal published the live binary, by exact identity, and which no later journal
+ * displaced; without exactly that proof nothing is removed. Never throws.
+ */
+export function prunePriorBinaryBackupsForLiveBinary(options: { genieHome: string }): string[] {
+  try {
+    const genieHome = resolve(options.genieHome);
+    const live = inspectPhysicalPath(join(genieHome, 'bin', 'genie'));
+    const generations = archivedBinaryGenerations(genieHome);
+    const published = generations.filter((generation) => physicalPathIdentitiesEqual(generation.incoming, live));
+    const [current] = published;
+    const displaced = generations.some((generation) => physicalPathIdentitiesEqual(generation.prior, live));
+    if (published.length !== 1 || current === undefined || displaced) return [];
+    return prunePriorBinaryBackups({ genieHome, transactionId: current.id });
+  } catch (error) {
+    return [`could not prune old binary backups: ${errorMessage(error)}`];
+  }
 }

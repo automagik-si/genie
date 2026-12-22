@@ -44,6 +44,7 @@ import {
   closeInstallStagingDirectory,
   promoteStagedInstall,
   prunePriorBinaryBackups,
+  prunePriorBinaryBackupsForLiveBinary,
   recoverPendingInstallPromotions,
   removeInstallStagingDirectory,
   verifyAdmittedInstallStagingPayload,
@@ -2091,6 +2092,10 @@ function runPostDeliveryConvergenceMode(): void {
     // Delivered-but-action-required (installed N ≠ delivered T): exit 2 with the
     // result trailer and no all-green footer. The parent mirrors this exit code.
     applyConvergenceExitSignal(convergence);
+    // Last, and here because this is the newly installed binary: the one that promoted it may be a
+    // release that never pruned. One stderr line, never stdout or the exit code.
+    const warnings = prunePriorBinaryBackupsForLiveBinary({ genieHome: GENIE_HOME });
+    if (warnings.length > 0) console.error(warnings.join('; '));
   } catch (cause) {
     error(`Post-delivery convergence failed: ${errMsg(cause)}`);
     process.exitCode = 1;
