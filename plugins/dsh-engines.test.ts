@@ -14,7 +14,7 @@ import { join } from 'node:path';
  * `-0` refuses them.
  */
 const PLUGINS = [
-  { plugin: 'dsh-genie-board', ceiling: '<0.3.0-0', verified: '0.2.2-rc.2' },
+  { plugin: 'dsh-genie-board', ceiling: '<0.4.0-0', verified: '0.3.0-rc.4' },
   { plugin: 'dsh-workflow-loader', ceiling: '<0.4.0-0', verified: '0.3.0-rc.4' },
   { plugin: 'genie-dsh', ceiling: '<0.4.0-0', verified: '0.3.0-rc.2' },
 ] as const;
