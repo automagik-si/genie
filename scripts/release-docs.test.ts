@@ -1225,22 +1225,41 @@ describe('Group E release and documentation contracts', () => {
   });
 
   test('a review is bounded: diff-first brief, stop point, one verdict file, no waiting', () => {
-    const review = read('skills/review/SKILL.md');
-    for (const contract of [
-      'The caller writes the diff to a file once',
-      'the base and head ids, and the touched files',
-      'the remaining changed lines have had one pass',
-      'Implementation, PR, and diff reviews budget 60 tool calls',
-      'design, plan, and repository-quality reviews have a budget only when the brief sets one',
-      'BLOCKED only because its budget ran out',
-      'before it records BLOCKED on a wish or a card',
-      '`unchecked`',
-      'writes exactly one file, its verdict',
-      'no tool that modifies existing files',
-      'Never sleep or poll',
-      'high reasoning effort, not the maximum',
-    ])
-      expect(review).toContain(contract);
+    const contracts: Record<string, string[]> = {
+      'skills/review/SKILL.md': [
+        'Its one deliverable file is its verdict',
+        'changes nothing else',
+        'no tool that modifies existing files',
+        'individual commits in chronological order',
+        'first file read',
+        'trace a finding or check a criterion',
+        'The budget is a hard stop',
+        'Implementation, PR, and diff reviews budget 60 tool calls',
+        'budget only when the brief sets one',
+        'still get one full pass',
+        'plus an `unchecked` list',
+        'rules out SHIP',
+        'in the foreground, with a time bound',
+        'Never sleep or poll',
+        'never background a check',
+        'the diff to a file once per reviewed SHA',
+        'the base and head ids, and the touched files',
+        'high reasoning effort, not the maximum',
+        'only because its budget ran out',
+        'second pass over the `unchecked` list',
+        'before it records BLOCKED on a wish or a card',
+      ],
+      'skills/fix/SKILL.md': ['only means the review budget ran out', 'second pass over the `unchecked` list'],
+      'skills/wish/references/native-fallback.md': [
+        'criteriaAddedAfterReading, unchecked',
+        'individual commit since the merge-base',
+        'only because its budget ran out',
+      ],
+    };
+    for (const [path, phrases] of Object.entries(contracts)) {
+      const text = read(path);
+      for (const phrase of phrases) expect(text).toContain(phrase);
+    }
   });
 
   test('lifecycle treats simplicity as a hard gate and replans overdesigned work', () => {

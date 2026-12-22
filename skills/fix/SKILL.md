@@ -18,7 +18,7 @@ Resolve `B` once per group from `genie config get budgets.maxEscalationsPerGroup
 1. Diagnose the failure before choosing a repair. An `overdesigned-plan` returns to planning without consuming a fix attempt.
 2. Dispatch the fixer with the gap evidence, criteria, owned files, validation, and remaining budget.
 3. Run the relevant checks and independent `review` after each repair; record the evidence and attempt count.
-4. SHIP returns to the caller. FIX-FIRST may repeat up to `B` loops only with a changed approach or new evidence. At the cap, on unchanged failure, or on BLOCKED, take the diagnostic route below.
+4. SHIP returns to the caller. FIX-FIRST may repeat up to `B` loops only with a changed approach or new evidence. At the cap, on unchanged failure, or on BLOCKED, take the diagnostic route below. A BLOCKED that only means the review budget ran out goes first to a second pass over the `unchecked` list or to supplying the missing evidence, spending no fix attempt.
 
 ## Escalation Diagnosis
 
@@ -44,4 +44,4 @@ Recursive confidence is not approval: attempts that converge on the same repair 
 
 Return resolved and remaining gaps with file locations, checks and results, cause and next route, the correction type of each resolved gap (`correction=root` or `correction=containment`, the containment naming the follow-up that removes the root; a gap closed by containment is never reported as a root fix), `attempts=<used>/B`, and `effort_escalations=<used>/2`, and `budget_source=<config|instruction|default>`. Report any unresolved review disagreement.
 
-The fixer never changes task status and posts nothing to the card. The group stays `in_progress` through repair and review; only its coordinator marks it done after SHIP and passing validation. Each re-review verdict is relayed to the card by the coordinator as one `genie task comment <task-id> --worker orchestrator -- 'review: … — …'`; an exhausted loop or diagnosed route gets one `blocked: <cause> — <route>` comment. Without a task row, use the review evidence directly. Continue independent groups while one group is blocked.
+The fixer never changes task status and posts nothing to the card. The group stays `in_progress` through repair and review; only its coordinator marks it done after SHIP and passing validation. Each re-review verdict is relayed to the card by the coordinator as one `genie task comment <task-id> --worker orchestrator -- 'review: … — …'`; an exhausted loop or diagnosed route gets one `blocked: <cause> — <route>` comment, and a budget-only BLOCKED gets none until that second pass or evidence has been tried. Without a task row, use the review evidence directly. Continue independent groups while one group is blocked.
