@@ -71,7 +71,7 @@ skills/                         Skill prompt files (brainstorm, wish, work, revi
 
 ## CLI Commands
 
-Seventeen top-level commands (run `genie <command> --help` for detail):
+Eighteen top-level commands (run `genie <command> --help` for detail):
 
 | Command | Purpose |
 |---------|---------|
@@ -89,7 +89,8 @@ Seventeen top-level commands (run `genie <command> --help` for detail):
 | `shortcuts` | Manage tmux keyboard shortcuts |
 | `task` | Task state (SQLite, zero-daemon) |
 | `uninstall` | Remove the Genie CLI and the recorded skills-channel install (plus the pre-record genie skill dirs `legacy-skills.ts` proves are genie's). It no longer removes plugin-era host assets — the marker-owned retirement module was deleted in v6, so `~/.claude/plugins/`, `~/.codex/agents/genie-*.toml` and the rest are the operator's to remove (UPGRADING.md: *Removing plugin-era leftovers by hand*) |
-| `update` | Update Genie CLI to the latest GitHub Release |
+| `update` | Update Genie CLI to the latest GitHub Release of this major; a manifest naming a newer major is reported and not installed, whatever flags say |
+| `upgrade` | Move this host to the next major (Genie 7), the only verb that does: stable only, from `.well-known/genie-7/latest.json` on `main`, then the same delivery path as `update`. Asks at a terminal (default no; there is no supported way back), needs a typed `-y` without one (`GENIE_UPDATE_YES` does not count), leaves `updateChannel` alone |
 | `wish` | Wish-document verbs for any repository — `wish lint [--dir <repo>]` runs the structural lint over `<repo>/.genie/wishes` (0 clean / 1 findings), writes nothing, and never trips the workspace gate; `wish report [runId] [--append] [--summary] [--variant <name>] [--record <path>]` prints a workflow run's tokens and time per stage from its saved record plus the outcome the workflow already returned (review verdict, round verdicts, repairs, gate exit, checks, and each mikro offload the scout and review reported — agent, ok, cost, seconds, facts used, `notReported` kept, never dropped; a brainstorm's round and WRS) and a `partial` flag when a stage carries no tokens, `--append` adds one version-3 row to `<GENIE_HOME>/metrics/wish-runs.jsonl` (a runId already there is refused), `--summary` averages that ledger per workflow and variant with SHIP rate, mean repairs, partial count and mean mikro offload cost beside it (pre-outcome rows count in n only; an unpriced offload never counts as $0) (exit 2: unknown runId, missing field, duplicate) |
 | `help` | `genie help [command]` |
 

@@ -104,6 +104,12 @@ const DECIMAL_RE = /^(?:0|[1-9]\d*)$/;
 const RELEASE_CHANNELS = ['stable', 'dev'] as const;
 const PLATFORM_IDS = ['linux-x64-glibc', 'linux-x64-musl', 'linux-arm64', 'darwin-arm64'] as const;
 
+/**
+ * The next major, the one `genie upgrade` moves a host to. Its releases are
+ * built from the `v<major>` branch and announced at their own manifest path.
+ */
+export const UPGRADE_TARGET_MAJOR = 7;
+
 export type DeliveryEvidenceChannel = (typeof RELEASE_CHANNELS)[number];
 export type DeliveryEvidencePlatformId = (typeof PLATFORM_IDS)[number];
 
@@ -145,6 +151,12 @@ export interface VerifyDownloadedDeliveryEvidenceInput {
   artifactSha256: string;
   installedBinarySha256: string;
   canonicalPayloadSha256: string;
+  /**
+   * Set only while `genie upgrade` delivers: a stable release of
+   * `UPGRADE_TARGET_MAJOR` may then name its `v<major>` source branch. Absent or
+   * false everywhere else, and it widens nothing but that one branch label.
+   */
+  majorUpgrade?: boolean;
 }
 
 /**
@@ -168,6 +180,8 @@ export interface VerifyDeliveryEvidenceArtifactInput {
   releaseTag: string;
   releaseName: string;
   artifactSha256: string;
+  /** See `VerifyDownloadedDeliveryEvidenceInput.majorUpgrade`. */
+  majorUpgrade?: boolean;
 }
 
 /** Plain (unminted) facts from the pre-execution gate. Publication still
@@ -304,14 +318,19 @@ function artifactBindings(input: VerifyDeliveryEvidenceArtifactInput): Descripto
  * in how many descriptor fields the caller can already observe.
  */
 function verifyEvidenceCore(
-  raw: { descriptorBytes: Uint8Array | string; bundleBytes: Uint8Array | string; manifestBytes: Uint8Array | string },
+  raw: {
+    descriptorBytes: Uint8Array | string;
+    bundleBytes: Uint8Array | string;
+    manifestBytes: Uint8Array | string;
+    majorUpgrade?: boolean;
+  },
   bindings: ReadonlyArray<DescriptorBinding>,
   dependencies: DeliveryEvidenceVerificationDependencies,
 ): EvidenceCoreResult {
   const descriptorBytes = boundedBytes(raw.descriptorBytes, MAX_DESCRIPTOR_BYTES, 'descriptor');
   const bundleBytes = boundedBytes(raw.bundleBytes, MAX_BUNDLE_BYTES, 'bundle');
   const manifestBytes = boundedBytes(raw.manifestBytes, MAX_MANIFEST_BYTES, 'manifest');
-  const descriptor = parseDescriptor(descriptorBytes);
+  const descriptor = parseDescriptor(descriptorBytes, raw.majorUpgrade === true);
   bindCallerObservation(descriptor, bindings);
   verifyManifestBytes(descriptor, manifestBytes);
 
@@ -377,7 +396,7 @@ const DESCRIPTOR_KEYS = new Set<keyof DeliveryEvidenceDescriptor>([
   'digestAlgorithm',
 ]);
 
-function parseDescriptor(bytes: Buffer): DeliveryEvidenceDescriptor {
+function parseDescriptor(bytes: Buffer, majorUpgrade: boolean): DeliveryEvidenceDescriptor {
   const parsed = parseJson(bytes, 'descriptor');
   if (!isPlainObject(parsed)) throw new Error('delivery evidence descriptor is not an object');
   if (
@@ -408,7 +427,11 @@ function parseDescriptor(bytes: Buffer): DeliveryEvidenceDescriptor {
     if (!HEX_256_RE.test(parsed[key] as string)) throw new Error(`delivery evidence ${key} is invalid`);
   }
   if (!HEX_160_RE.test(parsed.sourceSha as string)) throw new Error('delivery evidence sourceSha is invalid');
-  if (!sourceBranchAllowedForChannel(parsed.sourceBranch, parsed.channel)) {
+  const upgradeBranch =
+    majorUpgrade && parseReleaseVersion(parsed.version)?.major === UPGRADE_TARGET_MAJOR
+      ? `v${UPGRADE_TARGET_MAJOR}`
+      : null;
+  if (!sourceBranchAllowedForChannel(parsed.sourceBranch, parsed.channel, upgradeBranch)) {
     throw new Error('delivery evidence sourceBranch is invalid');
   }
   if (typeof parsed.sourceCiRunId !== 'string' || !DECIMAL_RE.test(parsed.sourceCiRunId)) {
@@ -698,9 +721,13 @@ function platformTripleFor(platformId: DeliveryEvidencePlatformId): string {
   return 'linux-x64';
 }
 
-function sourceBranchAllowedForChannel(branch: unknown, channel: DeliveryEvidenceChannel): branch is string {
+function sourceBranchAllowedForChannel(
+  branch: unknown,
+  channel: DeliveryEvidenceChannel,
+  upgradeBranch: string | null,
+): branch is string {
   if (typeof branch !== 'string') return false;
-  if (channel === 'stable') return branch === 'main';
+  if (channel === 'stable') return branch === 'main' || branch === upgradeBranch;
   // Accepting "main" on the dev channel is LOAD-BEARING, not a loose check: a
   // stable release cross-publishes dev (reconcile-channel-manifests.sh advances
   // both latest.json and dev.json; release-publish.yml builds descriptors for

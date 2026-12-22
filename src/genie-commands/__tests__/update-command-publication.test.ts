@@ -72,7 +72,7 @@ describe('updateCommand publication boundary', () => {
   // Measured timeout (#3271): 0.25 s quiet; 0.66 s under the busy-CPU proof; 7.7 s on the loaded
   // gate host. 3x the slowest run, rounded up to 5 s. The cost is I/O, not CPU: 144 fsyncs on the
   // temp filesystem, one bun runner, tar and the post-update diagnostics' probes.
-  test('a verified candidate is promoted and its binding is proven against the delivered payload', () => {
+  function publish(oldVersion: string, version: string, verb: 'update' | 'upgrade', sourceBranch: string) {
     const root = tempRoot('update-command-publication');
     const genieHome = join(root, 'genie-home');
     const bin = join(genieHome, 'bin');
@@ -82,7 +82,6 @@ describe('updateCommand publication boundary', () => {
     mkdirSync(fakeBin);
     mkdirSync(fixture);
 
-    const oldVersion = '1.1.1';
     writeExecutable(
       join(bin, 'genie'),
       `#!/bin/sh\nif [ "\${1:-}" = "--version" ]; then printf 'genie ${oldVersion}\\n'; exit 0; fi\nexit 0\n`,
@@ -103,15 +102,16 @@ describe('updateCommand publication boundary', () => {
     );
     const marker = join(genieHome, '.install-version');
     writeFileSync(marker, `${oldVersion}\n`);
-    const release = buildReleasePayload(fixture, VERSION);
+    const release = buildReleasePayload(fixture, version);
     const pack = buildTestDeliveryEvidencePack({
       descriptor: {
-        version: VERSION,
+        version,
+        sourceBranch,
         channel: 'stable',
         platformId: platformId(),
         platformTriple: `${process.platform}-${process.arch}`,
-        releaseTag: `v${VERSION}`,
-        releaseName: `genie-${VERSION}-${platformId()}.tar.gz`,
+        releaseTag: `v${version}`,
+        releaseName: `genie-${version}-${platformId()}.tar.gz`,
         artifactSha256: sha256(release.tarball),
         installedBinarySha256: release.binarySha256,
         canonicalPayloadSha256: release.payloadSha256,
@@ -148,19 +148,49 @@ describe('updateCommand publication boundary', () => {
       NO_COLOR: '1',
       PATH: `${bin}:${fakeBin}:${process.env.PATH ?? ''}`,
       TMPDIR: runnerTmp,
+      GENIE_TEST_VERB: verb,
+      GENIE_UPDATE_NO_VERIFY: '1',
     });
 
     const result = Bun.spawnSync(['bun', RUNNER], { env, stdout: 'pipe', stderr: 'pipe' });
-    const output = `${result.stdout.toString()}\n${result.stderr.toString()}`;
+    const installed = Bun.spawnSync([join(bin, 'genie'), '--version'], { stdout: 'pipe', stderr: 'pipe' });
+    expect(installed.exitCode).toBe(0);
+    return {
+      code: result.exitCode,
+      output: `${result.stdout.toString()}\n${result.stderr.toString()}`,
+      installed: installed.stdout.toString(),
+    };
+  }
+
+  test('a verified candidate is promoted and its binding is proven against the delivered payload', () => {
+    const { output, installed } = publish('1.1.1', VERSION, 'update', 'main');
     // The durable delivery record left with the Codex activation store; what the
     // promotion boundary still owns is the evidence→binary binding, so a
     // verified candidate promotes cleanly and nothing reports an incomplete
     // binding.
     expect(output).not.toContain('delivery binding incomplete');
     expect(output).not.toContain('"deliveryComplete":false');
+    expect(installed).toContain(VERSION);
+  }, 25_000);
 
-    const installed = Bun.spawnSync([join(bin, 'genie'), '--version'], { stdout: 'pipe', stderr: 'pipe' });
-    expect(installed.exitCode).toBe(0);
-    expect(installed.stdout.toString()).toContain(VERSION);
+  test('genie upgrade delivers a v7-labelled 7.x stable through the same boundary', () => {
+    const { code, output, installed } = publish('6.261101.1', '7.261222.1', 'upgrade', 'v7');
+    expect(output).not.toContain('delivery binding incomplete');
+    expect(code).toBe(0);
+    expect(installed).toContain('7.261222.1');
+  }, 25_000);
+
+  test('genie update from a 6 binary leaves an installed 7 alone', () => {
+    const { code, output, installed } = publish('7.1.1', '7.261222.1', 'update', 'v7');
+    expect(code).toBe(0);
+    expect(output).toContain('Nothing was changed');
+    expect(installed).toContain('7.1.1');
+  }, 25_000);
+
+  test('genie upgrade installs nothing when the evidence names another branch', () => {
+    const { code, output, installed } = publish('6.261101.1', '7.261222.1', 'upgrade', 'v8');
+    expect(code).toBe(1);
+    expect(output).toContain('delivery evidence sourceBranch is invalid');
+    expect(installed).toContain('6.261101.1');
   }, 25_000);
 });

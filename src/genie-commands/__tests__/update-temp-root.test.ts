@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FailurePoint } from './update-temp-root.child.js';
@@ -34,7 +34,8 @@ function disposableHost() {
       encoding: 'utf8',
       timeout: 60_000,
     });
-    return { status: child.status, output: `${child.stdout}\n${child.stderr}` };
+    const { status, stdout, stderr } = child;
+    return { status, stdout, stderr, output: `${stdout}\n${stderr}` };
   };
   const leftovers = () => readdirSync(temp).filter((name) => name.startsWith('genie-update-'));
   return { genieHome, update, leftovers };
@@ -58,6 +59,22 @@ describe('a failed update removes its private temp folder', () => {
 });
 
 describe('a successful update', () => {
+  test('prints a backup cleanup warning on stderr, not stdout', () => {
+    const host = disposableHost();
+    const previous = join(host.genieHome, 'bin', '.previous');
+    mkdirSync(previous, { mode: 0o700 });
+    // Three backups no journal explains: the prune keeps them all and says so.
+    for (const digit of ['1', '2', '3']) {
+      writeFileSync(join(previous, `genie-prior-${digit.repeat(8)}-1111-4111-8111-111111111111`), 'old');
+    }
+
+    const { status, stdout, stderr } = host.update('none');
+
+    expect(status).toBe(0);
+    expect(stderr).toContain('kept every prior binary backup');
+    expect(stdout).not.toContain('kept every prior binary backup');
+  }, 90_000);
+
   test('keeps only the two newest prior binaries and no temp folder', () => {
     const host = disposableHost();
 

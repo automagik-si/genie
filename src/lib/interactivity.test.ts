@@ -32,6 +32,7 @@ describe('the v4 workspace gate exempts every verb that must run outside a genie
     ['setup', undefined],
     ['doctor', undefined],
     ['update', undefined],
+    ['upgrade', undefined],
     ['install', undefined],
     ['uninstall', undefined],
     ['shortcuts', undefined],

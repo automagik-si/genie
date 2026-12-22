@@ -149,10 +149,10 @@ Every release is cosign-signed with SLSA provenance, and `genie update` verifies
 
 ## Commands
 
-Genie has 17 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.dev/genie/cli-reference) has the full `--help` output.
+Genie has 18 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.dev/genie/cli-reference) has the full `--help` output.
 
 <details>
-<summary>All 17 commands</summary>
+<summary>All 18 commands</summary>
 
 | Command | What it does |
 |---------|-------------|
@@ -171,7 +171,8 @@ Genie has 17 CLI commands. Nothing runs in the background: every command does it
 | `genie shortcuts` | Manage tmux keyboard shortcuts |
 | `genie task` | Inspect and drive task state |
 | `genie uninstall` | Remove the Genie CLI, its `~/.genie` home (backups and a non-empty `worktrees/` folder kept), its client plugin registrations and the skills, workflows and Herdr mod files it recorded |
-| `genie update` | Update to the latest signed release, verified offline |
+| `genie update` | Update to the latest signed release of this major version, verified offline |
+| `genie upgrade` | Move this host to the next major version, Genie 7, once it is released; there is no supported way back |
 | `genie wish` | `wish lint` checks any repository's wishes for structure; `wish report <runId>` prints a run's tokens and time per stage |
 
 </details>

@@ -253,35 +253,33 @@ describe('the Host the smoke boots', () => {
  * says it does not, so each README states the enforcement and quotes that line
  * as DSH's, not as fact. Each plugin's ceiling and verified Host are also pinned
  * in `plugins/dsh-engines.test.ts`.
- *
- * The two move separately: the board calls `connection.requestRejection`, which
- * DSH 0.3.0 removed.
  */
-test.each([
-  { plugin: 'dsh-genie-board', range: '>=0.1.2-rc.1 <0.3.0-0', verified: '0.2.2-rc.2', admits030: false },
-  { plugin: 'dsh-workflow-loader', range: '>=0.1.2-rc.1 <0.4.0-0', verified: '0.3.0-rc.4', admits030: true },
-])('$plugin declares its proven range as engines.dsh, and its README says so', (expected) => {
-  const { plugin, range, verified, admits030 } = expected;
-  // Default semver: the release versions of the proven lines match, the next
-  // unproven minor does not. The proven prereleases match only with prereleases
-  // included, which is what the READMEs tell a reader.
-  expect(Bun.semver.satisfies('0.1.7', range)).toBe(true);
-  expect(Bun.semver.satisfies('0.2.0', range)).toBe(true);
-  expect(Bun.semver.satisfies('0.3.0', range)).toBe(admits030);
-  expect(Bun.semver.satisfies('0.4.0', range)).toBe(false);
-  const dir = join(import.meta.dir, '../plugins', plugin);
-  const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
-  expect(manifest.engines.dsh).toBe(range);
-  expect(manifest.dsh.engines).toBeUndefined();
-  const readme = readFileSync(join(dir, 'README.md'), 'utf8');
-  expect(readme).toContain(`\`${range}\``);
-  expect(readme).toContain('top-level `engines.dsh`');
-  expect(readme).toContain('{ includePrerelease: true }');
-  expect(readme).toContain(`Verified Host: \`@deepseek-ai/dsh@${verified}\``);
-  expect(readme).toContain('DSH enforces this range. From dsh-app-boot 0.2.1-alpha.4');
-  expect(readme).toContain('`dsh plugin allow-version`');
-  expect(readme).toContain('README.md:96');
-  expect(readme).not.toContain('No DSH version reads');
-  expect(readme).toContain(`npm install --prefix /tmp/dsh-${verified} --ignore-scripts @deepseek-ai/dsh@${verified}`);
-  expect(readme).toContain('DSH_BIN=');
-});
+test.each(['dsh-genie-board', 'dsh-workflow-loader'])(
+  '%s declares its proven range as engines.dsh, and its README says so',
+  (plugin) => {
+    const range = '>=0.1.2-rc.1 <0.4.0-0';
+    const verified = '0.3.0-rc.4';
+    // Default semver: the release versions of the proven lines match, the next
+    // unproven minor does not. The proven prereleases match only with prereleases
+    // included, which is what the READMEs tell a reader.
+    expect(Bun.semver.satisfies('0.1.7', range)).toBe(true);
+    expect(Bun.semver.satisfies('0.2.0', range)).toBe(true);
+    expect(Bun.semver.satisfies('0.3.0', range)).toBe(true);
+    expect(Bun.semver.satisfies('0.4.0', range)).toBe(false);
+    const dir = join(import.meta.dir, '../plugins', plugin);
+    const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    expect(manifest.engines.dsh).toBe(range);
+    expect(manifest.dsh.engines).toBeUndefined();
+    const readme = readFileSync(join(dir, 'README.md'), 'utf8');
+    expect(readme).toContain(`\`${range}\``);
+    expect(readme).toContain('top-level `engines.dsh`');
+    expect(readme).toContain('{ includePrerelease: true }');
+    expect(readme).toContain(`Verified Host: \`@deepseek-ai/dsh@${verified}\``);
+    expect(readme).toContain('DSH enforces this range. From dsh-app-boot 0.2.1-alpha.4');
+    expect(readme).toContain('`dsh plugin allow-version`');
+    expect(readme).toContain('README.md:96');
+    expect(readme).not.toContain('No DSH version reads');
+    expect(readme).toContain(`npm install --prefix /tmp/dsh-${verified} --ignore-scripts @deepseek-ai/dsh@${verified}`);
+    expect(readme).toContain('DSH_BIN=');
+  },
+);

@@ -1025,7 +1025,7 @@ describe('Group E release and documentation contracts', () => {
       'genie update --rollback',
       'genie uninstall',
       'The legacy Genie MCP server is retired',
-      'pre-A7 signed release',
+      'does not bring the server back',
     ]) {
       expect(operator).toContain(topic);
     }
@@ -1078,6 +1078,7 @@ describe('Group E release and documentation contracts', () => {
       16: 'Sixteen',
       17: 'Seventeen',
       18: 'Eighteen',
+      19: 'Nineteen',
     };
     const word = countWords[expected.length];
     if (word === undefined) throw new Error(`no count word recorded for a ${expected.length}-command registry`);

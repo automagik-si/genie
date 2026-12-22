@@ -27,6 +27,7 @@ import {
   type DeliveryEvidencePlatformId,
   type DeliveryEvidenceRepository,
   type DeliveryEvidenceVerificationDependencies,
+  UPGRADE_TARGET_MAJOR,
   verifyDeliveryEvidenceArtifact,
   verifyDownloadedDeliveryEvidence,
 } from '../lib/delivery-evidence-verify.js';
@@ -51,6 +52,7 @@ import {
   verifyInstallStagingDirectory,
 } from '../lib/install-promotion.js';
 import { retireInstallVersionMarker } from '../lib/install-version-marker.js';
+import { isInteractive } from '../lib/interactivity.js';
 import {
   LIFECYCLE_LEASE_OWNER_ENV,
   LIFECYCLE_LEASE_PATH_ENV,
@@ -307,13 +309,23 @@ function comparePrereleaseIdentifier(left: string, right: string): number {
  * - `block-downgrade` — installed is NEWER and no explicit channel flag authorized it; refuse.
  * - `allow-downgrade` — installed is NEWER but an explicit `--stable/--dev`
  *   signalled operator intent; proceed with a loud notice.
+ * - `hold-major`      — the manifest names another major than this host's; no
+ *   flag authorizes it here, only `genie upgrade` crosses a major.
  */
 export type DowngradeDecision =
   | { kind: 'upgrade' }
   | { kind: 'current' }
   | { kind: 'block-downgrade'; installed: string; latest: string }
   | { kind: 'allow-downgrade'; installed: string; latest: string }
+  | { kind: 'hold-major'; installed: string; latest: string }
   | { kind: 'invalid-version'; field: 'installed' | 'latest'; value: string };
+
+/**
+ * This binary's major, compiled in. `VERSION` is read from a file beside the
+ * executable: with that file lost it is `0.0.0-unknown`, and every repair would
+ * look like a new major.
+ */
+const OWN_MAJOR = BigInt(UPGRADE_TARGET_MAJOR - 1);
 
 /**
  * Decide whether `genie update` should proceed, short-circuit, refuse, or force a
@@ -327,12 +339,19 @@ export function decideDowngrade(args: {
   explicitChannel: boolean;
 }): DowngradeDecision {
   if (!args.latestVersion) return { kind: 'upgrade' };
-  if (parseGenieVersion(args.latestVersion) === null) {
+  const latest = parseGenieVersion(args.latestVersion);
+  if (latest === null) {
     return { kind: 'invalid-version', field: 'latest', value: args.latestVersion };
   }
-  if (parseGenieVersion(args.installedVersion) === null) {
+  const held: DowngradeDecision = { kind: 'hold-major', installed: args.installedVersion, latest: args.latestVersion };
+  const installed = parseGenieVersion(args.installedVersion);
+  if (installed === null) {
+    // A repair stays on this binary's own major.
+    if (latest.core[0] !== OWN_MAJOR) return held;
     return { kind: 'invalid-version', field: 'installed', value: args.installedVersion };
   }
+  // Older than this binary's own major is an ordinary catch-up, not a move to a new one.
+  if (latest.core[0] > installed.core[0] && latest.core[0] > OWN_MAJOR) return held;
   const cmp = compareVersions(args.installedVersion, args.latestVersion);
   if (cmp === 0) return { kind: 'current' };
   if (cmp < 0) return { kind: 'upgrade' };
@@ -691,6 +710,8 @@ interface DownloadAndVerifyOptions {
   evidenceVerification?: DeliveryEvidenceVerificationDependencies;
   /** Transcript sink for the advisory cross-check line. Defaults to `log`. */
   notice?: (message: string) => void;
+  /** Set only by `genie upgrade`; see the delivery evidence verifier. */
+  majorUpgrade?: boolean;
 }
 
 export interface DownloadedDeliveryAssets {
@@ -896,6 +917,7 @@ async function verifyTarballSignature(
         releaseTag: `v${manifest.version}`,
         releaseName: tarballName,
         artifactSha256,
+        majorUpgrade: opts.majorUpgrade,
       },
       opts.evidenceVerification,
     ).descriptor.repository;
@@ -1887,8 +1909,8 @@ export function resolveUpdateExecutionMode(
 
 /**
  * Downgrade policy gate. Returns true when the caller MUST short-circuit — a
- * backward-pointing manifest with no explicit operator intent — after emitting the
- * refusal line. Returns false to proceed with the swap: for an explicitly-authorized
+ * manifest of another major, or a backward-pointing one with no explicit operator
+ * intent — after emitting the refusal line. Returns false to proceed with the swap: for an explicitly-authorized
  * downgrade it first prints a loud one-line notice so the backward move is never
  * silent. An explicit `--stable/--dev/--next` on the command line is what
  * counts as operator intent.
@@ -1909,6 +1931,13 @@ function applyDowngradeGuard(
       `Installed version ${JSON.stringify(downgrade.value)} is malformed; proceeding with the valid channel manifest as a repair`,
     );
     return false;
+  }
+  if (downgrade.kind === 'hold-major') {
+    const major = parseGenieVersion(downgrade.latest)?.core[0];
+    log(
+      `Genie ${major} is a new major version and \`genie update\` does not install it. This host stays on v${normalizeVersion(downgrade.installed)}. To move to it, run \`genie upgrade\`.`,
+    );
+    return true;
   }
   if (downgrade.kind === 'block-downgrade') {
     log(
@@ -2054,7 +2083,8 @@ function announceUpdatePlanOrExit(
     error(`Cannot resolve target version for channel "${channel}". Aborting.`);
     process.exit(1);
   }
-  if (normalizeVersion(installedVersion) !== normalizeVersion(latestVersion)) {
+  const { kind } = decideDowngrade({ installedVersion, latestVersion, explicitChannel: false });
+  if (normalizeVersion(installedVersion) !== normalizeVersion(latestVersion) && kind !== 'hold-major') {
     log(`Update available: ${normalizeVersion(installedVersion)} → ${normalizeVersion(latestVersion)}`);
   }
   return latestVersion;
@@ -2149,7 +2179,9 @@ async function confirmPlannedDelivery(
     explicitChannel: Boolean(options.stable || options.dev || options.next),
   });
   const needsDelivery =
-    normalizeVersion(installedVersion) !== normalizeVersion(latestVersion) && decision.kind !== 'block-downgrade';
+    normalizeVersion(installedVersion) !== normalizeVersion(latestVersion) &&
+    decision.kind !== 'block-downgrade' &&
+    decision.kind !== 'hold-major';
   if (!needsDelivery || shouldAutoConfirm(options)) return true;
   const proceed = await promptConfirm(
     `Update v${normalizeVersion(installedVersion)} → v${normalizeVersion(latestVersion)}?`,
@@ -2528,6 +2560,21 @@ function recoverPendingUpdateStateOrThrow(recover?: () => void): void {
   }
 }
 
+/**
+ * True, after saying so, when the installed Genie is of a later major than this
+ * binary: a stale copy, or an update that waited while `genie upgrade` finished.
+ * It stops before the channel, the delivery and the convergence, because any of
+ * them would put this major's files over the newer one's.
+ */
+function reportNewerMajorInstalled(installedVersion: string): boolean {
+  const installed = parseGenieVersion(installedVersion)?.core[0];
+  if (installed === undefined || installed <= OWN_MAJOR) return false;
+  log(
+    `Genie ${installed} (v${normalizeVersion(installedVersion)}) is installed, and this command is Genie ${OWN_MAJOR}. Nothing was changed; run ${contractPath(join(GENIE_BIN, 'genie'))} instead.`,
+  );
+  return true;
+}
+
 export async function updateCommand(
   options: UpdateCommandOptions = {},
   dependencies: UpdateCommandDependencies = {},
@@ -2551,6 +2598,7 @@ export async function updateCommand(
   // install/setup/uninstall in another process.
   const manifest = await (dependencies.fetchManifest ?? fetchLatestManifest)(channel, { onNote: log });
   const plannedInstalledVersion = (dependencies.readInstalledVersion ?? resolveInstalledVersion)();
+  if (reportNewerMajorInstalled(plannedInstalledVersion)) return;
   const platform = (dependencies.resolvePlatform ?? resolveUpdatePlatformOrExit)();
   const latestVersion = announceUpdatePlanOrExit(channel, platform, plannedInstalledVersion, manifest?.version ?? null);
   printOut();
@@ -2568,6 +2616,8 @@ export async function updateCommand(
       recoverPendingUpdateStateOrThrow(dependencies.recoverPendingState);
       const installedVersion = (dependencies.readInstalledVersion ?? resolveInstalledVersion)();
 
+      if (reportNewerMajorInstalled(installedVersion)) return;
+
       // Channel persistence is now inside the mutation lease and follows local
       // state revalidation; the prompt itself never owns the lease.
       await (dependencies.persistSelectedChannel ?? persistChannel)(channel);
@@ -2583,49 +2633,246 @@ export async function updateCommand(
         return;
       }
 
-      // A concurrent lifecycle operation may have moved or replaced the live
-      // binary while this process was prompting. Re-check canonical ownership
-      // under the lease immediately before delivery. Refusals are deferred so
-      // the lease unwinds before process status is projected.
-      try {
-        (dependencies.requireCanonicalInstall ?? ensureCanonicalInstall)();
-      } catch (err) {
-        throw new DeferredUpdateTerminal(1, errMsg(err));
-      }
-
-      const diagnosticsCtx: UpdateDiagnosticsContext = {
+      await deliverUnderLease({
         channel,
-        manifest,
+        manifest: manifest as LatestManifest,
         platform,
         latestVersion,
-        cliVersion: VERSION,
-        tarballPath: null,
-        attestationVerified: false,
-        previousBackup: null,
-      };
-      const resolvedManifest = manifest as LatestManifest;
+        lifecycleLease,
+        maintenance: { ...options, noRestart, noVerify },
+        dependencies,
+        majorUpgrade: false,
+      });
+    } catch (err) {
+      terminal = captureDeferredUpdateTerminal(err);
+    }
+  } finally {
+    releaseOrderedLifecycleLeases(lifecycleLease);
+  }
+  if (terminal !== null) projectDeferredUpdateTerminal(terminal);
+}
 
-      try {
-        const complete = await runNormalUpdatePublicationBoundary(
-          () =>
-            dependencies.deliverSelectedManifest?.(resolvedManifest, platform) ??
-            runDelivery(resolvedManifest, platform, diagnosticsCtx, dependencies),
-          dependencies.finalizeSelectedDelivery ??
-            (async () => {
-              runV4CleanupSafe();
-              if (!runFreshConvergenceOrReport(lifecycleLease)) return false;
-              await runPostUpdateVerifySafe({ ...options, noRestart, noVerify }, diagnosticsCtx);
-              // Convergence succeeded: retire the orphaned legacy `.install-version` marker
-              // (Decision 14). Canonical VERSION is the sole authority; this only runs after
-              // a proven-successful delivery + convergence, so a failed run preserves it.
-              retireLegacyInstallMarkerSafe();
-              return true;
-            }),
-        );
-        if (!complete) return;
-      } catch (err) {
-        throw new DeferredUpdateTerminal(1, `Update failed: ${errMsg(err)}`);
-      }
+/**
+ * The one delivery path, for `genie update` and `genie upgrade` alike. The
+ * caller holds the lifecycle lease; refusals are thrown as deferred terminals so
+ * the lease unwinds before process status is projected.
+ */
+async function deliverUnderLease(plan: {
+  channel: ReleaseChannel;
+  manifest: LatestManifest;
+  platform: string;
+  latestVersion: string;
+  lifecycleLease: LifecycleLease;
+  maintenance: MaintenanceOptions;
+  dependencies: UpdateCommandDependencies;
+  majorUpgrade: boolean;
+}): Promise<void> {
+  const { channel, manifest: resolvedManifest, platform, latestVersion, lifecycleLease, dependencies } = plan;
+  const { majorUpgrade } = plan;
+  // A concurrent lifecycle operation may have moved or replaced the live binary
+  // while this process was prompting. Re-check canonical ownership under the
+  // lease immediately before delivery.
+  try {
+    (dependencies.requireCanonicalInstall ?? ensureCanonicalInstall)();
+  } catch (err) {
+    throw new DeferredUpdateTerminal(1, errMsg(err));
+  }
+
+  const diagnosticsCtx: UpdateDiagnosticsContext = {
+    channel,
+    manifest: resolvedManifest,
+    platform,
+    latestVersion,
+    cliVersion: VERSION,
+    tarballPath: null,
+    attestationVerified: false,
+    previousBackup: null,
+  };
+
+  try {
+    await runNormalUpdatePublicationBoundary(
+      () =>
+        dependencies.deliverSelectedManifest?.(resolvedManifest, platform) ??
+        runDelivery(resolvedManifest, platform, diagnosticsCtx, dependencies, majorUpgrade),
+      dependencies.finalizeSelectedDelivery ??
+        (async () => {
+          runV4CleanupSafe();
+          if (!runFreshConvergenceOrReport(lifecycleLease)) return false;
+          await runPostUpdateVerifySafe(plan.maintenance, diagnosticsCtx);
+          // Convergence succeeded: retire the orphaned legacy `.install-version` marker
+          // (Decision 14). Canonical VERSION is the sole authority; this only runs after
+          // a proven-successful delivery + convergence, so a failed run preserves it.
+          retireLegacyInstallMarkerSafe();
+          return true;
+        }),
+    );
+  } catch (err) {
+    throw new DeferredUpdateTerminal(1, `${majorUpgrade ? 'Upgrade' : 'Update'} failed: ${errMsg(err)}`);
+  }
+}
+
+// ============================================================================
+// upgradeCommand — `genie upgrade`, the only way to the next major. It has its
+// own manifest address (no shipped binary reads it) and its own consent; from
+// the lease on it is the same delivery path as `genie update`.
+// ============================================================================
+
+const UPGRADE_MANIFEST_PATH = `.well-known/genie-${UPGRADE_TARGET_MAJOR}/latest.json`;
+const UPGRADE_MANIFEST_URLS = [
+  `${RAW_BASE_URL}/${RELEASES_SLUG}/main/${UPGRADE_MANIFEST_PATH}`,
+  `${API_BASE_URL}/repositories/${DELIVERY_EVIDENCE_REPOSITORY_ID}/contents/${UPGRADE_MANIFEST_PATH}?ref=main`,
+];
+
+/** What one source said: its HTTP status and exact bytes, or null when it did not answer. */
+export type UpgradeSourceResponse = { status: number; body: string } | null;
+
+export async function fetchUpgradeSource(url: string): Promise<UpgradeSourceResponse> {
+  // No `-f`: a 404 is an answer ("not released"), not a failure to reach anyone.
+  const header = url.startsWith(`${API_BASE_URL}/`) ? ['-H', 'Accept: application/vnd.github.raw'] : [];
+  const args = ['-sSL', '--max-time', '5', ...header, '-w', '\n%{http_code}', url];
+  const result = await runCommandSilent('curl', args, undefined, FETCH_LATEST_TIMEOUT_MS);
+  if (!result.success) return null;
+  const cut = result.output.lastIndexOf('\n');
+  return { status: Number(result.output.slice(cut + 1)), body: result.output.slice(0, cut) };
+}
+
+type UpgradeManifest =
+  | { kind: 'found'; manifest: LatestManifest }
+  | { kind: 'not-released' }
+  | { kind: 'invalid' }
+  | { kind: 'unreachable' };
+
+async function fetchUpgradeManifest(
+  fetchSource: (url: string) => Promise<UpgradeSourceResponse>,
+): Promise<UpgradeManifest> {
+  const answers = await Promise.all(UPGRADE_MANIFEST_URLS.map((url) => fetchSource(url).catch(() => null)));
+  const [first, second] = answers.map((answer) =>
+    answer?.status === 200 ? parseManifest(answer.body, 'stable') : null,
+  );
+  const manifest = newerManifest(first, second);
+  if (manifest) return { kind: 'found', manifest };
+  if (answers.some((answer) => answer?.status === 200)) return { kind: 'invalid' };
+  if (answers.some((answer) => answer?.status === 404)) return { kind: 'not-released' };
+  return { kind: 'unreachable' };
+}
+
+/** The manifest to deliver, or null after saying why there is none. */
+function acceptUpgradeManifest(outcome: UpgradeManifest): LatestManifest | null {
+  const name = `Genie ${UPGRADE_TARGET_MAJOR}`;
+  if (outcome.kind === 'not-released') {
+    log(`${name} is not released yet. \`genie update\` keeps this version current.`);
+    return null;
+  }
+  if (outcome.kind === 'found') {
+    const { version } = outcome.manifest;
+    if (parseGenieVersion(version)?.core[0] === BigInt(UPGRADE_TARGET_MAJOR)) return outcome.manifest;
+    error(`${UPGRADE_MANIFEST_PATH} names v${version}, which is not ${name}. Nothing was changed.`);
+  } else if (outcome.kind === 'invalid') {
+    error(`${UPGRADE_MANIFEST_PATH} is not a valid ${name} manifest. Nothing was changed.`);
+  } else {
+    error(`Could not reach the ${name} manifest (${UPGRADE_MANIFEST_PATH}). Nothing was changed; try again.`);
+  }
+  process.exitCode = 1;
+  return null;
+}
+
+/** True, after saying so, when there is no next major left to move this host to. */
+function reportAlreadyUpgraded(installedVersion: string): boolean {
+  const major = (parseGenieVersion(installedVersion) ?? parseGenieVersion(VERSION))?.core[0];
+  if (major === undefined || major < BigInt(UPGRADE_TARGET_MAJOR)) return false;
+  log(`This host is already on Genie ${major} (v${normalizeVersion(installedVersion)}). Use \`genie update\`.`);
+  return true;
+}
+
+/** One typed line; end of input answers nothing, which declines. */
+function askLine(question: string): Promise<string> {
+  writeOut(question);
+  return new Promise((resolve) => {
+    const done = (chunk?: Buffer) => {
+      process.stdin.removeListener('data', done);
+      process.stdin.removeListener('end', done);
+      process.stdin.pause();
+      resolve(chunk?.toString('utf-8') ?? '');
+    };
+    process.stdin.once('data', done);
+    process.stdin.once('end', done);
+    process.stdin.resume();
+  });
+}
+
+/** Consent for a one-way move: typed `--yes`, or a yes at a terminal. Nothing in the environment counts. */
+async function confirmUpgrade(
+  options: UpgradeCommandOptions,
+  installedVersion: string,
+  targetVersion: string,
+  dependencies: UpgradeCommandDependencies,
+): Promise<boolean> {
+  const move = `v${normalizeVersion(installedVersion)} → v${normalizeVersion(targetVersion)}`;
+  log(`Genie ${UPGRADE_TARGET_MAJOR} is a new major version: ${move}`);
+  log(
+    `There is no supported way back: once upgraded, this host cannot return to v${normalizeVersion(installedVersion)}.`,
+  );
+  if (options.yes) return true;
+  if (!(dependencies.isTerminal ?? isInteractive)()) {
+    error('No terminal to confirm at. Nothing was changed; to upgrade without asking, run `genie upgrade --yes`.');
+    process.exitCode = 1;
+    return false;
+  }
+  const answer = (await (dependencies.ask ?? askLine)(`Upgrade ${move}? [y/N] `)).trim().toLowerCase();
+  if (answer === 'y' || answer === 'yes') return true;
+  log('Upgrade declined.');
+  return false;
+}
+
+export interface UpgradeCommandOptions {
+  /** `--yes` / `-y`. The only unattended consent; `GENIE_UPDATE_YES` is not. */
+  yes?: boolean;
+}
+
+export interface UpgradeCommandDependencies extends UpdateCommandDependencies {
+  /** Manifest network seam; production asks both sources with curl. */
+  fetchUpgradeSource?: typeof fetchUpgradeSource;
+  /** Terminal seams for command-boundary tests. */
+  isTerminal?: () => boolean;
+  ask?: (question: string) => Promise<string>;
+}
+
+export async function upgradeCommand(
+  options: UpgradeCommandOptions = {},
+  dependencies: UpgradeCommandDependencies = {},
+): Promise<void> {
+  const readInstalled = dependencies.readInstalledVersion ?? resolveInstalledVersion;
+  const installedVersion = readInstalled();
+  if (reportAlreadyUpgraded(installedVersion)) return;
+  const platform = (dependencies.resolvePlatform ?? resolveUpdatePlatformOrExit)();
+  const outcome = await fetchUpgradeManifest(dependencies.fetchUpgradeSource ?? fetchUpgradeSource);
+  const manifest = acceptUpgradeManifest(outcome);
+  if (manifest === null) return;
+  if (!(await confirmUpgrade(options, installedVersion, manifest.version, dependencies))) return;
+
+  const acquired = acquireUpdateLifecycleLeasesOrProject(dependencies);
+  if (acquired === null) return;
+  const { lifecycleLease } = acquired;
+  let terminal: DeferredUpdateTerminal | null = null;
+  try {
+    try {
+      recoverPendingUpdateStateOrThrow(dependencies.recoverPendingState);
+      // Another process may have upgraded this host while this one was asking.
+      // The configured update channel is deliberately left as it is.
+      if (reportAlreadyUpgraded(readInstalled())) return;
+      await deliverUnderLease({
+        channel: 'stable',
+        manifest,
+        platform,
+        latestVersion: manifest.version,
+        lifecycleLease,
+        maintenance: {
+          noRestart: isTruthyEnv(process.env.GENIE_UPDATE_NO_RESTART),
+          noVerify: isTruthyEnv(process.env.GENIE_UPDATE_NO_VERIFY),
+        },
+        dependencies,
+        majorUpgrade: true,
+      });
     } catch (err) {
       terminal = captureDeferredUpdateTerminal(err);
     }
@@ -2886,6 +3133,7 @@ async function runDelivery(
   platform: string,
   diagnosticsCtx: UpdateDiagnosticsContext,
   dependencies: UpdateCommandDependencies = {},
+  majorUpgrade = false,
 ): Promise<AuxiliaryTreeOutcome[]> {
   const externalRoot = createPrivateUpdateTempRoot();
   let admitted: InstallStagingDirectoryGuard | null = null;
@@ -2900,7 +3148,7 @@ async function runDelivery(
       manifest,
       platform,
       externalRoot,
-      { evidenceVerification: dependencies.evidenceVerification },
+      { evidenceVerification: dependencies.evidenceVerification, majorUpgrade },
     );
     const { tarballPath } = downloaded;
     const artifactSha256 = hashFileSha256(tarballPath);
@@ -2938,6 +3186,7 @@ async function runDelivery(
         artifactSha256,
         installedBinarySha256: candidate.binarySha256,
         canonicalPayloadSha256: candidate.pluginTreeSha256,
+        majorUpgrade,
       },
       dependencies.evidenceVerification,
     );
@@ -2980,7 +3229,7 @@ async function runDelivery(
     diagnosticsCtx.previousBackup = promotion.priorBinaryPath ?? null;
     success(`Genie release generation updated → v${manifest.version}`);
     const { transactionId } = promotion;
-    for (const warning of prunePriorBinaryBackups({ genieHome: GENIE_HOME, transactionId })) log(warning);
+    for (const warning of prunePriorBinaryBackups({ genieHome: GENIE_HOME, transactionId })) printErr(warning);
 
     // Post-swap divergence guard: ~/.genie/bin/genie now holds the new
     // binary, but if $PATH resolves `genie` to a different file (a pre-G5
@@ -3458,7 +3707,7 @@ async function runRollback(): Promise<DeferredUpdateTerminal | null> {
   // names the supported recovery instead of silently doing nothing.
   return new DeferredUpdateTerminal(
     1,
-    'Rollback refused: automatic rollback was retired with the Codex plugin lifecycle. Reinstall an explicit signed version instead (see the release notes for the install.sh --version flow).',
+    `Rollback refused: automatic rollback was retired with the Codex plugin lifecycle. Install the version you want instead (5.260901.1 or newer): curl -fsSL ${RAW_BASE_URL}/${RELEASES_SLUG}/main/install.sh | GENIE_VERSION=X.Y.Z bash`,
     undefined,
     true,
   );
