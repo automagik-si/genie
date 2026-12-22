@@ -167,8 +167,9 @@ profile you install it into decides whether that exists:
 | `headless` (and any profile that keeps `dsh-base`'s Host-root `workflow-ptc`) | yes — `dsh-base` mounts `workflow-ptc` there | activates and registers `workflow_run` |
 | `web` | no — the web app disables the Host-root `workflow-ptc` and mounts it only inside the `standard`/`ptc` web presets' isolated `delegation` group | stays `pending (waiting for service: workflowEngine)`; the Host boots, the tool never appears |
 
-That is true of 0.1.7-rc.2, 0.2.0-rc.1, 0.2.2-rc.2 and 0.3.0-rc.4 alike (`dsh-web-app`'s
-`cordis.patch.yml` still disables the Host-root `workflow-ptc`). Mounting the row per preset on
+That is true of 0.1.7-rc.2, 0.2.0-rc.1 and 0.2.2-rc.2 alike. On 0.3.0-rc.4 the `web` line is read
+from `dsh-web-app`'s `cordis.patch.yml`, which still disables the Host-root `workflow-ptc`; a `web`
+Host was not booted there. Mounting the row per preset on
 `web` would change how it ships, so it is listed under *Not done yet* rather than
 worked around.
 
