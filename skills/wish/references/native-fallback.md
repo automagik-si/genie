@@ -160,7 +160,7 @@ A **different, read-only reviewer from the author** scores the exact SHA. Input:
 
 Require `{verdict: 'SHIP'|'FIX-FIRST'|'BLOCKED', findings, blocking, diffFiles, denylistHits, criteriaAddedAfterReading, unchecked}`. `unchecked` lists the criteria, files and checks not covered, empty when complete; an unchecked criterion keeps its finding as `note`, unverified. Give **one evidence-bearing finding per frozen criterion**: `{severity: 'blocking'|'major'|'minor'|'note', criterion, claim, provenance}` with exact criterion text and committed file:line or quoted read-only output. `blocking` entries carry `{claim, provenance, whatWouldClose}`. Missing provenance is unverified, never a scored pass. Criteria invented after reading are declared, not silently added/scored.
 
-Coordinator rechecks findings coverage and actual paths. Denylist/outside-declared paths force `BLOCKED` irrespective of the declared verdict. `FIX-FIRST` means an unmet criterion has a bounded fix inside the unchanged set. `SHIP` requires evidence for every criterion and no unresolved delivery requirement; self-review, empty findings, an omitted criterion or an unchecked item that could block never qualifies.
+Coordinator rechecks findings coverage and actual paths. Denylist/outside-declared paths force `BLOCKED` irrespective of the declared verdict. `FIX-FIRST` means an unmet criterion has a bounded fix inside the unchanged set; a `SHIP` that carries a `blocking` entry or a blocking/major finding is `FIX-FIRST`. `SHIP` requires evidence for every criterion and no unresolved delivery requirement; self-review, empty findings, an omitted criterion or an unchecked item that could block never qualifies.
 
 ## Repair
 
