@@ -629,6 +629,31 @@ describe("genie-F3: runBatch fail-closed batchApi, maxCost: 0, parallel, and cac
     }
   });
 
+  it("counts paid usage when a plain Error follows a model turn, so --max-cost still stops", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mikro-batch-err-paid-"));
+    const qFile = join(dir, "q.txt");
+    await writeFile(qFile, "Q1\nQ2\nQ3\n");
+    // Real rlmLoop: the paid turn's code kills the REPL, which surfaces as a plain Error.
+    const srv = await withBatchServer(() => ({ text: "```repl\nimport os\nos._exit(3)\n```" }));
+    const logs: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      const aggregate = await runBatch(qFile, null, srv.config, { maxIterations: 2, maxCost: 0.0001 });
+      assert.equal(srv.requests, 1, "no further question may be dispatched once the cap is crossed");
+      assert.equal(aggregate.failed, 1);
+      // 100 input + 10 output tokens at $10 per million.
+      assert.ok(Math.abs(aggregate.total_cost - 0.0011) < 1e-12, `total_cost ${aggregate.total_cost}`);
+      const item = JSON.parse(logs[0]) as { error: string; stats: Record<string, number> };
+      assert.match(item.error, /REPL/);
+      assert.deepEqual(item.stats, { iterations: 1, inputTokens: 100, outputTokens: 10, cost: aggregate.total_cost });
+    } finally {
+      console.log = origLog;
+      await srv.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("shares batch-owned persistent PgStorage cleanly across parallel workers without startup/truncate/stop collisions", async () => {
     const dir = await mkdtemp(join(tmpdir(), "mikro-batch-pg-par-"));
     const dataDir = join(dir, "pgdata");
