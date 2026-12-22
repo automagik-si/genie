@@ -1690,5 +1690,7 @@ describe('wish.js review inputs and stop point (#3339)', () => {
     const named = [...prompts['review:diff'][0].matchAll(/severity (\w+)/g)].map((m) => m[1] as string);
     expect(named.length).toBeGreaterThan(0);
     for (const severity of named) expect(['blocking', 'major', 'minor', 'note']).toContain(severity);
+    // A SHIP with a major finding goes to repair, so a met criterion must not be labelled as one.
+    expect(prompts['review:diff'][0]).toContain('A criterion the commit meets is a finding of severity note');
   });
 });
