@@ -1224,6 +1224,22 @@ describe('Group E release and documentation contracts', () => {
     expect(wish).toContain('**depends-on:** none');
   });
 
+  test('a review is bounded: diff-first brief, stop point, one verdict file, no waiting', () => {
+    const review = read('skills/review/SKILL.md');
+    for (const contract of [
+      'The caller writes the diff to a file once',
+      'the base and head ids, and the touched files',
+      'the remaining changed lines have had one pass',
+      '60 tool calls',
+      '`unchecked`',
+      'writes exactly one file, its verdict',
+      'no tool that modifies existing files',
+      'Never sleep or poll',
+      'high reasoning effort, not the maximum',
+    ])
+      expect(review).toContain(contract);
+  });
+
   test('lifecycle treats simplicity as a hard gate and replans overdesigned work', () => {
     const architecture = read('skills/review/references/lenses/architecture.md');
     const brainstorm = read('skills/brainstorm/SKILL.md');
