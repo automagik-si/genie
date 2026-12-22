@@ -130,6 +130,28 @@ source-repository-owner-id:  245047546
 
 A fourth in-repo witness — [`.github/cosign.pub`](./.github/cosign.pub) — carries the same values inside a NO-PINNED-KEY sentinel so tooling that naively reads a PEM file fails closed rather than trusting a fabricated key. The shipped verifier and installer are the fifth and sixth required in-repo witnesses. The CI gate (`scripts/check-fingerprint-pinning.sh`) asserts all six required in-repo witnesses agree on every PR that touches any of them.
 
+### What a v6 host accepts (read before publishing v7)
+
+These rules are compiled into installed v6 binaries. A later v6 release cannot change them on a host that has not installed it. A v7 release on the `.well-known/v2/` manifests reaches v6 hosts through a plain `genie update`: there is no major-version gate, `-y`, `GENIE_UPDATE_YES` and a missing terminal all accept it, and only an interactive `n` declines. A stable release also advances `dev.json`, so dev-channel hosts move too.
+
+A v7 release on those manifests must pass every check:
+
+| Check | If it fails, a v6 host |
+|---|---|
+| Version is `MAJOR.YYMMDD.N` (`7.0.0` is not accepted) | refuses before installing |
+| Signed `sourceBranch` is `main` for stable, `main` or `dev` for dev (the signed label is checked, not the commit) | refuses before installing |
+| Signed by `release-publish.yml@refs/heads/main` in this repository | refuses before installing |
+| Manifest and delivery descriptor keep exactly the schema-v1 fields, with version 1 | refuses before installing |
+| Manifest lists the host's platform and no platform v6 does not know | refuses before installing |
+| Tarball has exactly the v6 top-level members, and still has `plugins/genie/` | refuses before installing |
+| New binary accepts `update --post-delivery-converge` and exits 0 (2 means "action required") | installs v7, then reports failed convergence and exits 1 |
+
+A refused update still records the selected channel in `config.json`.
+
+While those manifests name a v7 stable, no v6 release can be published on either channel: `release-publish.yml` refuses a version older than the committed stable. Manifest reconciliation also never moves a channel back.
+
+Publishing v7 under a different manifest path avoids all of the above: v6 reads only `.well-known/v2/latest.json` and `dev.json` on `main`, so v6 hosts stay on v6 and hotfixes keep working. `install.sh` on `main` reads the same two files.
+
 ### Verify a release locally
 
 The canonical verification entry point is `scripts/verify-release.sh`, which wraps `cosign verify-blob` + `slsa-verifier` using the pinned identity above.
