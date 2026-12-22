@@ -97,8 +97,8 @@ place under the new name with no duplicates; for a project install, run the same
 The legacy Genie MCP server is retired, and v6 removed the `genie mcp` stub that stood in for it — the verb no longer
 parses. Use the standalone `genie task` and `genie board` commands instead. `genie init` removes only marker-owned or
 exact Genie-owned historical project registrations and preserves unrelated or unproven user configuration
-byte-for-byte. Rollback to a pre-A7 signed release remains the migration escape hatch for a host that still needs the
-verb to answer at all.
+byte-for-byte. Going back to an older release does not bring the server back: the releases the installer still accepts
+have at most the retired stub.
 
 ### Orca integration retired
 

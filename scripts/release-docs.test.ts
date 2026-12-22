@@ -1025,7 +1025,7 @@ describe('Group E release and documentation contracts', () => {
       'genie update --rollback',
       'genie uninstall',
       'The legacy Genie MCP server is retired',
-      'pre-A7 signed release',
+      'does not bring the server back',
     ]) {
       expect(operator).toContain(topic);
     }
