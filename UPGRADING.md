@@ -25,8 +25,11 @@ Run `genie doctor` after installation or update before resuming lifecycle mutati
 `genie update --rollback` checks the retained rollback state and prints signed-version reinstall guidance when a safe
 in-place rollback is unavailable; follow that guidance, then run `genie doctor`. A failed update or rollback leaves the
 prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
-Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
-backup/recovery output before removing any retained files manually.
+It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
+It deletes the rest of `~/.genie`, including `config.json`, the metrics ledger (`metrics/events.jsonl`) and the task
+export (`tasks.jsonl`); `state-backups/` stays. Each repository's `.genie/` folder, with its wishes and task database,
+is not touched. A recorded skill, workflow or Herdr mod file that no longer matches is preserved, and `~/.genie` then
+stays until you deal with it. Review the command's backup/recovery output before removing any retained files manually.
 
 ### Repository rename (2026-11)
 
@@ -207,6 +210,9 @@ genie uninstall   # removes the recorded install, then the binary
 uninstall` deletes only the recorded skill directories it can still prove are Genie's, leaves skills you installed
 yourself in place, and does not restore a foreign directory a previous install overwrote (the backup it took is
 yours to restore).
+It applies the same rule to the Herdr mod files the record claims in `mods/genie-herdr` under the Herdr app
+home: a matching file is removed, a changed one is preserved and keeps `~/.genie` and the record. Files Herdr
+generates there stay, and so does the folder while it holds them.
 
 ## MCP retirement
 

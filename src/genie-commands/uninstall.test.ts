@@ -51,8 +51,10 @@ import {
   isGenieSymlink,
   isSameOrContainedPath,
   performFreshUninstallPlan,
+  preservedHerdrModFileDetail,
   preservedSkillDirDetail,
   preservedWorkflowFileDetail,
+  preservedWorktreesDetail,
   readUninstallBatchDecision,
   recordUninstallBatchDecision,
   removeProvenV4Rules,
@@ -2196,4 +2198,424 @@ describe('workflows channel removal inside the fresh uninstall plan', () => {
     expect(existsSync(skillsInstallRecordPath(genieHome))).toBe(false);
     expect(output.some((line) => line.includes('workflows channel: removed 1 recorded workflow file(s)'))).toBe(true);
   });
+});
+
+// Herdr mod channel removal: the mod files `genie install` / `genie update`
+// wrote into the Herdr app home, recorded in the same install record.
+describe('herdr mod channel removal inside the fresh uninstall plan', () => {
+  let root: string;
+  let genieHome: string;
+  let claudeSkills: string;
+  let appHome: string;
+  let modDir: string;
+  let output: string[];
+  let logSpy: ReturnType<typeof spyOn>;
+  const savedExitCode = process.exitCode;
+  const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+  const REDIRECTED = 'not a physical directory, so genie will not follow it to the recorded mod files';
+
+  function withIsolatedEnv<T>(run: () => T): T {
+    const overrides = {
+      HOME: join(root, 'home'),
+      GENIE_HOME: genieHome,
+      CLAUDE_CONFIG_DIR: join(root, 'home', '.claude'),
+      CODEX_HOME: join(root, 'home', '.codex'),
+      HERMES_HOME: join(root, 'home', '.hermes'),
+    };
+    const prior = Object.fromEntries(Object.keys(overrides).map((name) => [name, process.env[name]]));
+    Object.assign(process.env, overrides);
+    try {
+      return run();
+    } finally {
+      for (const [name, value] of Object.entries(prior)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  }
+
+  const uninstall = () => withIsolatedEnv(() => performFreshUninstallPlan(genieHome, false));
+  const printed = (text: string): boolean => output.some((line) => line.includes(text));
+
+  function put(path: string, body: string): void {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, body, 'utf8');
+  }
+
+  /** Write one mod file and return the digest the record claims for it. */
+  function deliver(name: string, body = `// ${name}\n`): string {
+    put(join(modDir, name), body);
+    return sha256(body);
+  }
+
+  /** A clean skills half; `files` undefined records no mod at all. */
+  function seedRecord(files: Record<string, string> | undefined, dir = modDir): void {
+    const wish = join(claudeSkills, 'wish');
+    put(join(wish, 'SKILL.md'), '# wish\n');
+    put(join(genieHome, 'plugins', 'genie', 'payload.txt'), 'delivered\n');
+    writeSkillsInstallRecord(genieHome, {
+      ref: 'v5.261101.1',
+      cliVersion: SKILLS_CLI_VERSION,
+      inventory: ['wish'],
+      agentDirs: [claudeSkills],
+      dirDigests: { [wish]: computeSkillDirDigest(wish) as string },
+      ...(files === undefined ? {} : { herdrMod: { dir, ref: 'v5.261101.1', files } }),
+      installedAt: '2026-11-01T12:00:00.000Z',
+    });
+  }
+
+  /** The plan stopped before the batch: the home and the receipt both survive. */
+  function expectPreserved(outcome: ReturnType<typeof uninstall>, file: string, reason: string, remedy?: string): void {
+    const detail = preservedHerdrModFileDetail({ file, reason, remedy });
+    expect(outcome.result.failures).toEqual([{ step: 'herdr-mod channel', detail }]);
+    expect(printed(`herdr-mod channel: ${detail}`)).toBe(true);
+    expect(readSkillsInstallRecord(genieHome)?.herdrMod).toBeDefined();
+    expect(existsSync(genieHome)).toBe(true);
+  }
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'genie-uninstall-herdr-mod-'));
+    genieHome = join(root, 'genie');
+    claudeSkills = join(root, 'home', '.claude', 'skills');
+    appHome = join(root, 'home', '.config', 'herdr-app');
+    modDir = join(appHome, 'mods', 'genie-herdr');
+    mkdirSync(claudeSkills, { recursive: true });
+    mkdirSync(modDir, { recursive: true });
+    output = [];
+    process.exitCode = 0;
+    logSpy = spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => {
+      output.push(String(chunk).replace(/\n$/, ''));
+      return true;
+    }) as never);
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+    process.exitCode = savedExitCode ?? 0;
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test('removes the recorded files and the emptied mod dir, never mods/ or the app home', () => {
+    seedRecord({ 'mod.json': deliver('mod.json'), 'icons/a/b.svg': deliver('icons/a/b.svg') });
+
+    const outcome = uninstall();
+
+    expect(outcome.result.failures).toEqual([]);
+    expect(existsSync(modDir)).toBe(false);
+    expect(readdirSync(join(appHome, 'mods'))).toEqual([]);
+    expect(existsSync(genieHome)).toBe(false);
+    expect(printed('herdr-mod channel: removed 2 recorded mod file(s)')).toBe(true);
+    expect(printed('herdr-mod channel: removed the now-empty mod dir')).toBe(true);
+  });
+
+  test('unclaimed and Herdr-generated files stay, even when the record claims the generated ones', () => {
+    const generated = deliver('jsconfig.json');
+    deliver('mine.ts');
+    seedRecord({ 'mod.json': deliver('mod.json'), 'jsconfig.json': generated });
+
+    const outcome = uninstall();
+
+    expect(outcome.result.failures).toEqual([]);
+    expect(readdirSync(modDir).sort()).toEqual(['jsconfig.json', 'mine.ts']);
+    expect(printed('removed the now-empty mod dir')).toBe(false);
+  });
+
+  test('a changed file is preserved with the record, and a second run finishes once it is gone', () => {
+    const changed = join(modDir, 'mod.json');
+    deliver('mod.json', '// my own edit\n');
+    seedRecord({ 'mod.json': sha256('// delivered\n'), 'board.ts': deliver('board.ts') });
+
+    expectPreserved(uninstall(), changed, 'content differs from the recorded install');
+    expect(readFileSync(changed, 'utf8')).toBe('// my own edit\n');
+    expect(existsSync(join(modDir, 'board.ts'))).toBe(false);
+
+    rmSync(changed);
+    const second = uninstall();
+
+    expect(second.result.failures).toEqual([]);
+    expect(existsSync(modDir)).toBe(false);
+    expect(existsSync(genieHome)).toBe(false);
+  });
+
+  test('a symlinked file is preserved and its target is untouched', () => {
+    const elsewhere = join(root, 'elsewhere.ts');
+    put(elsewhere, '// same bytes\n');
+    symlinkSync(elsewhere, join(modDir, 'mod.ts'));
+    seedRecord({ 'mod.ts': sha256('// same bytes\n') });
+
+    expectPreserved(uninstall(), join(modDir, 'mod.ts'), 'not a regular file, so genie cannot prove it installed it');
+    expect(lstatSync(join(modDir, 'mod.ts')).isSymbolicLink()).toBe(true);
+    expect(existsSync(elsewhere)).toBe(true);
+  });
+
+  test('a symlinked directory below the mod dir is never followed', () => {
+    const elsewhere = join(root, 'elsewhere');
+    put(join(elsewhere, 'a.svg'), 'icon\n');
+    symlinkSync(elsewhere, join(modDir, 'icons'));
+    seedRecord({ 'icons/a.svg': sha256('icon\n') });
+
+    expectPreserved(uninstall(), join(modDir, 'icons'), REDIRECTED);
+    expect(existsSync(join(elsewhere, 'a.svg'))).toBe(true);
+
+    // The printed remedy: remove the named path (the link), then rerun.
+    rmSync(join(modDir, 'icons'));
+    expect(uninstall().result.failures).toEqual([]);
+    expect(existsSync(join(elsewhere, 'a.svg'))).toBe(true);
+    expect(existsSync(genieHome)).toBe(false);
+  });
+
+  for (const redirected of ['mods', 'mods/genie-herdr']) {
+    test(`a symlinked ${redirected} is never followed`, () => {
+      const link = join(appHome, redirected);
+      const elsewhere = join(root, 'elsewhere');
+      const digest = deliver('mod.json');
+      renameSync(link, elsewhere);
+      symlinkSync(elsewhere, link);
+      seedRecord({ 'mod.json': digest });
+
+      expectPreserved(uninstall(), link, REDIRECTED);
+      expect(existsSync(join(modDir, 'mod.json'))).toBe(true);
+
+      rmSync(link);
+      expect(uninstall().result.failures).toEqual([]);
+      expect(existsSync(genieHome)).toBe(false);
+    });
+  }
+
+  test('a recorded dir that is not a mods/genie-herdr folder is left alone, with a remedy that works', () => {
+    put(join(appHome, 'herdr.d.ts'), '// app\n');
+    seedRecord({ 'herdr.d.ts': sha256('// app\n') }, appHome);
+
+    const remedy = `delete the herdrMod entry from ${skillsInstallRecordPath(genieHome)}`;
+    expectPreserved(uninstall(), appHome, 'not a mods/genie-herdr folder', remedy);
+    expect(existsSync(join(appHome, 'herdr.d.ts'))).toBe(true);
+
+    const { herdrMod: _dropped, ...record } = readSkillsInstallRecord(genieHome) as SkillsInstallRecord;
+    writeSkillsInstallRecord(genieHome, record);
+    expect(uninstall().result.failures).toEqual([]);
+    expect(existsSync(join(appHome, 'herdr.d.ts'))).toBe(true);
+  });
+
+  test.skipIf(process.getuid?.() === 0)('a directory that cannot be searched keeps the receipt', () => {
+    seedRecord({ 'mod.json': deliver('mod.json') });
+    chmodSync(modDir, 0o600);
+    try {
+      expectPreserved(uninstall(), join(modDir, 'mod.json'), 'could not be inspected');
+    } finally {
+      chmodSync(modDir, 0o755);
+    }
+  });
+
+  test('a mod dir that is already gone is a silent, clean run', () => {
+    seedRecord({ 'mod.json': sha256('x') });
+    rmSync(modDir, { recursive: true });
+
+    expect(uninstall().result.failures).toEqual([]);
+    expect(printed('herdr-mod')).toBe(false);
+    expect(existsSync(genieHome)).toBe(false);
+  });
+
+  test('a record with no mod leaves the mod folder alone and prints nothing about it', () => {
+    deliver('mod.json');
+    seedRecord(undefined);
+
+    expect(uninstall().result.failures).toEqual([]);
+    expect(existsSync(join(modDir, 'mod.json'))).toBe(true);
+    expect(printed('herdr-mod')).toBe(false);
+  });
+
+  // An older release never removed the mod: it deleted the record with a clean
+  // skills sweep and only then recorded the batch. Nothing names the files any more.
+  test('resumes a batch an older release left after deleting the record', () => {
+    deliver('mod.json');
+    put(join(genieHome, 'plugins', 'genie', 'payload.txt'), 'delivered\n');
+    const plan = withIsolatedEnv(() => inspectUninstallPlan(genieHome, false));
+    recordUninstallBatchDecision(genieHome, {
+      genieHomeIdentity: plan.genieHomeIdentity,
+      genieHomeRemovalDigest: plan.genieHomeRemovalDigest,
+      ownedRules: null,
+      removeMarketplace: false,
+      runtimeClients: { codex: false, claude: false },
+      runtimePlugins: { codex: false, claude: false },
+      symlinks: [],
+    });
+
+    const outcome = uninstall();
+
+    expect(outcome.result.failures).toEqual([]);
+    expect(existsSync(uninstallBatchJournalPath(genieHome))).toBe(false);
+    expect(existsSync(genieHome)).toBe(false);
+    expect(existsSync(join(modDir, 'mod.json'))).toBe(true);
+    expect(printed('herdr-mod')).toBe(false);
+  });
+
+  test('the preview names the recorded mod, and only when one is recorded', async () => {
+    const preview = async (): Promise<void> => {
+      output.length = 0;
+      await withIsolatedEnv(() => uninstallCommand({}, { canPrompt: () => false }));
+    };
+    const errSpy = spyOn(process.stderr, 'write').mockImplementation((() => true) as never);
+    try {
+      seedRecord({ 'mod.json': deliver('mod.json') });
+      await preview();
+      expect(printed(`Herdr mod files genie recorded (${modDir})`)).toBe(true);
+      expect(existsSync(join(modDir, 'mod.json'))).toBe(true);
+
+      seedRecord(undefined);
+      await preview();
+      expect(printed('Herdr mod')).toBe(false);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+});
+
+// `<GENIE_HOME>/worktrees` can hold the only copy of someone's work, so a
+// non-empty one is kept whole. Real repositories, so the survivor is usable.
+describe('genie uninstall keeps a non-empty worktrees folder', () => {
+  const ENV_KEYS = ['HOME', 'GENIE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HERMES_HOME'] as const;
+  let root: string;
+  let genieHome: string;
+  let repo: string;
+  let worktrees: string;
+  let priorEnv: Record<string, string | undefined>;
+  let output: string[];
+  let logSpy: ReturnType<typeof spyOn>;
+  const savedExitCode = process.exitCode;
+
+  function git(cwd: string, ...args: string[]): string {
+    const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];
+    // A git hook exports GIT_DIR and friends; they must not redirect these repositories.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+    const run = Bun.spawnSync(['git', ...identity, ...args], { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+    if (run.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${run.stderr.toString()}`);
+    return run.stdout.toString().trim();
+  }
+
+  const uninstall = () =>
+    uninstallCommand({}, { canPrompt: () => true, confirm: (async () => true) as unknown as UninstallDeps['confirm'] });
+  const printed = (text: string): boolean => output.join('\n').includes(text);
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'genie-uninstall-trees-'));
+    priorEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+    for (const key of ENV_KEYS) process.env[key] = join(root, key.toLowerCase());
+    genieHome = process.env.GENIE_HOME as string;
+    worktrees = join(genieHome, 'worktrees');
+    repo = join(root, 'repo');
+    mkdirSync(join(genieHome, 'plugins', 'genie'), { recursive: true });
+    writeFileSync(join(genieHome, 'plugins', 'genie', 'payload.txt'), 'delivered\n', 'utf8');
+    mkdirSync(repo, { recursive: true });
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    output = [];
+    process.exitCode = 0;
+    logSpy = spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => {
+      output.push(String(chunk));
+      return true;
+    }) as never);
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+    process.exitCode = savedExitCode ?? 0;
+    for (const key of ENV_KEYS) {
+      const value = priorEnv[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test('uncommitted and unmerged work survives, the rest of the home goes, and the path is named', async () => {
+    const tree = join(worktrees, 'repo', 'wish-1');
+    git(repo, 'worktree', 'add', '-q', '-b', 'wish/one', tree);
+    git(tree, 'commit', '-q', '--allow-empty', '-m', 'only here');
+    writeFileSync(join(tree, 'draft.txt'), 'not committed\n', 'utf8');
+
+    await uninstall();
+
+    expect(process.exitCode).toBe(0);
+    expect(readFileSync(join(tree, 'draft.txt'), 'utf8')).toBe('not committed\n');
+    expect(git(tree, 'status', '--porcelain')).toBe('?? draft.txt');
+    expect(git(tree, 'log', '-1', '--format=%s')).toBe('only here');
+    expect(readdirSync(genieHome)).toEqual(['worktrees']);
+    // Once in the preview, once with the reason in the report.
+    expect(printed(`KEPT worktrees folder (${worktrees})`)).toBe(true);
+    expect(printed(preservedWorktreesDetail(worktrees))).toBe(true);
+    expect(printed('Genie CLI uninstalled.')).toBe(true);
+
+    output.length = 0;
+    await uninstall();
+    expect(printed('Nothing to uninstall.')).toBe(true);
+    expect(existsSync(join(tree, 'draft.txt'))).toBe(true);
+  });
+
+  test('a pending batch that no longer matches the tree names its journal and the way out', () => {
+    mkdirSync(worktrees);
+    const plan = inspectUninstallPlan(genieHome, false);
+    recordUninstallBatchDecision(genieHome, {
+      genieHomeIdentity: plan.genieHomeIdentity,
+      genieHomeRemovalDigest: plan.genieHomeRemovalDigest,
+      ownedRules: null,
+      removeMarketplace: false,
+      runtimeClients: { codex: false, claude: false },
+      runtimePlugins: { codex: false, claude: false },
+      symlinks: [],
+    });
+    writeFileSync(join(worktrees, 'draft.txt'), 'not committed\n', 'utf8');
+    const journal = uninstallBatchJournalPath(genieHome);
+
+    const outcome = performFreshUninstallPlan(genieHome, false);
+
+    expect(outcome.result.failures).toEqual([
+      {
+        step: 'Removing genie directory',
+        detail: `Genie install tree changed after its authenticated removal commitment; nothing further was removed. This pending uninstall cannot resume: check ${genieHome}, delete ${journal}, then rerun \`genie uninstall\``,
+      },
+    ]);
+    expect(existsSync(join(genieHome, 'plugins', 'genie', 'payload.txt'))).toBe(true);
+
+    // The way out the message names.
+    rmSync(journal);
+    expect(performFreshUninstallPlan(genieHome, false).result.failures).toEqual([]);
+    expect(readdirSync(genieHome)).toEqual(['worktrees']);
+  });
+
+  test('a symlinked worktrees entry is kept, so the way to the work is not lost', async () => {
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, worktrees);
+
+    await uninstall();
+
+    expect(lstatSync(worktrees).isSymbolicLink()).toBe(true);
+    expect(printed(preservedWorktreesDetail(worktrees))).toBe(true);
+  });
+
+  test('an empty worktrees folder is removed with the home and nothing is said about it', async () => {
+    mkdirSync(worktrees);
+
+    await uninstall();
+
+    expect(process.exitCode).toBe(0);
+    expect(existsSync(genieHome)).toBe(false);
+    expect(printed('worktrees')).toBe(false);
+  });
+});
+
+test('uninstall --help says what README.md says it removes', () => {
+  const repoRoot = join(import.meta.dir, '..', '..');
+  const row = readFileSync(join(repoRoot, 'README.md'), 'utf8').match(/^\| `genie uninstall` \| (.+) \|$/m)?.[1];
+  const home = mkdtempSync(join(tmpdir(), 'genie-uninstall-help-'));
+  try {
+    const run = Bun.spawnSync([process.execPath, join(repoRoot, 'src', 'genie.ts'), 'uninstall', '--help'], {
+      env: { ...process.env, HOME: home, GENIE_HOME: join(home, '.genie') },
+      stdout: 'pipe',
+    });
+    // Help text is wrapped to the terminal and carries no Markdown.
+    expect(run.stdout.toString().replace(/\s+/g, ' ')).toContain((row as string).replaceAll('`', ''));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

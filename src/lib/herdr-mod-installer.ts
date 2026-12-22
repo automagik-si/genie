@@ -100,10 +100,10 @@ import {
 } from './skills-installer.js';
 
 /** The mod's folder name inside Herdr's `mods/`. */
-const MOD_NAME = 'genie-herdr';
+export const MOD_NAME = 'genie-herdr';
 
 /** Files Herdr generates in a mod folder; genie never delivers or touches them. */
-const HERDR_OWNED_FILES: ReadonlySet<string> = new Set(['gpui-kit.d.ts', 'jsconfig.json']);
+export const HERDR_OWNED_FILES: ReadonlySet<string> = new Set(['gpui-kit.d.ts', 'jsconfig.json']);
 
 /** The type declarations the Herdr app writes into its home each time it starts. */
 const APP_WRITTEN_FILE = 'herdr.d.ts';
@@ -307,7 +307,7 @@ type ChainResult = { status: 'ok'; path: string } | { status: 'absent' | 'redire
  * at a time, so nothing is created through a redirect). `absent` and
  * `redirected` name the first offending path.
  */
-function physicalChain(base: string, segments: readonly string[], create: boolean): ChainResult {
+export function physicalChain(base: string, segments: readonly string[], create: boolean): ChainResult {
   let current = base;
   for (const segment of segments) {
     current = join(current, segment);
@@ -325,7 +325,7 @@ function physicalChain(base: string, segments: readonly string[], create: boolea
 }
 
 /** The directory segments of a relative POSIX file path (`a/b/c.svg` → `a`, `b`). */
-function parentSegments(path: string): string[] {
+export function parentSegments(path: string): string[] {
   return path.split('/').slice(0, -1);
 }
 
@@ -622,7 +622,7 @@ function readDeliveredMod(root: string): Map<string, string> {
 type OnDisk = { kind: 'absent' } | { kind: 'file'; digest: string } | { kind: 'other' };
 
 /** Fail-closed: anything that is not a physical regular file is `other`. */
-function inspectOnDisk(path: string): OnDisk {
+export function inspectOnDisk(path: string): OnDisk {
   let stat: ReturnType<typeof lstatSync>;
   try {
     stat = lstatSync(path);

@@ -228,7 +228,9 @@ program
 
 program
   .command('uninstall')
-  .description('Remove Genie CLI, plugins, marker-owned agents, and hooks')
+  .description(
+    'Remove the Genie CLI, its ~/.genie home (backups and a non-empty worktrees/ folder kept), its client plugin registrations and the skills, workflows and Herdr mod files it recorded',
+  )
   .option('--remove-marketplace', 'Also remove the shared Automagik marketplace registrations')
   .action(uninstallCommand);
 
