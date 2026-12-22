@@ -168,9 +168,7 @@ jobs:
           path: dist
 
       - name: Install cosign for effective-subject verification
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        with:
-          cosign-release: 'v2.4.1'
+        run: bash scripts/install-cosign.sh
 
       - name: Install slsa-verifier for effective-subject verification
         uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
@@ -501,9 +499,7 @@ jobs:
           ls -la
 
       - name: Install cosign for published-asset reuse verification
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        with:
-          cosign-release: 'v2.4.1'
+        run: bash scripts/install-cosign.sh
 
       - name: Install slsa-verifier for published-asset reuse verification
         uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
@@ -757,9 +753,7 @@ jobs:
           path: ${{ runner.temp }}/candidate-manifests
 
       - name: Install cosign for final remote verification
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-        with:
-          cosign-release: 'v2.4.1'
+        run: bash scripts/install-cosign.sh
 
       - name: Install slsa-verifier for final remote verification
         uses: slsa-framework/slsa-verifier/actions/installer@ea584f4502babc6f60d9bc799dbbb13c1caa9ee6 # v2.7.1
