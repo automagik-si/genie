@@ -186,7 +186,12 @@ describe("genie-F2: CLI config validation and settings wiring", () => {
     }
   });
 
-  it("wires budget.max_cost from settings.json into mikro batch", async () => {
+  // One paid turn costs $0.06: 10000 input at $5 and 1000 output at $10 per million.
+  async function batchFixture(
+    reply: string,
+    yamlExtra: string[],
+    run: (f: { dir: string; qFile: string; env: NodeJS.ProcessEnv; requests: () => number }) => Promise<void>
+  ) {
     const dir = await mkdtemp(join(tmpdir(), "mikro-f2-batch-"));
     let requests = 0;
     const server = createServer(async (req, res) => {
@@ -200,7 +205,7 @@ describe("genie-F2: CLI config validation and settings wiring", () => {
           id: `f2-${requests}`,
           object: "chat.completion.chunk",
           model: "control",
-          choices: [{ index: 0, delta: { role: "assistant", content: 'FINAL("done")' }, finish_reason: "stop" }],
+          choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: "stop" }],
           usage: { prompt_tokens: 10000, completion_tokens: 1000, total_tokens: 11000 },
         })}\n\ndata: [DONE]\n\n`
       );
@@ -225,22 +230,78 @@ describe("genie-F2: CLI config validation and settings wiring", () => {
           "        cost:",
           "          input: 5",
           "          output: 10",
+          ...yamlExtra,
         ].join("\n") + "\n"
       );
       const qFile = join(dir, "questions.txt");
-      await writeFile(qFile, "First question\nSecond question\n");
+      await writeFile(qFile, "Q1\nQ2\nQ3\nQ4\nQ5\n");
       const env = { ...process.env, HOME: dir, MIKRO_F2_TEST_KEY: "fixture-key" };
-      const setRes = await runCliAsync(["config", "set", "budget.max_cost", "0.05"], { cwd: dir, env });
-      assert.equal(setRes.code, 0, setRes.stderr);
-
-      const batchRes = await runCliAsync(["batch", qFile], { cwd: dir, env, timeout: 30_000 });
-      assert.equal(batchRes.code, 0, batchRes.stderr);
-      assert.equal(requests, 1, "second question should not run once budget.max_cost is reached");
+      await run({ dir, qFile, env, requests: () => requests });
     } finally {
       server.closeAllConnections();
       await new Promise<void>((resolve, reject) => server.close((e) => (e ? reject(e) : resolve())));
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  const aggregateOf = (stdout: string) =>
+    JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}") as { completed: number; failed: number; total_questions: number };
+
+  const yamlCap = ["budget:", "  max-cost: 0.10"];
+
+  it("keeps a mikro.yaml budget.max-cost per question: every batch question is answered", async () => {
+    await batchFixture('FINAL("done")', yamlCap, async ({ dir, qFile, env, requests }) => {
+      const res = await runCliAsync(["batch", qFile], { cwd: dir, env, timeout: 30_000 });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(requests(), 5);
+      assert.equal(aggregateOf(res.stdout).completed, 5);
+    });
+  });
+
+  it("keeps a stored budget.max_cost per question, not batch-wide", async () => {
+    // No FINAL: each question must stop after its one turn crossed its own cap.
+    await batchFixture("still thinking", [], async ({ dir, qFile, env, requests }) => {
+      const setRes = await runCliAsync(["config", "set", "budget.max_cost", "0.05"], { cwd: dir, env });
+      assert.equal(setRes.code, 0, setRes.stderr);
+      const res = await runCliAsync(["batch", qFile], { cwd: dir, env, timeout: 60_000 });
+      assert.equal(res.code, 1, res.stderr);
+      assert.equal(requests(), 5);
+      assert.equal(aggregateOf(res.stdout).failed, 5);
+    });
+  });
+
+  it("caps the whole batch with --max-cost only", async () => {
+    await batchFixture('FINAL("done")', yamlCap, async ({ dir, qFile, env, requests }) => {
+      const res = await runCliAsync(["batch", qFile, "--max-cost", "0.05"], { cwd: dir, env, timeout: 30_000 });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(requests(), 1);
+    });
+  });
+
+  it("warns about invalid stored settings, ignores them and still answers", async () => {
+    await batchFixture('FINAL("done")', [], async ({ dir, env, requests }) => {
+      await writeFile(
+        join(dir, ".mikro", "settings.json"),
+        JSON.stringify({
+          "budget.max_cost": 0,
+          tools_level: "all",
+          "model.model": "",
+          OPENAI_API_KEY: "sk-fixture-never-print",
+        })
+      );
+      const res = await runCliAsync(["a question"], { cwd: dir, env, timeout: 30_000 });
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(requests(), 1);
+      assert.match(res.stdout, /done/);
+      assert.doesNotMatch(res.stdout, /ignoring/);
+      assert.doesNotMatch(res.stdout + res.stderr, /never-print/);
+      for (const key of ["budget.max_cost", "tools_level", "model.model"]) {
+        const warnings = res.stderr.split("\n").filter((line) => line.includes(`ignoring invalid "${key}"`));
+        assert.equal(warnings.length, 1, res.stderr);
+        assert.ok(warnings[0].includes(join(dir, ".mikro", "settings.json")), warnings[0]);
+        assert.ok(warnings[0].includes(`mikro config delete ${key}`), warnings[0]);
+      }
+    });
   });
 });
 

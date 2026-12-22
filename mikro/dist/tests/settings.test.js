@@ -198,7 +198,8 @@ describe("genie-F2: parseAndValidateSetting & applyGlobalSettings", () => {
         });
         assert.equal(applied.model.provider, "openai");
         assert.equal(applied.model.model, "gpt-4o");
-        assert.equal(applied.model.subCallModel, "canonical-sub");
+        // The hyphen spelling was the only one read before, so it keeps winning.
+        assert.equal(applied.model.subCallModel, "legacy-sub");
         assert.equal(applied.budget.maxCost, 0.05);
         assert.equal(applied.budget.maxTokens, 1000);
         assert.equal(applied.budget.maxDepth, 0);
@@ -222,10 +223,24 @@ describe("genie-F2: parseAndValidateSetting & applyGlobalSettings", () => {
         assert.equal(withCli.budget.maxDepth, 0);
         assert.equal(withCli.toolsLevel, "full");
         assert.equal(withCli.cache.enabled, true);
-        // Invalid persisted settings values fail closed
-        assert.throws(() => applyGlobalSettings(baseConfig, { "budget.max_cost": -1 }));
-        assert.throws(() => applyGlobalSettings(baseConfig, { "budget.max_depth": -1 }));
-        assert.throws(() => applyGlobalSettings(baseConfig, { "tools_level": "mega" }));
+        // The underscore spelling applies when it is the only one stored
+        const canonical = applyGlobalSettings(baseConfig, { "model.sub_call_model": "canonical-sub" });
+        assert.equal(canonical.model.subCallModel, "canonical-sub");
+        // Invalid persisted values are ignored with one warning each; `config set` stays strict
+        const written = [];
+        const write = process.stderr.write;
+        process.stderr.write = ((chunk) => written.push(String(chunk)) > 0);
+        try {
+            for (let run = 0; run < 2; run++) {
+                const kept = applyGlobalSettings(baseConfig, { "budget.max_depth": -1, "cache.retention": "5m" });
+                assert.equal(kept.budget.maxDepth, null);
+                assert.equal(kept.cache.retention, "long");
+            }
+        }
+        finally {
+            process.stderr.write = write;
+        }
+        assert.equal(written.length, 2, written.join(""));
     });
 });
 //# sourceMappingURL=settings.test.js.map
