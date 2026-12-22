@@ -1344,6 +1344,47 @@ describe('prior binary backup retention', () => {
     expect(listed(fixture)).toHaveLength(4);
   });
 
+  /** Archive a second committed journal: `source`'s, under another id, with its live binary edited. */
+  function addJournal(fixture: Fixture, source: string, edit: (incoming: Record<string, string>) => void): void {
+    const history = join(fixture.home, '.install-history');
+    const journal = JSON.parse(readFileSync(join(history, `${source}.committed`, 'journal.json'), 'utf8'));
+    edit(journal.members.find((member: { name: string }) => member.name === 'genie').incoming);
+    const decoy = join(history, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee.committed');
+    mkdirSync(decoy, { mode: 0o700 });
+    writeFileSync(join(decoy, 'journal.json'), `${JSON.stringify(journal)}\n`, { mode: 0o600 });
+  }
+
+  test('two journals that could each have published the displaced binary remove nothing', () => {
+    const fixture = fourInstalls();
+    addJournal(fixture, IDS[2], () => undefined);
+
+    expect(prune(fixture, 3).join(' ')).toContain('kept every prior binary backup');
+    expect(listed(fixture)).toHaveLength(4);
+  });
+
+  test('a journal that differs only by inode is another file, not a second predecessor', () => {
+    const fixture = fourInstalls();
+    addJournal(fixture, IDS[2], (incoming) => {
+      incoming.inode = `${incoming.inode}1`;
+    });
+
+    expect(prune(fixture, 3)).toEqual([]);
+    expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
+  });
+
+  test.each(['symlink', 'directory'])('a %s at a backup name does not take one of the two kept places', (kind) => {
+    const fixture = fourInstalls();
+    const imposter = join(previous(fixture), backupName(IDS[2]));
+    rmSync(imposter);
+    if (kind === 'directory') mkdirSync(imposter);
+    else symlinkSync(join(fixture.root, 'victim'), imposter);
+
+    expect(prune(fixture, 3)).toEqual([]);
+
+    // The two newest REAL backups stay, beside the thing nobody here may touch.
+    expect(listed(fixture)).toEqual([IDS[1], IDS[2], IDS[3]].map(backupName).sort());
+  });
+
   test('a removal failure is a warning and the other old backups still go', () => {
     const fixture = fourInstalls();
     const warnings = prunePriorBinaryBackups({

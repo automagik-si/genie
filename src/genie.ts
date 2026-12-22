@@ -4,7 +4,7 @@
  * genie — Single entrypoint CLI (zero-daemon v5).
  *
  * Surviving surface after the v4 runtime demolition:
- *   Utilities:  setup, doctor, update, install, uninstall, shortcuts
+ *   Utilities:  setup, doctor, update, upgrade, install, uninstall, shortcuts
  *   Lifecycle:  init (scaffold), context (spawn plan)
  *   State:      task, board  (SQLite-backed, .genie/genie.db)
  */
@@ -25,7 +25,7 @@ import {
   shortcutsUninstallCommand,
 } from './genie-commands/shortcuts.js';
 import { uninstallCommand } from './genie-commands/uninstall.js';
-import { updateCommand } from './genie-commands/update.js';
+import { type UpgradeCommandOptions, updateCommand, upgradeCommand } from './genie-commands/update.js';
 import { installWorkspaceCheck } from './lib/interactivity.js';
 import { colorizeFor } from './lib/term-color.js';
 import { printErr, runUnderBrokenPipeGuard, writeErr } from './lib/term-output.js';
@@ -57,7 +57,7 @@ program
       // Preflight/link failures are operator-fixable environment problems
       // (e.g. a group-writable ~/.local/bin); print the remedy, never a stack.
       const name = error instanceof Error ? error.name : '';
-      if (name === 'CanonicalInstallLinkError' || name === 'InstallPromoteCommandError') {
+      if (['CanonicalInstallLinkError', 'InstallPromoteCommandError', 'InstallPromotionError'].includes(name)) {
         printErr(`\u2716 ${(error as Error).message}`);
         process.exitCode = 1;
         return;
@@ -176,6 +176,12 @@ program
       ]),
   )
   .action(updateCommand);
+
+program
+  .command('upgrade')
+  .description('Move this host to Genie 7, the next major version (there is no supported way back)')
+  .option('-y, --yes', 'Upgrade without asking; GENIE_UPDATE_YES does not')
+  .action((options: UpgradeCommandOptions) => upgradeCommand(options));
 
 program
   .command('install')

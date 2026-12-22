@@ -31,6 +31,41 @@ export (`tasks.jsonl`); `state-backups/` stays. Each repository's `.genie/` fold
 is not touched. A recorded skill, workflow or Herdr mod file that no longer matches is preserved, and `~/.genie` then
 stays until you deal with it. Review the command's backup/recovery output before removing any retained files manually.
 
+### Moving to the next major (`genie upgrade`)
+
+`genie update` keeps a host on its own major version. If the channel it reads names a newer major, it says so, installs
+nothing and exits 0; no flag or environment variable changes that.
+
+`genie upgrade` is the one way to Genie 7. It takes the current Genie 7 stable release, whatever your update channel is,
+and verifies and installs it the way `genie update` does. There is no supported way back to v6, so it asks first and the
+default is no. Without a terminal it refuses unless you pass `-y`/`--yes`; `GENIE_UPDATE_YES` does not count. Before
+Genie 7 is released it says so and changes nothing.
+
+### An update interrupted before a reboot
+
+If an update or install is interrupted (power loss, a killed process) and the machine then restarts, releases without
+this fix refuse every later update. This was reproduced on macOS. They print:
+
+```text
+✖ Pending update recovery failed: pending install transaction could not be recovered safely
+```
+
+`genie` itself may be missing (`command not found`), and `genie update` cannot get past this. Run the installer, which
+recovers with the release it downloads:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
+```
+
+If it still refuses, or installs a release without the fix, move the folder `~/.genie/.install-transaction-<id>` out of
+`~/.genie` and run the installer again. Do not delete that folder: it holds what remains of the previous install. With
+`GENIE_HOME` set, look there instead of `~/.genie`.
+
+If it says another Genie lifecycle command is active and none is running, the restart left a lock behind. It expires
+after 10 minutes. If the message persists, remove `.genie-lifecycle-<id>.lock`, which sits beside `~/.genie`.
+
+On the dev channel, put `GENIE_CHANNEL=dev` before `bash` in the command above, or the installer moves you to stable.
+
 ### Repository rename (2026-11)
 
 The repository was renamed from `automagik-dev/genie` to `automagik-si/genie`. GitHub signs each release with a

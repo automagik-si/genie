@@ -234,9 +234,10 @@ describe('every place that names the old manifest location', () => {
     return /^\s*(#|\/\/|\*|\/\*)/.test(line);
   }
 
-  // `.well-known/` followed by anything but the `v2` directory or `security.txt`: a
-  // literal old file, a glob, or an interpolation directly under the old directory.
-  const OLD_LOCATION = /\.well-known\/(?!v2(?![\w.-])|security\.txt)/;
+  // `.well-known/` followed by anything but the `v2` directory, `security.txt` or the
+  // one next-major manifest `genie upgrade` reads: a literal old file, a glob, or an
+  // interpolation directly under the old directory.
+  const OLD_LOCATION = /\.well-known\/(?!v2(?![\w.-])|security\.txt|genie-\$\{UPGRADE_TARGET_MAJOR\}\/latest\.json)/;
 
   test('is a read-only comparison: no step, script or client line writes or reads a manifest there', () => {
     const found: Record<string, string[]> = {};

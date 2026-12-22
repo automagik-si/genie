@@ -21,6 +21,7 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { copyTreeBytes } from './byte-copy.js';
 import {
+  type DeviceRenumbering,
   type NativeNoReplaceDependencies,
   type PhysicalPathIdentity,
   inspectPhysicalPath,
@@ -208,6 +209,8 @@ interface LoadedTransaction {
   root: string;
   journal: InstallPromotionJournal;
   receipts: InstallPromotionReceipt[];
+  /** Set only by recovery, when the volume was renumbered after the journal was written. */
+  renumbering?: DeviceRenumbering;
 }
 
 type MemberState = 'captured' | 'initial' | 'published' | 'published-drifted' | 'quarantined';
@@ -1073,9 +1076,9 @@ function writeExclusiveDurableFile(path: string, contents: string): void {
   fsyncDirectory(dirname(path));
 }
 
-function identityAt(path: string): PhysicalPathIdentity | null {
+function identityAt(path: string, renumbering?: DeviceRenumbering): PhysicalPathIdentity | null {
   try {
-    return inspectPhysicalPath(path);
+    return inspectPhysicalPath(path, renumbering);
   } catch (error) {
     throw new InstallPromotionError(`could not inspect exact transaction object: ${path}`, { cause: error });
   }
@@ -1138,8 +1141,12 @@ function moveExact(
   event: InstallPromotionRenameEvent,
   dependencies: InstallPromotionDependencies,
   transactionPath: string,
+  renumbering?: DeviceRenumbering,
 ): void {
-  const result = renamePathNoClobber(sourcePath, targetPath, expected, renameDependenciesFor(dependencies, event));
+  const result = renamePathNoClobber(sourcePath, targetPath, expected, {
+    ...renameDependenciesFor(dependencies, event),
+    renumbering,
+  });
   if (!result.durable) {
     throw new InstallPromotionError(
       `held transaction parents could not be made durable during ${event.operation}; committed objects were retained`,
@@ -1527,11 +1534,11 @@ function inferReplacementMemberState(
   return null;
 }
 
-function inferMemberState(transaction: LoadedTransaction, member: JournalMember): MemberState {
+function inferMemberState(transaction: LoadedTransaction, member: JournalMember, priorPath?: string): MemberState {
   const paths = memberPaths(transaction, member.name);
-  const incoming = identityAt(paths.incoming);
-  const live = identityAt(paths.live);
-  const prior = identityAt(paths.prior);
+  const incoming = identityAt(paths.incoming, transaction.renumbering);
+  const live = identityAt(paths.live, transaction.renumbering);
+  const prior = identityAt(priorPath ?? paths.prior, transaction.renumbering);
   const state =
     member.prior === null
       ? inferFirstInstallMemberState(incoming, live, prior, member)
@@ -1560,7 +1567,7 @@ function transitionMember(
     targetPath,
     transactionId: transaction.journal.transactionId,
   };
-  moveExact(sourcePath, targetPath, expected, event, dependencies, transaction.root);
+  moveExact(sourcePath, targetPath, expected, event, dependencies, transaction.root, transaction.renumbering);
   if (terminalOutcome(transaction.receipts) === null) {
     writeReceipt(transaction, receiptPhase, member.name, dependencies);
   }
@@ -1633,7 +1640,7 @@ function returnIncoming(
   dependencies: InstallPromotionDependencies,
 ): void {
   const paths = memberPaths(transaction, member.name);
-  const actual = identityAt(paths.live);
+  const actual = identityAt(paths.live, transaction.renumbering);
   if (!sameRootObject(actual, member.incoming)) {
     throw new InstallPromotionError(`cannot quarantine a foreign live ${member.name}`, {
       transactionPath: transaction.root,
@@ -1656,8 +1663,8 @@ function reclaimPriorBinaryBackup(transaction: LoadedTransaction, dependencies: 
   if (member.prior === null) return;
   const priorPath = memberPaths(transaction, 'genie').prior;
   const backupPath = priorBinaryBackupPath(transaction);
-  const prior = identityAt(priorPath);
-  const backup = identityAt(backupPath);
+  const prior = identityAt(priorPath, transaction.renumbering);
+  const backup = identityAt(backupPath, transaction.renumbering);
   if (backup === null) return;
   if (prior !== null || !sameIdentity(backup, member.prior)) {
     throw new InstallPromotionError('prior Genie binary cannot be reclaimed exactly for rollback', {
@@ -1677,6 +1684,7 @@ function reclaimPriorBinaryBackup(transaction: LoadedTransaction, dependencies: 
     },
     dependencies,
     transaction.root,
+    transaction.renumbering,
   );
 }
 
@@ -1722,8 +1730,8 @@ function rollbackTransaction(transaction: LoadedTransaction, dependencies: Insta
     const member = memberRecord(transaction.journal, name);
     if (
       member.prior !== null &&
-      identityAt(memberPaths(transaction, name).live) === null &&
-      sameIdentity(identityAt(memberPaths(transaction, name).prior), member.prior)
+      identityAt(memberPaths(transaction, name).live, transaction.renumbering) === null &&
+      sameIdentity(identityAt(memberPaths(transaction, name).prior, transaction.renumbering), member.prior)
     ) {
       restorePrior(transaction, member, dependencies);
     }
@@ -1844,16 +1852,18 @@ function assertRolledbackTerminalState(transaction: LoadedTransaction): void {
     const paths = memberPaths(transaction, member.name);
     const expectedLive = member.prior;
     if (
-      !sameIdentity(identityAt(paths.incoming), member.incoming) ||
-      (expectedLive === null ? identityAt(paths.live) !== null : !sameIdentity(identityAt(paths.live), expectedLive)) ||
-      identityAt(paths.prior) !== null
+      !sameIdentity(identityAt(paths.incoming, transaction.renumbering), member.incoming) ||
+      (expectedLive === null
+        ? identityAt(paths.live, transaction.renumbering) !== null
+        : !sameIdentity(identityAt(paths.live, transaction.renumbering), expectedLive)) ||
+      identityAt(paths.prior, transaction.renumbering) !== null
     ) {
       throw new InstallPromotionError(`rolled-back transaction did not restore exact member ${member.name}`, {
         transactionPath: transaction.root,
       });
     }
   }
-  if (identityAt(priorBinaryBackupPath(transaction)) !== null) {
+  if (identityAt(priorBinaryBackupPath(transaction), transaction.renumbering) !== null) {
     throw new InstallPromotionError('rolled-back transaction unexpectedly published a prior binary backup');
   }
   assertExactPriorNames(transaction, []);
@@ -2038,23 +2048,71 @@ function assertPromotionRoots(
   return { genieHome, liveRoot, stagingRoot };
 }
 
+/** A recovery refusal names the folder that blocks every later install, and how to get past it. */
+function refusal(problem: string, genieHome: string, transactionPath: string, cause?: unknown): InstallPromotionError {
+  return new InstallPromotionError(
+    `${problem}: ${transactionPath}. Move that folder out of ${genieHome} (do not delete it: it holds what remains of the previous install), then rerun install.sh.`,
+    { transactionPath, cause },
+  );
+}
+
 function pendingTransactionPaths(genieHome: string): string[] {
   const paths: string[] = [];
   for (const name of readdirSync(genieHome).sort()) {
     if (!name.startsWith(TRANSACTION_PREFIX) || name.startsWith(PREPARATION_PREFIX)) continue;
     const id = name.slice(TRANSACTION_PREFIX.length);
     if (!TRANSACTION_ID_PATTERN.test(id)) {
-      throw new InstallPromotionError(`GENIE_HOME contains a malformed pending install transaction: ${name}`);
+      throw refusal('GENIE_HOME contains a malformed pending install transaction', genieHome, join(genieHome, name));
     }
     paths.push(join(genieHome, name));
   }
   return paths;
 }
 
+/**
+ * The renumbering recovery must see through, if any: every identity in the journal records one
+ * device and the transaction folder now sits on another. Otherwise identities are compared as is.
+ */
+function renumberingOf(transaction: LoadedTransaction): DeviceRenumbering | undefined {
+  const devices = new Set(
+    transaction.journal.members.flatMap((member) =>
+      member.prior === null ? [member.incoming.device] : [member.incoming.device, member.prior.device],
+    ),
+  );
+  const [recorded] = devices;
+  const current = lstatSync(transaction.root, { bigint: true }).dev;
+  if (devices.size !== 1 || recorded === undefined || recorded === current.toString()) return undefined;
+  return { recorded, current };
+}
+
+/**
+ * After a renumbering, refuse before anything moves unless every member is exactly in a state the
+ * promotion or its recovery leaves behind.
+ */
+function assertRenumberedMembersExact(transaction: LoadedTransaction): void {
+  for (const member of transaction.journal.members) {
+    // The prior binary may already sit in its published backup; rollback reclaims it from there.
+    const priorPath = memberPaths(transaction, member.name).prior;
+    const backupPath = priorBinaryBackupPath(transaction);
+    const published =
+      member.name === 'genie' &&
+      identityAt(priorPath, transaction.renumbering) === null &&
+      identityAt(backupPath, transaction.renumbering) !== null;
+    const state = inferMemberState(transaction, member, published ? backupPath : undefined);
+    if (state === 'published-drifted' || state === 'quarantined') {
+      throw new InstallPromotionError(`transaction member ${member.name} changed since it was recorded`, {
+        transactionPath: transaction.root,
+      });
+    }
+  }
+}
+
 function recoverOne(
   transaction: LoadedTransaction,
   dependencies: InstallPromotionDependencies,
 ): InstallPromotionReport {
+  transaction.renumbering = renumberingOf(transaction);
+  if (transaction.renumbering !== undefined) assertRenumberedMembersExact(transaction);
   if (transaction.receipts.length === 0) writeReceipt(transaction, 'created', null, dependencies);
   const activeTerminal = terminalOutcome(transaction.receipts) !== null;
   const rollbackAlreadyStarted = transaction.receipts.some((receipt) => receipt.phase === 'rollback-started');
@@ -2102,15 +2160,17 @@ export function recoverPendingInstallPromotions(options: RecoverInstallPromotion
   }
   const reports: InstallPromotionReport[] = [];
   for (const path of pendingTransactionPaths(genieHome)) {
-    const transaction = loadTransaction(path, genieHome);
+    let transaction: LoadedTransaction;
+    try {
+      transaction = loadTransaction(path, genieHome);
+    } catch (error) {
+      throw refusal(errorMessage(error), genieHome, path, error);
+    }
     try {
       reports.push(recoverOne(transaction, dependencies));
     } catch (error) {
       if (error instanceof InstallPromotionInterruptedError) throw error;
-      throw new InstallPromotionError('pending install transaction could not be recovered safely', {
-        transactionPath: transaction.root,
-        cause: error,
-      });
+      throw refusal('pending install transaction could not be recovered safely', genieHome, path, error);
     }
   }
   return reports;
