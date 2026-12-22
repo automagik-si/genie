@@ -1388,6 +1388,8 @@ describe('wish.js review inputs and stop point (#3339)', () => {
     for (const file of FILES) expect(review).toContain(file);
     expect(review).toContain(`git diff ${MERGE_BASE} ${HEAD}`);
     expect(review).not.toContain(`${HEAD}^`);
+    // The reviewer can always check the base it was handed.
+    expect(review).toContain(`git merge-base ${HEAD} origin/dev`);
     expect(result.report).toContain(`Diff file: ${diffPath(HEAD)}`);
   });
 
@@ -1431,6 +1433,7 @@ describe('wish.js review inputs and stop point (#3339)', () => {
     ['none', gateResult()],
     ['a file named for another SHA', gateWithDiff(REPAIRED)],
     ['no base id', { ...gateWithDiff(HEAD), diffBase: '' }],
+    ['a base equal to the head', { ...gateWithDiff(HEAD), diffBase: HEAD }],
     ['a file inside the reviewed tree', { ...gateWithDiff(HEAD), diffFile: `/w/wish-review-${HEAD}.diff` }],
   ] as const) {
     test(`when the gate returns ${name}, the review runs from git diff and says so`, async () => {
@@ -1539,4 +1542,89 @@ describe('wish.js review inputs and stop point (#3339)', () => {
     expect(prompts['review:unchecked-1']).toHaveLength(1);
     expect(result.report).toContain('Repairs: 1 of');
   });
+
+  type Reviewed = {
+    review: { verdict: string; findings: { severity: string; claim: string }[]; denylistHits: unknown[] };
+  };
+  const reviewed = (result: unknown) => (result as Reviewed).review;
+  const HIT = { path: FILES[0], rule: 'auth, secret and permission surfaces' };
+  const finding = (severity: string, claim: string) => ({ severity, criterion: 'c', claim, provenance: 'x:1' });
+
+  for (const [name, hits] of [
+    ['a reviewer-reported denylist hit', [HIT]],
+    ['a hit with no readable field', [{ path: '', rule: '' }]],
+    ['an entry that is not an object', ['auth']],
+    ['a list that is not a list', 'auth'],
+  ] as const) {
+    test(`${name} blocks the first pass: no second pass, no publish`, async () => {
+      const first = { ...unfinished('BLOCKED', [ITEM]), denylistHits: hits };
+      const record = await runWish(canned('pass', { 'review:diff': first, 'review:unchecked-0': reviewResult() }));
+      expect(record.result.state).toBe('blocked');
+      expect(record.prompts['review:unchecked-0']).toBeUndefined();
+      expect(record.prompts['publish:pr']).toBeUndefined();
+      expect(record.result.blockedReason).toContain('denylisted');
+      expect(record.result.report).toContain('Denylist hits');
+    });
+  }
+
+  test('a SHIP that reports a denylist hit is never published, and the hit is named', async () => {
+    const { result, prompts } = await clean(
+      canned('pass', { 'review:diff': { ...reviewResult(), denylistHits: [HIT] } }),
+    );
+    expect(result.state).toBe('blocked');
+    expect(prompts['publish:pr']).toBeUndefined();
+    expect(result.blockedReason).toContain(`${HIT.path} → ${HIT.rule}`);
+    expect(result.report).toContain(`${HIT.path} — ${HIT.rule}`);
+  });
+
+  test('a denylist hit reported by the second pass blocks', async () => {
+    const data = canned('pass', {
+      'review:diff': unfinished('BLOCKED', [ITEM]),
+      'review:unchecked-0': { ...reviewResult(), denylistHits: [HIT] },
+    });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('blocked');
+    expect(prompts['publish:pr']).toBeUndefined();
+    expect(result.blockedReason).toContain(HIT.rule);
+  });
+
+  test('first-pass findings survive a second pass that does not repeat them, once each', async () => {
+    const minor = finding('minor', 'FIRST-PASS-FINDING');
+    const note = finding('note', 'SECOND-PASS-FINDING');
+    const data = canned('pass', {
+      'review:diff': { ...unfinished('BLOCKED', [ITEM]), findings: [minor, note] },
+      'review:unchecked-0': { ...reviewResult(), findings: [note] },
+    });
+    const { result } = await clean(data);
+    expect(result.state).toBe('merge-ready');
+    expect(reviewed(result).findings.map((f) => f.claim)).toEqual(['FIRST-PASS-FINDING', 'SECOND-PASS-FINDING']);
+    expect(result.report).toContain('FIRST-PASS-FINDING');
+  });
+
+  for (const [name, second] of [
+    ['an empty object', {}],
+    ['not an object', 'SHIP'],
+    ['a verdict outside the enum', { ...reviewResult(), verdict: 'OK' }],
+    ['a SHIP with no findings list', { verdict: 'SHIP', diffFiles: [...FILES], unchecked: [] }],
+    ['a FIX-FIRST with nothing to fix', { ...reviewResult(), verdict: 'FIX-FIRST' }],
+  ] as const) {
+    test(`a second pass that answers ${name} ends blocked with no repair round`, async () => {
+      const data = canned('pass', { 'review:diff': unfinished('SHIP', [ITEM]), 'review:unchecked-0': second });
+      const { result, prompts } = await runWish(data);
+      expect(result.state).toBe('blocked');
+      expect(prompts['repair:fix-1']).toBeUndefined();
+      expect(prompts['publish:pr']).toBeUndefined();
+      expect(result.blockedReason).toContain('unchecked');
+    });
+  }
+
+  for (const severity of ['critical', 'high', '']) {
+    test(`a finding of severity "${severity}" counts as blocking: no second pass`, async () => {
+      const first = { ...unfinished('BLOCKED', [ITEM]), findings: [finding(severity, 'broken')] };
+      const record = await runWish(canned('pass', { 'review:diff': first, 'review:unchecked-0': reviewResult() }));
+      expect(record.result.state).toBe('blocked');
+      expect(record.prompts['review:unchecked-0']).toBeUndefined();
+      expect(reviewed(record.result).findings[0]?.severity).toBe('blocking');
+    });
+  }
 });
