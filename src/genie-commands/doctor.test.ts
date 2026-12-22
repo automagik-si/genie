@@ -2304,3 +2304,23 @@ describe('doctor: pre-record genie leftovers', () => {
     expect(check.detail).toContain(`${join(openclaw, 'wizard')} (proven)`);
   });
 });
+
+describe('genie doctor — genie not on PATH', () => {
+  test('suggests the PATH line the installer prints, not `genie setup`, which changes no PATH', () => {
+    const home = mkdtempSync(join(tmpdir(), 'genie-doctor-path-'));
+    try {
+      const result = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'genie.ts'), 'doctor', '--json'], {
+        cwd: home,
+        // `which` lives in /usr/bin; no install puts genie there.
+        env: { ...process.env, HOME: home, GENIE_HOME: join(home, '.genie'), PATH: '/usr/bin:/bin', NO_COLOR: '1' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const report = JSON.parse(result.stdout.toString()) as { checks: { name: string; suggestion?: string }[] };
+      const check = report.checks.find((entry) => entry.name === 'genie on PATH');
+      expect(check?.suggestion).toBe('Open a new shell, or run: export PATH="$HOME/.local/bin:$PATH" && hash -r');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});

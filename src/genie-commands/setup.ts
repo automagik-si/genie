@@ -176,9 +176,7 @@ function printNextSteps(): void {
   printOut();
   printOut('\x1b[1mNext Steps:\x1b[0m');
   printOut();
-  printOut('  Start a session:  \x1b[36mgenie\x1b[0m');
-  printOut('  Watch AI work:    \x1b[36mtmux attach -t genie\x1b[0m');
-  printOut('  Check health:     \x1b[36mgenie doctor\x1b[0m');
+  printOut('  Check health:  \x1b[36mgenie doctor\x1b[0m');
   printOut();
 }
 

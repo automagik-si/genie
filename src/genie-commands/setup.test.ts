@@ -253,6 +253,13 @@ describe('genie setup — settings nothing reads are no longer asked for', () =>
     expect(res.code).toBe(0);
   });
 
+  test('Next Steps names no session, because nothing in genie creates one', () => {
+    const res = genie('setup', '--quick');
+    const next = res.stdout.slice(res.stdout.indexOf('Next Steps:'));
+    expect(next).toContain('genie doctor');
+    expect(next).not.toMatch(/tmux attach|Start a session/);
+  });
+
   test('--reset still restores the defaults', () => {
     writeOldConfig();
     expect(genie('setup', '--reset').code).toBe(0);
