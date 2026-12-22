@@ -435,7 +435,7 @@ fn usage(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     };
     for r in &a.rows {
         // A stale or missing row shows neither; a partial cost is a lower bound and says so.
-        let measured = r.state == MeterRowState::Measured;
+        let measured = matches!(r.state, MeterRowState::Measured | MeterRowState::Zero);
         let tokens = r.tokens.as_ref().filter(|_| measured).map_or("–".to_string(), |t| t.total.to_string());
         let usd = r.cost.as_ref().filter(|_| measured).and_then(|c| {
             let mark = if c.state == MeterCostState::Partial { " (partial)" } else { "" };
