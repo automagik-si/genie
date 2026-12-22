@@ -142,8 +142,8 @@ jobs:
 
           # The board's version is bumped with the board, the genie-dsh convention. A released
           # version is reused only while plugins/dsh-genie-board has not moved since its target
-          # commit: the prepare build embeds the checkout's Genie version, so comparing bytes
-          # would fail after any version bump, and a board change without its own bump would
+          # commit: the bundle also carries files from outside that folder, so comparing bytes
+          # could fail with the board unchanged, and a board change without its own bump would
           # otherwise be re-signed silently.
           if gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             target="$(gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)"
@@ -172,11 +172,18 @@ jobs:
         id: lane
         run: |
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git ls-remote --exit-code --heads "$remote" lane >/dev/null; then
+          # Only exit 2, "no such branch", starts a first lane; any other failure is a lane
+          # that could not be read.
+          status=0
+          git ls-remote --exit-code --heads "$remote" lane >/dev/null || status=$?
+          if [ "$status" -eq 0 ]; then
             git clone -q --depth 1 --branch lane "$remote" lane
             echo "previous=lane" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$status" -eq 2 ]; then
             git init -q -b lane lane
+          else
+            echo "::error ::plugin-lane.lane_unreadable git ls-remote exited ${status}"
+            exit 1
           fi
 
       - name: Sign the lane

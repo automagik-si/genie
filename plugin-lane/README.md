@@ -22,6 +22,10 @@ Automagik one. The shape is Automagik's lane, schemaVersion 1 (automagik-si/auto
   first publish, the next patch on every publish whose tarballs changed, the minor rolled over
   at the 9999 patch ceiling. A re-run of an unchanged lane keeps the published version, and a
   lane whose sequence would not move forward is refused.
+- A lane never takes a consumer back. Against the published lane, publishing is refused when a
+  plugin is gone, its version is older (SemVer precedence), or the same version has other bytes
+  or another DSH range. Only a remote with no `lane` branch starts a first lane; a lane that
+  cannot be read fails the run.
 - `base` is the highest `@automagik/bots-dsh` floor the named plugins declare: the oldest Bot
   team release they run on. genie-dsh does not follow Automagik's 3.N lines; the board declares
   no Bot team peer, so it adds no floor.

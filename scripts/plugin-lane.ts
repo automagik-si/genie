@@ -245,6 +245,57 @@ function entriesKey(plugins: LanePlugin[]): string {
     .join('\n');
 }
 
+/** SemVer 2.0.0: three numbers, an optional prerelease, and build metadata that orders nothing. */
+const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/** SemVer precedence of two identifiers: numbers by value and below words, words by ASCII. */
+function compareIdentifiers(left: string, right: string): number {
+  const [a, b] = [/^\d+$/.test(left), /^\d+$/.test(right)];
+  if (a !== b) return a ? -1 : 1;
+  const [x, y] = a ? [BigInt(left), BigInt(right)] : [left, right];
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
+/** Below zero when `left` precedes `right`. A string that is not a version is refused. */
+function compareVersions(left: string, right: string): number {
+  const [a, b] = [left, right].map((version) => {
+    const match = SEMVER.exec(version);
+    if (!match) throw new Error(`lane: not a version: ${version}`);
+    return { core: match.slice(1, 4), pre: match[4]?.split('.') ?? [] };
+  }) as [{ core: string[]; pre: string[] }, { core: string[]; pre: string[] }];
+  for (let i = 0; i < 3; i++) {
+    const order = compareIdentifiers(a.core[i] as string, b.core[i] as string);
+    if (order) return order;
+  }
+  // A release follows its own prereleases.
+  if (!a.pre.length || !b.pre.length) return b.pre.length - a.pre.length;
+  for (let i = 0; i < Math.min(a.pre.length, b.pre.length); i++) {
+    const order = compareIdentifiers(a.pre[i] as string, b.pre[i] as string);
+    if (order) return order;
+  }
+  return a.pre.length - b.pre.length;
+}
+
+/**
+ * Refuse a lane that would take a consumer back. The lane's own version moves on any change, so
+ * its sequence cannot tell an upgrade from a run of an older checkout: each published plugin must
+ * still be there, no older, and unchanged under an unchanged version.
+ */
+function refuseRollback(published: LanePlugin[], proposed: LanePlugin[]): void {
+  const contents = (plugin: LanePlugin) =>
+    JSON.stringify([plugin.integrity, plugin.sha256, plugin.size, plugin.engines.dsh]);
+  for (const was of published) {
+    const next = proposed.find((plugin) => plugin.name === was.name);
+    if (!next) throw new Error(`lane: this lane drops ${was.name}, which is published`);
+    const order = compareVersions(next.version, was.version);
+    if (order < 0) throw new Error(`lane: ${was.name} ${next.version} is older than the published ${was.version}`);
+    if (order === 0 && contents(next) !== contents(was)) {
+      throw new Error(`lane: ${was.name} ${was.version} is already published with other contents; bump its version`);
+    }
+  }
+}
+
 /** The highest Bot team floor the named plugins declare, so the lane is taken on any app at or past it. */
 function highestBase(bases: string[]): string | undefined {
   const parsed = bases.map((base) => {
@@ -299,6 +350,7 @@ export function manifest(packed: Packed | Packed[], { commit, issuedAt, previous
   planned.sort((left, right) => PLUGINS.indexOf(left.spec) - PLUGINS.indexOf(right.spec));
 
   const entries = planned.map(({ entry }) => entry);
+  if (previous) refuseRollback(previous.plugins, entries);
   const identical = previous ? entriesKey(previous.plugins) === entriesKey(entries) : false;
   const version = planned.length === 1 ? entries[0].version : nextLaneVersion(previous, identical);
   const base =

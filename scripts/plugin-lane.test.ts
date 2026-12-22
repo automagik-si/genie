@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey, generateKeyPairSync } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import {
@@ -207,7 +207,7 @@ describe('plugin lane', () => {
     }
   });
 
-  test('the real board packs self-contained, with its own version and no Bot team base', () => {
+  test('the real board packs self-contained, with its own version and no Bot team base', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'plugin-lane-board-'));
     try {
       const packed = pack(dir, 'genie-dsh-board');
@@ -245,6 +245,10 @@ describe('plugin lane', () => {
       );
       expect(manifest.version).toBe(packed.version);
       expect(manifest.minimumGenieVersion).toBe(pkg.minimumGenieVersion);
+      // The floor the packed Host enforces is the floor its manifest declares.
+      execFileSync('tar', ['-xzf', tarball, '-C', dir]);
+      const host = await import(join(dir, 'package/dist/index.js'));
+      expect(host.minimumGenieVersion).toBe(manifest.minimumGenieVersion);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -290,11 +294,13 @@ describe('plugin lane', () => {
     expect(boardChanged.version).toBe('1.0.1');
     expect(boardChanged.sequence).toBe(sequenceOf('1.0.1'));
 
-    const dshChanged = manifest([{ ...PACKED, version: '0.1.3', file: 'automagik-genie-dsh-0.1.3.tgz' }, BOARD], {
-      commit: COMMIT,
-      issuedAt: ISSUED_AT,
-      previous: boardChanged,
-    });
+    const dshChanged = manifest(
+      [
+        { ...PACKED, version: '0.1.3', file: 'automagik-genie-dsh-0.1.3.tgz' },
+        { ...BOARD, version: '0.1.1', file: 'automagik-genie-dsh-board-0.1.1.tgz' },
+      ],
+      { commit: COMMIT, issuedAt: ISSUED_AT, previous: boardChanged },
+    );
     expect(dshChanged.version).toBe('1.0.2');
     expect(dshChanged.sequence).toBeGreaterThan(boardChanged.sequence);
     expect(dshChanged.plugins[0]?.url).toContain('genie-dsh-v0.1.3');
@@ -323,6 +329,101 @@ describe('plugin lane', () => {
         previous,
       }),
     ).toThrow('would not move forward');
+  });
+
+  /** A lane for `dsh` and `board`, continued from one that published `was` and the same board. */
+  const publishOver = (was: Partial<Packed>, next: Partial<Packed>) => {
+    const previous = manifest([{ ...PACKED, ...was }, BOARD], { commit: COMMIT, issuedAt: ISSUED_AT });
+    return () => manifest([{ ...PACKED, ...next }, BOARD], { commit: COMMIT, issuedAt: ISSUED_AT, previous });
+  };
+
+  test('a plugin older than the published one is refused, prereleases ordered as SemVer orders them', () => {
+    // Each pair is [older, newer]; publishing the older one over the newer is a rollback.
+    for (const [older, newer] of [
+      ['0.1.2', '0.1.3'],
+      ['0.9.0', '0.10.0'],
+      ['0.2.0-rc.1', '0.2.0'],
+      ['0.2.0-rc.9', '0.2.0-rc.10'],
+      ['0.2.0-alpha', '0.2.0-alpha.1'],
+      ['0.2.0-alpha.1', '0.2.0-alpha.beta'],
+      ['0.2.0-9', '0.2.0-rc'],
+      ['0.2.0', '0.2.1-rc.1'],
+    ] as const) {
+      expect(publishOver({ version: newer }, { version: older })).toThrow(
+        `${older} is older than the published ${newer}`,
+      );
+      expect(publishOver({ version: older }, { version: newer, sha256: 'e'.repeat(64) })).not.toThrow();
+    }
+    const previous = manifest([PACKED, { ...BOARD, version: '0.1.1' }], { commit: COMMIT, issuedAt: ISSUED_AT });
+    expect(() => manifest([PACKED, BOARD], { commit: COMMIT, issuedAt: ISSUED_AT, previous })).toThrow(
+      '@automagik/genie-dsh-board 0.1.0 is older than the published 0.1.1',
+    );
+  });
+
+  test('a published version keeps its bytes and its DSH range', () => {
+    for (const change of [
+      { sha256: 'e'.repeat(64) },
+      { integrity: 'sha512-other' },
+      { size: 1 },
+      { dsh: '>=0.1.0' },
+      // Build metadata does not make a new version.
+      { version: '0.1.2+again', sha256: 'e'.repeat(64) },
+    ]) {
+      expect(publishOver({}, change)).toThrow('is already published with other contents');
+    }
+    expect(publishOver({}, {})).not.toThrow();
+  });
+
+  test('a published plugin cannot leave the lane, and a version that cannot be compared is refused', () => {
+    const previous = manifest([PACKED, BOARD], { commit: COMMIT, issuedAt: ISSUED_AT });
+    for (const [left, packed] of [
+      ['@automagik/genie-dsh-board', PACKED],
+      ['@automagik/genie-dsh', BOARD],
+    ] as const) {
+      expect(() =>
+        manifest(packed, { commit: COMMIT, issuedAt: ISSUED_AT, previous: { ...previous, version: '0.0.1' } }),
+      ).toThrow(`this lane drops ${left}`);
+    }
+    for (const version of ['', 'latest', '1.2', '01.2.3']) {
+      expect(publishOver({ version }, {})).toThrow('not a version');
+    }
+  });
+
+  test('the workflow starts a first lane only when the remote says it has none', () => {
+    const steps = laneJob('publish').steps as YamlRecord[];
+    const script = steps.find((step) => step.name === 'Lane branch')?.run as string;
+    const dir = mkdtempSync(join(tmpdir(), 'plugin-lane-branch-'));
+    try {
+      // A git that answers ls-remote with LS_EXIT and records the other commands.
+      writeFileSync(
+        join(dir, 'git'),
+        '#!/bin/sh\nif [ "$1" = ls-remote ]; then exit "$LS_EXIT"; fi\necho "$1" >> calls\n',
+        { mode: 0o755 },
+      );
+      const run = (status: number) => {
+        rmSync(join(dir, 'calls'), { force: true });
+        writeFileSync(join(dir, 'output'), '');
+        const ran = Bun.spawnSync(['bash', '-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env.PATH}`,
+            LS_EXIT: String(status),
+            GITHUB_OUTPUT: join(dir, 'output'),
+            GITHUB_REPOSITORY: 'o/r',
+            GH_TOKEN: 'none',
+          },
+        });
+        const read = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '');
+        return { ok: ran.exitCode === 0, calls: read('calls'), output: read('output') };
+      };
+      expect(run(0)).toEqual({ ok: true, calls: 'clone\n', output: 'previous=lane\n' });
+      // --exit-code's "no such branch": the first publish.
+      expect(run(2)).toEqual({ ok: true, calls: 'init\n', output: '' });
+      // Anything else (network, authentication) is a lane that could not be read.
+      expect(run(128)).toEqual({ ok: false, calls: '', output: '' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test('a previous lane is trusted only once its signature verifies against the lane key', async () => {
