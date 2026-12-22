@@ -14,6 +14,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,6 +32,7 @@ import {
   closeInstallStagingDirectory,
   createInstallStagingDirectory,
   promoteStagedInstall,
+  prunePriorBinaryBackups,
   recoverPendingInstallPromotions,
   removeInstallStagingDirectory,
   verifyAdmittedInstallStagingPayload,
@@ -1195,5 +1197,145 @@ describe('admission leaves the runtime cwd where the caller had it (Bun 1.3 and 
     const out = runAdmissionChild(fixture, 'spawn', 'e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5');
     expect(out.spawn).toBe(0);
     expect(out.cwd).toBe(fixture.cwd);
+  });
+});
+
+describe('prior binary backup retention', () => {
+  // Lexical order of the ids runs AGAINST install order, and so do the binary mtimes: neither a
+  // name sort nor a time sort can pass these tests by accident.
+  const IDS = [
+    '99999999-9999-4999-8999-999999999999',
+    '77777777-7777-4777-8777-777777777777',
+    '55555555-5555-4555-8555-555555555555',
+    '33333333-3333-4333-8333-333333333333',
+    '11111111-1111-4111-8111-111111111111',
+  ] as const;
+  const backupName = (id: string) => `genie-prior-${id}`;
+
+  function install(fixture: Fixture, step: number, deps: Partial<InstallPromotionDependencies> = {}) {
+    const version = `${step + 2}.0.0`;
+    rmSync(fixture.staging, { recursive: true, force: true });
+    mkdirSync(fixture.staging, { mode: 0o700 });
+    writePayload(fixture.staging, version);
+    const older = new Date(Date.UTC(2030 - step, 0, 1));
+    utimesSync(join(fixture.staging, 'genie'), older, older);
+    return promoteStagedInstall({
+      genieHome: fixture.home,
+      stagingRoot: fixture.staging,
+      expectedVersion: version,
+      verifyVersion: () => undefined,
+      dependencies: { ...deps, randomId: () => IDS[step] as string },
+    });
+  }
+
+  const prune = (fixture: Fixture, step: number) =>
+    prunePriorBinaryBackups({ genieHome: fixture.home, transactionId: IDS[step] as string });
+  const previous = (fixture: Fixture) => join(fixture.bin, '.previous');
+  const listed = (fixture: Fixture) => readdirSync(previous(fixture)).sort();
+
+  function fourInstalls(): Fixture {
+    const fixture = makeFixture();
+    for (let step = 0; step < 4; step++) install(fixture, step);
+    return fixture;
+  }
+
+  test('four promotions leave the two newest backups, by install order', () => {
+    const fixture = makeFixture();
+    for (let step = 0; step < 4; step++) {
+      install(fixture, step);
+      expect(prune(fixture, step)).toEqual([]);
+    }
+    expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
+  });
+
+  test('a pile left by earlier releases is cut to two, with capability sidecars of the removed ones', () => {
+    const fixture = fourInstalls();
+    for (const id of IDS.slice(0, 4))
+      writeFileSync(join(previous(fixture), `${backupName(id)}.capabilities.json`), '{}');
+    expect(prune(fixture, 3)).toEqual([]);
+    expect(listed(fixture)).toEqual(
+      [IDS[3], IDS[2]].flatMap((id) => [backupName(id), `${backupName(id)}.capabilities.json`]),
+    );
+  });
+
+  test('foreign names, older naming schemes, symlinks and directories are left alone', () => {
+    const fixture = fourInstalls();
+    const victim = join(fixture.root, 'victim');
+    writeFileSync(victim, 'keep');
+    const link = 'genie-prior-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const directory = 'genie-prior-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const foreign = ['genie-5.0.0', 'genie-prior-manual', `${backupName(IDS[0])}.bak`, 'notes.txt'];
+    for (const name of foreign) writeFileSync(join(previous(fixture), name), name);
+    symlinkSync(victim, join(previous(fixture), link));
+    mkdirSync(join(previous(fixture), directory));
+    symlinkSync(victim, join(previous(fixture), `${backupName(IDS[0])}.capabilities.json`));
+
+    expect(prune(fixture, 3)).toEqual([]);
+
+    expect(listed(fixture)).toEqual(
+      [
+        ...foreign,
+        link,
+        directory,
+        `${backupName(IDS[0])}.capabilities.json`,
+        backupName(IDS[2]),
+        backupName(IDS[3]),
+      ].sort(),
+    );
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+  });
+
+  test('a symlinked .previous directory is never pruned through', () => {
+    const fixture = fourInstalls();
+    const elsewhere = join(fixture.root, 'elsewhere');
+    renameSync(previous(fixture), elsewhere);
+    symlinkSync(elsewhere, previous(fixture));
+
+    expect(prune(fixture, 3).join(' ')).toContain('not a physical directory');
+    expect(readdirSync(elsewhere)).toHaveLength(4);
+  });
+
+  test.each(['publish-prior-binary', 'activate-transaction'] as const)(
+    'removes nothing while a transaction interrupted at %s is pending, nor after its recovery',
+    (operation) => {
+      const fixture = makeFixture();
+      for (let step = 0; step < 3; step++) install(fixture, step);
+      expect(() => install(fixture, 3, { interruptAfterRename: (event) => event.operation === operation })).toThrow(
+        InstallPromotionInterruptedError,
+      );
+      const before = listed(fixture);
+      expect(before.length).toBeGreaterThanOrEqual(3);
+
+      expect(prune(fixture, 3)).toEqual([]);
+      expect(prune(fixture, 2)).toEqual([]);
+      expect(listed(fixture)).toEqual(before);
+
+      const [report] = recoverPendingInstallPromotions({ genieHome: fixture.home, dependencies: dependencies() });
+      expect(report?.outcome).toBe('rolledback');
+      expect(listed(fixture)).toEqual([IDS[0], IDS[1], IDS[2]].map(backupName).sort());
+    },
+  );
+
+  test('an unprovable install order removes nothing and says so', () => {
+    const fixture = fourInstalls();
+    rmSync(join(fixture.home, '.install-history', `${IDS[3]}.committed`, 'journal.json'));
+
+    expect(prune(fixture, 3).join(' ')).toContain('kept every prior binary backup');
+    expect(listed(fixture)).toHaveLength(4);
+  });
+
+  test('a removal failure is a warning and the other old backups still go', () => {
+    const fixture = fourInstalls();
+    const warnings = prunePriorBinaryBackups({
+      genieHome: fixture.home,
+      transactionId: IDS[3],
+      beforeRemove: (path) => {
+        if (path.endsWith(backupName(IDS[1]))) throw new Error('simulated EPERM');
+      },
+    });
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('simulated EPERM');
+    expect(listed(fixture)).toEqual([IDS[3], IDS[2], IDS[1]].map(backupName).sort());
   });
 });

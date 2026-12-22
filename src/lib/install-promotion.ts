@@ -15,6 +15,7 @@ import {
   readSync,
   readdirSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -284,6 +285,10 @@ export class InstallPromotionInterruptedError extends InstallPromotionError {
     super(`install promotion interrupted after ${event.operation}; durable recovery is pending`, { transactionPath });
     this.name = 'InstallPromotionInterruptedError';
   }
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function isNodeError(error: unknown, code: string): boolean {
@@ -2198,4 +2203,120 @@ export function promoteStagedInstall(options: PromoteStagedInstallOptions): Inst
       );
     }
   }
+}
+
+export interface PrunePriorBinaryBackupsOptions {
+  genieHome: string;
+  /** The transaction that just committed; its backup is always kept. */
+  transactionId: string;
+  /** Fault-injection seam, called before each unlink. */
+  beforeRemove?: (path: string) => void;
+}
+
+const PRIOR_BACKUP_PREFIX = 'genie-prior-';
+const RETAINED_PRIOR_BACKUPS = 2;
+
+interface ArchivedBinaryGeneration {
+  id: string;
+  incoming: PhysicalPathIdentity;
+  prior: PhysicalPathIdentity | null;
+}
+
+/** The `genie` member of every readable committed journal. Unreadable entries are simply absent. */
+function archivedBinaryGenerations(genieHome: string): ArchivedBinaryGeneration[] {
+  const historyRoot = join(genieHome, HISTORY_DIRECTORY);
+  const generations: ArchivedBinaryGeneration[] = [];
+  for (const name of readdirSync(historyRoot)) {
+    const [id, outcome] = name.split('.');
+    if (id === undefined || !TRANSACTION_ID_PATTERN.test(id) || outcome !== 'committed') continue;
+    try {
+      const journal = JSON.parse(stableFileBytes(join(historyRoot, name, JOURNAL_FILE)));
+      const binary = (journal.members as Array<Record<string, unknown>>).find((member) => member.name === 'genie');
+      if (binary === undefined) continue;
+      generations.push({
+        id,
+        incoming: parsePhysicalPathIdentity(binary.incoming),
+        prior: binary.prior === null ? null : parsePhysicalPathIdentity(binary.prior),
+      });
+    } catch {
+      // A gap here can only make the walk below keep more, never less.
+    }
+  }
+  return generations;
+}
+
+/**
+ * The backups to keep, newest first, or null when install order cannot be proven. The order comes
+ * from the journals alone: the binary one transaction displaced is the record an earlier one
+ * published. No clock or file time is consulted (a binary's mtime is its release's build time).
+ */
+function newestPriorBackups(genieHome: string, transactionId: string, present: Set<string>): Set<string> | null {
+  const generations = archivedBinaryGenerations(genieHome);
+  const newest = generations.find((generation) => generation.id === transactionId);
+  if (newest === undefined || !present.has(transactionId)) return null;
+  let current: ArchivedBinaryGeneration = newest;
+  const keep = new Set([transactionId]);
+  const visited = new Set([transactionId]);
+  while (keep.size < RETAINED_PRIOR_BACKUPS) {
+    const displaced: PhysicalPathIdentity | null = current.prior;
+    const earlier: ArchivedBinaryGeneration[] = generations.filter((generation) =>
+      physicalPathIdentitiesEqual(generation.incoming, displaced),
+    );
+    const next: ArchivedBinaryGeneration | undefined = earlier[0];
+    if (earlier.length !== 1 || next === undefined || visited.has(next.id)) return null;
+    visited.add(next.id);
+    if (present.has(next.id)) keep.add(next.id);
+    current = next;
+  }
+  return keep;
+}
+
+function unlinkRegularFile(path: string, beforeRemove: PrunePriorBinaryBackupsOptions['beforeRemove']): void {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return;
+  beforeRemove?.(path);
+  unlinkSync(path);
+}
+
+/**
+ * Remove all but the two newest `.previous/genie-prior-<uuid>` backups after a committed promotion.
+ * Recovery reads only the backup named by a pending transaction, so nothing is removed while one
+ * exists. Never throws: the update already succeeded, so every problem is returned as a warning.
+ * The caller holds the lifecycle lease.
+ */
+export function prunePriorBinaryBackups(options: PrunePriorBinaryBackupsOptions): string[] {
+  const warnings: string[] = [];
+  try {
+    const genieHome = resolve(options.genieHome);
+    if (pendingTransactionPaths(genieHome).length > 0) return warnings;
+    const previousRoot = join(genieHome, 'bin', '.previous');
+    const root = lstatSync(previousRoot, { throwIfNoEntry: false });
+    if (root === undefined) return warnings;
+    if (!root.isDirectory()) return [`kept every prior binary backup: ${previousRoot} is not a physical directory`];
+    const present = new Set<string>();
+    for (const entry of readdirSync(previousRoot, { withFileTypes: true })) {
+      const id = entry.name.slice(PRIOR_BACKUP_PREFIX.length);
+      if (entry.isFile() && entry.name.startsWith(PRIOR_BACKUP_PREFIX) && TRANSACTION_ID_PATTERN.test(id)) {
+        present.add(id);
+      }
+    }
+    if (present.size <= RETAINED_PRIOR_BACKUPS) return warnings;
+    const keep = newestPriorBackups(genieHome, options.transactionId, present);
+    if (keep === null) {
+      return [`kept every prior binary backup in ${previousRoot}: the install history does not show which are newest`];
+    }
+    for (const id of present) {
+      if (keep.has(id)) continue;
+      const backup = join(previousRoot, `${PRIOR_BACKUP_PREFIX}${id}`);
+      try {
+        // Sidecar first: if it cannot go, the binary stays and the next update retries both.
+        unlinkRegularFile(`${backup}.capabilities.json`, options.beforeRemove);
+        unlinkRegularFile(backup, options.beforeRemove);
+      } catch (error) {
+        warnings.push(`could not remove the old binary backup ${backup}: ${errorMessage(error)}`);
+      }
+    }
+  } catch (error) {
+    warnings.push(`could not prune old binary backups: ${errorMessage(error)}`);
+  }
+  return warnings;
 }
