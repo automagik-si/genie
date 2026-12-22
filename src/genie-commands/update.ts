@@ -49,7 +49,6 @@ import {
   verifyAdmittedInstallStagingPayload,
   verifyInstallStagingDirectory,
 } from '../lib/install-promotion.js';
-import { inspectPhysicalPath } from '../lib/install-transaction.js';
 import { retireInstallVersionMarker } from '../lib/install-version-marker.js';
 import {
   LIFECYCLE_LEASE_OWNER_ENV,
@@ -352,7 +351,7 @@ export function decideDowngrade(args: {
 //      cross-checked by `gh attestation verify` when a usable gh is present
 //   5. extract and atomically swap the binary at ~/.genie/bin/genie
 //
-// Old binary moves to ~/.genie/bin/.previous/genie-<old-version> for rollback.
+// Old binary moves to ~/.genie/bin/.previous/genie-prior-<transaction id>; the two newest are kept.
 // ============================================================================
 
 /** Channel identifier resolved from CLI flags / config. Matches the
@@ -1094,13 +1093,6 @@ function readPrivatePhysicalFile(path: string): Buffer {
   }
 }
 
-function assertOwnedPhysicalDirectory(path: string, label: string): void {
-  const identity = inspectPhysicalPath(path);
-  if (identity?.kind !== 'directory') throw new Error(`${label} is not a physical directory: ${path}`);
-  const currentUid = typeof process.getuid === 'function' ? String(process.getuid()) : identity.uid;
-  if (identity.uid !== currentUid) throw new Error(`${label} has another owner: ${path}`);
-}
-
 /**
  * Decide whether the post-update "PATH `genie` is NOT the binary that was
  * just updated" advisory should be emitted.
@@ -1145,20 +1137,6 @@ export function shouldEmitPathDivergenceWarning(input: PathDivergenceInput): boo
   if (input.live === input.canonical) return false;
   if (input.live === input.canonicalReal) return false;
   return true;
-}
-
-/** Read-only compatibility surface. Legacy backups contain only `genie`, not
- * the exact sibling VERSION generation, so they cannot authorize mutation. */
-export function rollbackBinaryAt(
-  genieBin: string,
-  _currentVersion = normalizeVersion(VERSION),
-): { restored: string; from: string } {
-  assertOwnedPhysicalDirectory(genieBin, 'rollback binary root');
-  const previousDir = join(genieBin, '.previous');
-  if (existsSync(previousDir)) assertOwnedPhysicalDirectory(previousDir, 'rollback backup root');
-  throw new Error(
-    'Automatic rollback is disabled: legacy .previous entries do not authenticate an exact genie+VERSION generation. Reinstall the desired signed version explicitly.',
-  );
 }
 
 // ============================================================================
@@ -1827,9 +1805,7 @@ export interface UpdateCommandOptions {
    *  pre-contract binary must reject this argv flag before doing any work. */
   postDeliveryConverge?: boolean;
   /** Hidden read-only capability probe. Emits exactly one schema-valid JSON
-   *  object describing this binary's activation-protocol floor and exits 0. A
-   *  pre-contract binary rejects the unknown argv flag at commander parse time,
-   *  which is how a rollback distinguishes a protocol-1+ backup. */
+   *  object describing this binary (version, digest, protocol) and exits 0. */
   printUpdateCapabilities?: boolean;
   /** Companion `--json` flag for `--print-update-capabilities`; the probe output
    *  is always JSON, so this only pins the contract explicit. */
@@ -2553,9 +2529,7 @@ export async function updateCommand(
 ): Promise<void> {
   // The read-only capability probe is answered before mode resolution and any
   // mutation: it self-hashes this binary, prints exactly one JSON object, and
-  // exits 0. A pre-contract binary never reaches here — it rejects the unknown
-  // `--print-update-capabilities` flag at commander parse, which is precisely
-  // the signal the rollback capability floor relies on.
+  // exits 0.
   if (await dispatchNonNormalUpdateMode(options)) return;
 
   printOut();
@@ -3112,7 +3086,7 @@ interface PendingAuxiliaryFingerprint {
 export interface PendingDeliveryRecord {
   schemaVersion: 2 | 3 | 4;
   version: string;
-  /** Version of the live binary whose same-version backups recovery may prune. */
+  /** Version of the live binary when the record was written. Only validated. */
   previousVersion: string | null;
   extractDir: string;
   tarballPath: string;
