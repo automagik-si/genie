@@ -2572,3 +2572,19 @@ describe('genie uninstall keeps a non-empty worktrees folder', () => {
     expect(printed('worktrees')).toBe(false);
   });
 });
+
+test('uninstall --help says what README.md says it removes', () => {
+  const repoRoot = join(import.meta.dir, '..', '..');
+  const row = readFileSync(join(repoRoot, 'README.md'), 'utf8').match(/^\| `genie uninstall` \| (.+) \|$/m)?.[1];
+  const home = mkdtempSync(join(tmpdir(), 'genie-uninstall-help-'));
+  try {
+    const run = Bun.spawnSync([process.execPath, join(repoRoot, 'src', 'genie.ts'), 'uninstall', '--help'], {
+      env: { ...process.env, HOME: home, GENIE_HOME: join(home, '.genie') },
+      stdout: 'pipe',
+    });
+    // Help text is wrapped to the terminal and carries no Markdown.
+    expect(run.stdout.toString().replace(/\s+/g, ' ')).toContain((row as string).replaceAll('`', ''));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
