@@ -30,7 +30,19 @@ export type NativeNoReplaceRename = (
   target: Buffer,
 ) => number;
 
+/**
+ * A volume that was renumbered since identities were recorded (macOS does this across reboots).
+ * Inspecting with it yields each identity AS RECORDED: `recorded` stands in for `current` in the
+ * device field and in every node the digest hashes, so comparison stays exact, bytes included.
+ */
+export interface DeviceRenumbering {
+  recorded: string;
+  current: bigint;
+}
+
 export interface NativeNoReplaceDependencies {
+  /** Recovery only: compare the rename's source and target as recorded before a renumbering. */
+  renumbering?: DeviceRenumbering;
   platform?: NodeJS.Platform;
   architecture?: NodeJS.Architecture;
   linuxOpener?: (soname: string) => NativeNoReplaceRename | null;
@@ -136,10 +148,24 @@ function statStable(left: BigStat, right: BigStat): boolean {
   );
 }
 
-function updateStatDigest(hash: ReturnType<typeof createHash>, relativePath: string, stat: BigStat): void {
+/** The device to report for a node: its own, or the recorded one for a node on the renumbered volume. */
+function deviceOf(stat: BigStat, renumbering: DeviceRenumbering | undefined): string {
+  if (renumbering === undefined) return stat.dev.toString();
+  if (stat.dev !== renumbering.current) {
+    throw new PhysicalPathIdentityError('transaction path is on another volume than its transaction');
+  }
+  return renumbering.recorded;
+}
+
+function updateStatDigest(
+  hash: ReturnType<typeof createHash>,
+  relativePath: string,
+  stat: BigStat,
+  renumbering: DeviceRenumbering | undefined,
+): void {
   hash.update(`${relativePath}\0${pathKind(stat)}\0`);
   hash.update(
-    `${stat.dev}\0${stat.ino}\0${stat.mode}\0${stat.uid}\0${stat.gid}\0${stat.nlink}\0${stat.size}\0${stat.mtimeNs}\0`,
+    `${deviceOf(stat, renumbering)}\0${stat.ino}\0${stat.mode}\0${stat.uid}\0${stat.gid}\0${stat.nlink}\0${stat.size}\0${stat.mtimeNs}\0`,
   );
 }
 
@@ -169,10 +195,15 @@ function digestPhysicalFile(
   }
 }
 
-function digestPhysicalNode(path: string, relativePath: string, hash: ReturnType<typeof createHash>): BigStat {
+function digestPhysicalNode(
+  path: string,
+  relativePath: string,
+  hash: ReturnType<typeof createHash>,
+  renumbering: DeviceRenumbering | undefined,
+): BigStat {
   const before = lstatBigInt(path);
   const kind = pathKind(before);
-  updateStatDigest(hash, relativePath, before);
+  updateStatDigest(hash, relativePath, before, renumbering);
   if (kind === 'file') {
     digestPhysicalFile(path, relativePath, before, hash);
     return before;
@@ -185,7 +216,7 @@ function digestPhysicalNode(path: string, relativePath: string, hash: ReturnType
     return before;
   }
   const names = readdirSync(path).sort((left, right) => left.localeCompare(right));
-  for (const name of names) digestPhysicalNode(join(path, name), `${relativePath}/${name}`, hash);
+  for (const name of names) digestPhysicalNode(join(path, name), `${relativePath}/${name}`, hash, renumbering);
   const after = lstatBigInt(path);
   if (!statStable(before, after)) throw new PhysicalPathIdentityError(`directory changed while it was read: ${path}`);
   return before;
@@ -196,7 +227,7 @@ function digestPhysicalNode(path: string, relativePath: string, hash: ReturnType
  * no exclusions and include every descendant inode, mode, and byte. A regular
  * file is read through O_NOFOLLOW and one stable descriptor.
  */
-export function inspectPhysicalPath(path: string): PhysicalPathIdentity | null {
+export function inspectPhysicalPath(path: string, renumbering?: DeviceRenumbering): PhysicalPathIdentity | null {
   const absolute = resolve(path);
   let initial: BigStat;
   try {
@@ -206,12 +237,12 @@ export function inspectPhysicalPath(path: string): PhysicalPathIdentity | null {
     throw error;
   }
   const hash = createHash('sha256');
-  const stable = digestPhysicalNode(absolute, '.', hash);
+  const stable = digestPhysicalNode(absolute, '.', hash, renumbering);
   if (!statStable(initial, stable)) throw new PhysicalPathIdentityError(`path changed during inspection: ${absolute}`);
   return {
     schemaVersion: 1,
     kind: pathKind(stable),
-    device: stable.dev.toString(),
+    device: deviceOf(stable, renumbering),
     inode: stable.ino.toString(),
     mode: stable.mode.toString(),
     uid: stable.uid.toString(),
@@ -564,10 +595,10 @@ export function renamePathNoClobber(
     const boundTargetParent = currentHeldDirectoryPath(targetParentFd, targetParent, platform, dependencies);
     const boundSource = join(boundSourceParent, sourceName);
     const boundTarget = join(boundTargetParent, targetName);
-    if (!physicalPathIdentitiesEqual(inspectPhysicalPath(boundSource), expected)) {
+    if (!physicalPathIdentitiesEqual(inspectPhysicalPath(boundSource, dependencies.renumbering), expected)) {
       throw new PhysicalPathIdentityError(`rename source changed before invocation: ${boundSource}`);
     }
-    if (inspectPhysicalPath(boundTarget) !== null) {
+    if (inspectPhysicalPath(boundTarget, dependencies.renumbering) !== null) {
       throw new NoClobberRenameError(`rename target already exists: ${boundTarget}`);
     }
 
@@ -595,7 +626,10 @@ export function renamePathNoClobber(
     const currentSourceParent = currentHeldDirectoryPath(sourceParentFd, sourceParent, platform, dependencies);
     const currentTargetParent = currentHeldDirectoryPath(targetParentFd, targetParent, platform, dependencies);
     const committedTargetPath = join(currentTargetParent, targetName);
-    const targetCommitted = physicalPathIdentitiesEqual(inspectPhysicalPath(committedTargetPath), expected);
+    const targetCommitted = physicalPathIdentitiesEqual(
+      inspectPhysicalPath(committedTargetPath, dependencies.renumbering),
+      expected,
+    );
     if (targetCommitted) {
       return {
         committed: true,
