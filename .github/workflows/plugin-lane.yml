@@ -106,65 +106,6 @@ jobs:
           echo "board=${board}" >> "$GITHUB_OUTPUT"
           echo "board_tag=genie-dsh-board-v${board}" >> "$GITHUB_OUTPUT"
 
-      - name: Tarballs (released once per version)
-        env:
-          DSH: ${{ steps.versions.outputs.dsh }}
-          DSH_TAG: ${{ steps.versions.outputs.dsh_tag }}
-          BOARD: ${{ steps.versions.outputs.board }}
-          BOARD_TAG: ${{ steps.versions.outputs.board_tag }}
-        run: |
-          # The pack job packed these bytes unaided; describe_checked proves the file is the one
-          # its packed JSON declared (integrity and sha256) before it is released.
-          describe_checked() {
-            local json="$1" tarball="$2" described field
-            described="$(bun scripts/plugin-lane.ts describe "$tarball")"
-            for field in integrity sha256; do
-              if [ "$(printf '%s' "$described" | jq -r ".${field}")" != "$(jq -r ".${field}" "$json")" ]; then
-                echo "::error ::plugin-lane.artifact_mismatch ${tarball} does not match ${json} on ${field}"
-                exit 1
-              fi
-            done
-            printf '%s\n' "$described" > "$json"
-          }
-          mkdir -p dist/released
-
-          if gh release view "$DSH_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release download "$DSH_TAG" --repo "$GITHUB_REPOSITORY" \
-              --pattern "automagik-genie-dsh-${DSH}.tgz" --dir dist/released
-            bun scripts/plugin-lane.ts describe "dist/released/automagik-genie-dsh-${DSH}.tgz" > dist/genie-dsh.json
-          else
-            describe_checked dist/genie-dsh.json "dist/automagik-genie-dsh-${DSH}.tgz"
-            gh release create "$DSH_TAG" "dist/automagik-genie-dsh-${DSH}.tgz" \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-              --title "genie-dsh ${DSH}" \
-              --notes "genie-dsh ${DSH} for the Automagik Bot team, served through the plugin lane."
-          fi
-
-          # The board's version is bumped with the board, the genie-dsh convention. A released
-          # version is reused only while plugins/dsh-genie-board has not moved since its target
-          # commit: the bundle also carries files from outside that folder, so comparing bytes
-          # could fail with the board unchanged, and a board change without its own bump would
-          # otherwise be re-signed silently.
-          if gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            target="$(gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)"
-            if ! git diff --quiet "$target" HEAD -- plugins/dsh-genie-board; then
-              echo "::error ::plugin-lane.board_bump_required plugins/dsh-genie-board changed since ${BOARD_TAG} (${target}); bump plugins/dsh-genie-board/package.json version"
-              exit 1
-            fi
-            gh release download "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" \
-              --pattern "automagik-genie-dsh-board-${BOARD}.tgz" --dir dist/released
-            bun scripts/plugin-lane.ts describe "dist/released/automagik-genie-dsh-board-${BOARD}.tgz" > dist/dsh-genie-board.json
-          else
-            describe_checked dist/dsh-genie-board.json "dist/automagik-genie-dsh-board-${BOARD}.tgz"
-            gh release create "$BOARD_TAG" "dist/automagik-genie-dsh-board-${BOARD}.tgz" \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-              --title "genie-dsh-board ${BOARD}" \
-              --notes "The Genie board for DSH Web, served through the plugin lane."
-          fi
-
-          jq -s . dist/genie-dsh.json dist/dsh-genie-board.json > dist/packed.json
-          cat dist/packed.json
-
       # The lane branch first: its lane is the only trusted ordering input, and only once its
       # signature verifies against plugin-lane/keys.json. A branch that lost its lane fails here
       # instead of minting a version that could repeat one a profile already marked bad.
@@ -184,6 +125,78 @@ jobs:
           else
             echo "::error ::plugin-lane.lane_unreadable git ls-remote exited ${status}"
             exit 1
+          fi
+
+      - name: Tarballs (released once per version)
+        env:
+          DSH: ${{ steps.versions.outputs.dsh }}
+          DSH_TAG: ${{ steps.versions.outputs.dsh_tag }}
+          BOARD: ${{ steps.versions.outputs.board }}
+          BOARD_TAG: ${{ steps.versions.outputs.board_tag }}
+          PREVIOUS: ${{ steps.lane.outputs.previous }}
+        run: |
+          # The pack job packed these bytes unaided; describe_checked proves the file is the one
+          # its packed JSON declared (integrity and sha256) before it is released.
+          describe_checked() {
+            local json="$1" tarball="$2" described field
+            described="$(bun scripts/plugin-lane.ts describe "$tarball")"
+            for field in integrity sha256; do
+              if [ "$(printf '%s' "$described" | jq -r ".${field}")" != "$(jq -r ".${field}" "$json")" ]; then
+                echo "::error ::plugin-lane.artifact_mismatch ${tarball} does not match ${json} on ${field}"
+                exit 1
+              fi
+            done
+            printf '%s\n' "$described" > "$json"
+          }
+          mkdir -p dist/released
+          release_dsh='' release_board=''
+
+          if gh release view "$DSH_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release download "$DSH_TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "automagik-genie-dsh-${DSH}.tgz" --dir dist/released
+            bun scripts/plugin-lane.ts describe "dist/released/automagik-genie-dsh-${DSH}.tgz" > dist/genie-dsh.json
+          else
+            describe_checked dist/genie-dsh.json "dist/automagik-genie-dsh-${DSH}.tgz"
+            release_dsh=1
+          fi
+
+          # The board's version is bumped with the board, the genie-dsh convention. A released
+          # version is reused only while plugins/dsh-genie-board has not moved since its target
+          # commit: the bundle also carries files from outside that folder, so comparing bytes
+          # could fail with the board unchanged, and a board change without its own bump would
+          # otherwise be re-signed silently.
+          if gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            target="$(gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)"
+            if ! git diff --quiet "$target" HEAD -- plugins/dsh-genie-board; then
+              echo "::error ::plugin-lane.board_bump_required plugins/dsh-genie-board changed since ${BOARD_TAG} (${target}); bump plugins/dsh-genie-board/package.json version"
+              exit 1
+            fi
+            gh release download "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "automagik-genie-dsh-board-${BOARD}.tgz" --dir dist/released
+            bun scripts/plugin-lane.ts describe "dist/released/automagik-genie-dsh-board-${BOARD}.tgz" > dist/dsh-genie-board.json
+          else
+            describe_checked dist/dsh-genie-board.json "dist/automagik-genie-dsh-board-${BOARD}.tgz"
+            release_board=1
+          fi
+
+          jq -s . dist/genie-dsh.json dist/dsh-genie-board.json > dist/packed.json
+          cat dist/packed.json
+
+          # Releases are immutable, so none is created for a lane that would be refused.
+          args=(dist/packed.json "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+          if [ -n "${PREVIOUS}" ]; then args+=("${PREVIOUS}"); fi
+          bun scripts/plugin-lane.ts manifest "${args[@]}" >/dev/null
+          if [ -n "$release_dsh" ]; then
+            gh release create "$DSH_TAG" "dist/automagik-genie-dsh-${DSH}.tgz" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+              --title "genie-dsh ${DSH}" \
+              --notes "genie-dsh ${DSH} for the Automagik Bot team, served through the plugin lane."
+          fi
+          if [ -n "$release_board" ]; then
+            gh release create "$BOARD_TAG" "dist/automagik-genie-dsh-board-${BOARD}.tgz" \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+              --title "genie-dsh-board ${BOARD}" \
+              --notes "The Genie board for DSH Web, served through the plugin lane."
           fi
 
       - name: Sign the lane

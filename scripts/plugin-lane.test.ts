@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createPublicKey, generateKeyPairSync } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import {
@@ -421,6 +421,58 @@ describe('plugin lane', () => {
       expect(run(2)).toEqual({ ok: true, calls: 'init\n', output: '' });
       // Anything else (network, authentication) is a lane that could not be read.
       expect(run(128)).toEqual({ ok: false, calls: '', output: '' });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('no tarball is released for a lane that would be refused', () => {
+    const steps = laneJob('publish').steps as YamlRecord[];
+    const names = steps.map((step) => step.name);
+    expect(names.indexOf('Lane branch')).toBeLessThan(names.indexOf('Tarballs (released once per version)'));
+    const script = steps.find((step) => step.name === 'Tarballs (released once per version)')?.run as string;
+    const dir = mkdtempSync(join(tmpdir(), 'plugin-lane-release-'));
+    try {
+      // Nothing is released yet; `manifest` answers MANIFEST_EXIT and every gh release create is recorded.
+      writeFileSync(join(dir, 'gh'), '#!/bin/sh\nif [ "$2" = view ]; then exit 1; fi\necho "$2 $3" >> calls\n', {
+        mode: 0o755,
+      });
+      writeFileSync(
+        join(dir, 'bun'),
+        '#!/bin/sh\nif [ "$2" = manifest ]; then echo "$6" > previous; exit "$MANIFEST_EXIT"; fi\ncat packed\n',
+        { mode: 0o755 },
+      );
+      writeFileSync(join(dir, 'packed'), '{"integrity":"sha512-x","sha256":"y"}');
+      const run = (status: number) => {
+        rmSync(join(dir, 'calls'), { force: true });
+        rmSync(join(dir, 'dist'), { recursive: true, force: true });
+        mkdirSync(join(dir, 'dist'));
+        for (const json of ['genie-dsh.json', 'dsh-genie-board.json']) {
+          writeFileSync(join(dir, 'dist', json), readFileSync(join(dir, 'packed')));
+        }
+        const ran = Bun.spawnSync(['bash', '-e', '-c', script], {
+          cwd: dir,
+          env: {
+            PATH: `${dir}:${process.env.PATH}`,
+            MANIFEST_EXIT: String(status),
+            PREVIOUS: 'lane',
+            DSH: '1.0.0',
+            DSH_TAG: 'genie-dsh-v1.0.0',
+            BOARD: '0.1.0',
+            BOARD_TAG: 'genie-dsh-board-v0.1.0',
+            GITHUB_REPOSITORY: 'o/r',
+            GITHUB_SHA: 'a'.repeat(40),
+          },
+        });
+        const read = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '');
+        return { ok: ran.exitCode === 0, calls: read('calls'), previous: read('previous') };
+      };
+      expect(run(1)).toEqual({ ok: false, calls: '', previous: 'lane\n' });
+      expect(run(0)).toEqual({
+        ok: true,
+        calls: 'create genie-dsh-v1.0.0\ncreate genie-dsh-board-v0.1.0\n',
+        previous: 'lane\n',
+      });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
