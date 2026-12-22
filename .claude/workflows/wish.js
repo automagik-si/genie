@@ -1115,7 +1115,7 @@ function diffHandoff(gate, worktree, headSha) {
   const base = text(gate.diffBase).toLowerCase()
   const insideTree = file.startsWith(`${worktree}/`) && !file.startsWith(`${worktree}/.git/`)
   const named = file.startsWith('/') && !/[\n\r]|\/\.\.\//.test(file) && file.endsWith(`/wish-review-${headSha}.diff`)
-  return named && !insideTree && SHA.test(base) ? { file, base } : null
+  return named && !insideTree && SHA.test(base) && base !== headSha ? { file, base } : null
 }
 
 function gatePrompt(job, contract, worktree, branch, headSha, darwinInScope) {
@@ -1187,7 +1187,8 @@ function reviewPrompt(job, contract, headSha, worktree, round, inputs) {
     section('Touched files, as the author stages reported them', files),
     `Score the whole range from the merge-base to ${headSha}, which is what the pull request would deliver, never the last commit alone. A commit later than ${headSha} is not part of what you were asked to score.`,
     section('The only commands you may run', [
-      ...(handoff ? [`reading ${handoff.file}`] : [`git merge-base ${headSha} origin/${job.base} — the base of the range`]),
+      ...(handoff ? [`reading ${handoff.file}`] : []),
+      `git merge-base ${headSha} origin/${job.base} — the base of the range`,
       `git diff ${base} ${headSha} — the range under review`,
       `git log --reverse ${base}..${headSha} and git show <commit> — each commit of that range, in order`,
       `git show ${headSha}:<path> — a file as the reviewed commit holds it`,
@@ -1387,7 +1388,7 @@ function reviewSection(review) {
       ? `Diff file: ${review.diffFile} (base ${review.diffBase})`
       : 'Diff file: none — the gate returned no usable file, so the reviewer read git diff',
     review.secondPass
-      ? `Second pass: over ${review.secondPass.over.length} unchecked item(s) — ${review.secondPass.answered ? 'answered' : 'no answer, the first verdict stands'}`
+      ? `Second pass: over ${review.secondPass.over.length} unchecked item(s) — ${review.secondPass.answered ? 'answered' : 'no usable answer, the first verdict stands'}`
       : '',
     review.unchecked.length ? section('Unchecked (not covered by the review)', review.unchecked) : '',
     job.offload ? offloadLine(review.mikro) : `Offload: ${MIKRO_REVIEW_AGENT} — disabled by caller`,
@@ -1397,7 +1398,7 @@ function reviewSection(review) {
     ),
     section('Blocking', review.blocking.map((b) => `${b.claim} — ${b.provenance} — would close: ${b.whatWouldClose}`)),
     review.denylistHits.length
-      ? section('Denylist hits in the real diff', review.denylistHits.map((h) => `${h.path} — ${h.rule}`))
+      ? section('Denylist hits, matched by the script or reported by the reviewer', review.denylistHits.map((h) => `${h.path} — ${h.rule}`))
       : '',
     review.outsideDeclared.length
       ? section('Paths outside the declared set', review.outsideDeclared)
@@ -1886,6 +1887,21 @@ function normalizeGate(raw, darwinInScope) {
   }
 }
 
+// The denylist's prose entries are the reviewer's judgement, so the hits it reports count beside the
+// script's path matches. Fail closed: a list or an entry that cannot be read is a hit of its own.
+function reportedHits(value) {
+  if (value === undefined) return []
+  if (!Array.isArray(value)) return [{ path: '(unreadable denylistHits)', rule: '(unreadable rule)' }]
+  return value.map((raw) => {
+    const hit = objectOf(raw)
+    return { path: text(hit.path) || '(unreadable path)', rule: text(hit.rule) || '(unreadable rule)' }
+  })
+}
+
+const SEVERITIES = ['blocking', 'major', 'minor', 'note']
+const isBlocking = (finding) => ['blocking', 'major'].includes(finding.severity)
+const uniqueBy = (items, key) => [...new Map(items.map((item) => [key(item), item])).values()]
+
 function normalizeReview(raw) {
   const value = objectOf(raw)
   const reviewPaths = partitionRepoRelative(value.diffFiles, worktree)
@@ -1893,7 +1909,7 @@ function normalizeReview(raw) {
   // The executor's own changed-path evidence is never discarded: a path it reported and the
   // reviewer did not is still in the commit, so both lists feed the denylist and the declared-set checks.
   const union = [...new Set([...changed, ...diffFiles])]
-  const hits = denylistHits(union)
+  const hits = uniqueBy([...denylistHits(union), ...reportedHits(value.denylistHits)], (h) => `${h.path}\n${h.rule}`)
   const outside = union.filter((path) => !contract.files.includes(path)).concat(reviewPaths.outside, changedPaths.outside)
   const declared = text(value.verdict)
   // Fail closed: a missing list is itself unchecked, and so is an entry that cannot be read.
@@ -1902,22 +1918,24 @@ function normalizeReview(raw) {
     : ['the reviewer returned no unchecked list']
   const known = ['SHIP', 'FIX-FIRST', 'BLOCKED'].includes(declared) ? declared : 'FIX-FIRST'
   const verdict = hits.length || outside.length || (known === 'SHIP' && unchecked.length) ? 'BLOCKED' : known
-  const blockers = list(value.blocking).length + list(value.findings).filter((f) => ['blocking', 'major'].includes(text(objectOf(f).severity))).length
+  const findings = list(value.findings).map((raw2) => {
+    const f = objectOf(raw2)
+    return {
+      // A severity outside the enum, or none, is read as blocking.
+      severity: SEVERITIES.includes(text(f.severity)) ? text(f.severity) : 'blocking',
+      criterion: text(f.criterion) || '(no criterion named)',
+      claim: text(f.claim),
+      provenance: text(f.provenance) || '(unverified: no provenance given)',
+    }
+  })
+  const blockers = list(value.blocking).length + findings.filter(isBlocking).length
   return {
     verdict,
     unchecked,
     // Stopped by the budget alone: something is unchecked and nothing else stands against the commit.
     budgetOnly: unchecked.length > 0 && known !== 'FIX-FIRST' && !blockers && !hits.length && !outside.length,
     mikro: job.offload ? offloadOrAbsent(value.mikro, MIKRO_REVIEW_AGENT) : null,
-    findings: list(value.findings).map((raw2) => {
-      const f = objectOf(raw2)
-      return {
-        severity: text(f.severity) || 'note',
-        criterion: text(f.criterion) || '(no criterion named)',
-        claim: text(f.claim),
-        provenance: text(f.provenance) || '(unverified: no provenance given)',
-      }
-    }),
+    findings,
     blocking: list(value.blocking).map((raw2) => {
       const b = objectOf(raw2)
       return { claim: text(b.claim), provenance: text(b.provenance), whatWouldClose: text(b.whatWouldClose) }
@@ -1960,20 +1978,33 @@ if (!gateChoice.command) {
 }
 log(`Gate ran ${gateChoice.command} (${gateChoice.mode}): exit ${gate.exitCode}, ${gate.failCount} fail — ${gate.pass ? 'pass' : 'red'}${gate.darwinTolerated ? ' (darwin-tolerated known failures)' : ''}.`)
 
+// A second answer is used only when it has the shape of a review: a verdict from the enum, both
+// lists, and something to fix when it says FIX-FIRST. Anything else leaves the first BLOCKED standing,
+// so no repair round ever starts from an empty problem list.
+function usableSecondPass(raw) {
+  const value = objectOf(raw)
+  if (!Array.isArray(value.findings) || !Array.isArray(value.diffFiles)) return false
+  if (value.verdict !== 'FIX-FIRST') return ['SHIP', 'BLOCKED'].includes(value.verdict)
+  const review = normalizeReview(value)
+  return review.blocking.length > 0 || review.findings.some(isBlocking)
+}
+
 // A review stopped by its budget alone gets exactly one more pass over what it left unchecked,
-// before BLOCKED is recorded. It reads the same SHA and spends no repair. A pass that answers
-// nothing leaves the first BLOCKED standing.
+// before BLOCKED is recorded. It reads the same SHA and spends no repair. A pass with no usable
+// answer leaves the first BLOCKED standing.
 async function secondPass(first, handoff, round) {
   if (!first.budgetOnly) return first
   const step = await attempt('Review', () =>
     agent(reviewPrompt(job, contract, headSha, worktree, round, { handoff, files: changed, first }), { label: `review:unchecked-${round}`, phase: round ? 'Repair' : 'Review', schema: REVIEW_SCHEMA, model: modelFor('reasoner'), effort: 'high' }),
   )
-  const answered = step.ok && Boolean(step.value)
+  const answered = step.ok && usableSecondPass(step.value)
   if (step.ok && !step.value) notConvened.push(`review:unchecked-${round}`)
   const second = answered ? normalizeReview(step.value) : first
-  log(`Second review pass over ${first.unchecked.length} unchecked item(s): ${answered ? second.verdict : `no answer${step.ok ? '' : ` (${step.reason})`}, BLOCKED stands`}.`)
+  log(`Second review pass over ${first.unchecked.length} unchecked item(s): ${answered ? second.verdict : `no usable answer${step.ok ? '' : ` (${step.reason})`}, BLOCKED stands`}.`)
+  // The script carries the first pass's findings itself: a second answer may not drop one.
+  const findings = uniqueBy([...first.findings, ...second.findings], (f) => JSON.stringify(f))
   const added = [...new Set([...first.criteriaAddedAfterReading, ...second.criteriaAddedAfterReading])]
-  return { ...second, mikro: first.mikro, criteriaAddedAfterReading: added, secondPass: { over: first.unchecked, answered } }
+  return { ...second, findings, mikro: first.mikro, criteriaAddedAfterReading: added, secondPass: { over: first.unchecked, answered } }
 }
 
 // The verdict of one answered review of the current head, with the diff file it was briefed with.
