@@ -208,6 +208,29 @@ describe('install.sh GENIE_VERSION', () => {
   });
 
   test.each([
+    ['5.260915.8', true],
+    ['5.260915.9', false],
+  ])('warns for %s about agent folders it creates: %j', (version, warns) => {
+    const result = main({ GENIE_VERSION: version });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr.includes('every agent it supports')).toBe(warns);
+  });
+
+  test.each([
+    ['6.261018.1', true],
+    ['6.261019.1', false],
+  ])('warns for %s about skill folders genie had left alone: %j', (version, warns) => {
+    mkdirSync(genieHome, { recursive: true });
+    writeFileSync(join(genieHome, 'skills-install.json'), '{"skipped":[{}]}');
+
+    const result = main({ GENIE_VERSION: version });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr.includes('had left alone')).toBe(warns);
+  });
+
+  test.each([
     ['5.260919.1', ['task database', 'herdrMod', 'without GENIE_VERSION']],
     ['5.260920.1', ['herdrMod', 'without GENIE_VERSION']],
     ['6.261104.3', ['without GENIE_VERSION']],
