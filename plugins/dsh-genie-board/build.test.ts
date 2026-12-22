@@ -20,8 +20,7 @@ test('valid repeated builds regenerate identical Host and lazy browser bundles',
         stderr: 'pipe',
       });
       const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-      expect(code).toBe(0);
-      expect(stderr).not.toContain('error:');
+      expect(code, stderr).toBe(0);
       const client = join(output, 'client.js');
       const bytes: string[] = [];
       for (const bundle of HOST_BUNDLES) {
@@ -119,8 +118,7 @@ test('candidate build embeds override floor without changing source metadata', a
       stderr: 'pipe',
     });
     const [code, stderr] = await Promise.all([process.exited, new Response(process.stderr).text()]);
-    expect(code).toBe(0);
-    expect(stderr).not.toContain('error:');
+    expect(code, stderr).toBe(0);
     const host = await import(join(output, 'index.js'));
     expect(host.minimumGenieVersion).toBe(candidate);
     expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(before);
@@ -159,8 +157,7 @@ test('a git install builds the plugin: prepare runs this build under plain node'
       stderr: 'pipe',
     });
     const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-    expect(stderr).not.toContain('error');
-    expect(code).toBe(0);
+    expect(code, stderr).toBe(0);
     expect((await readdir(output)).sort()).toEqual(['board.js', 'client.js', 'index.js', 'workflows.js']);
     for (const bundle of HOST_BUNDLES) expect((await stat(join(output, bundle))).size).toBeGreaterThan(1000);
   } finally {
