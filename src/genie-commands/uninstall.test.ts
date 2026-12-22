@@ -2551,6 +2551,37 @@ describe('genie uninstall keeps a non-empty worktrees folder', () => {
     expect(existsSync(join(tree, 'draft.txt'))).toBe(true);
   });
 
+  test('a pending batch that no longer matches the tree names its journal and the way out', () => {
+    mkdirSync(worktrees);
+    const plan = inspectUninstallPlan(genieHome, false);
+    recordUninstallBatchDecision(genieHome, {
+      genieHomeIdentity: plan.genieHomeIdentity,
+      genieHomeRemovalDigest: plan.genieHomeRemovalDigest,
+      ownedRules: null,
+      removeMarketplace: false,
+      runtimeClients: { codex: false, claude: false },
+      runtimePlugins: { codex: false, claude: false },
+      symlinks: [],
+    });
+    writeFileSync(join(worktrees, 'draft.txt'), 'not committed\n', 'utf8');
+    const journal = uninstallBatchJournalPath(genieHome);
+
+    const outcome = performFreshUninstallPlan(genieHome, false);
+
+    expect(outcome.result.failures).toEqual([
+      {
+        step: 'Removing genie directory',
+        detail: `Genie install tree changed after its authenticated removal commitment; nothing further was removed. This pending uninstall cannot resume: check ${genieHome}, delete ${journal}, then rerun \`genie uninstall\``,
+      },
+    ]);
+    expect(existsSync(join(genieHome, 'plugins', 'genie', 'payload.txt'))).toBe(true);
+
+    // The way out the message names.
+    rmSync(journal);
+    expect(performFreshUninstallPlan(genieHome, false).result.failures).toEqual([]);
+    expect(readdirSync(genieHome)).toEqual(['worktrees']);
+  });
+
   test('a symlinked worktrees entry is kept, so the way to the work is not lost', async () => {
     const elsewhere = join(root, 'elsewhere');
     mkdirSync(elsewhere);

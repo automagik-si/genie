@@ -1905,7 +1905,10 @@ function removeGenieDirPreservingStateBackups(
   options.beforeRemovalSnapshot?.(genieDir);
   const entries = captureGenieRemovalEntries(genieDir, expectedIdentity);
   if (removalSnapshotDigest(entries) !== expectedRemovalDigest) {
-    throw new Error('Genie install tree changed after its authenticated removal commitment; preserved live bytes');
+    // The journal keeps this commitment, so every rerun refuses the same way.
+    throw new Error(
+      `Genie install tree changed after its authenticated removal commitment; nothing further was removed. This pending uninstall cannot resume: check ${genieDir}, delete ${uninstallBatchJournalPath(genieDir)}, then rerun \`genie uninstall\``,
+    );
   }
   if (assertExpectedGenieRoot(genieDir, expectedIdentity) !== 'present') return;
   for (const entry of entries) {

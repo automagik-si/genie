@@ -28,8 +28,10 @@ Run `genie doctor` after installation or update before resuming lifecycle mutati
 in-place rollback is unavailable; follow that guidance, then run `genie doctor`. A failed update or rollback leaves the
 prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
 It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
-Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
-backup/recovery output before removing any retained files manually.
+It deletes the rest of `~/.genie`, including `config.json`, the metrics ledger (`metrics/events.jsonl`) and the task
+export (`tasks.jsonl`); `state-backups/` stays. Each repository's `.genie/` folder, with its wishes and task database,
+is not touched. A recorded skill, workflow or Herdr mod file that no longer matches is preserved, and `~/.genie` then
+stays until you deal with it. Review the command's backup/recovery output before removing any retained files manually.
 
 ### Repository rename (2026-11)
 
