@@ -19,7 +19,7 @@ Use current code and command output. Reuse current attributable results that cov
 
 ## Stop point
 
-Stop once a blocking finding is confirmed and the remaining changed lines have had one pass, and in any case at the budget: 60 tool calls unless the brief sets another. Return what is confirmed plus an `unchecked` list of the criteria, files, and checks not covered; the caller decides on a second pass. An unchecked item that could block rules out SHIP: return BLOCKED, or FIX-FIRST when a blocker is already confirmed. Run a needed check once, in the foreground, with a time bound; one that cannot finish that way goes in `unchecked`. Never sleep or poll, and never background a check: the review can end before its result arrives.
+Stop once a blocking finding is confirmed and the remaining changed lines have had one pass, and in any case at the budget. Implementation, PR, and diff reviews budget 60 tool calls unless the brief sets another; design, plan, and repository-quality reviews have a budget only when the brief sets one. Return what is confirmed plus an `unchecked` list of the criteria, files, and checks not covered. An unchecked item that could block rules out SHIP: return BLOCKED, or FIX-FIRST when a blocker is already confirmed. When a review is BLOCKED only because its budget ran out, the caller sends a second pass over the `unchecked` list or supplies the missing evidence before it records BLOCKED on a wish or a card. Run a needed check once, in the foreground, with a time bound; one that cannot finish that way goes in `unchecked`. Never sleep or poll, and never background a check: the review can end before its result arrives.
 
 ## Blind criteria first
 
