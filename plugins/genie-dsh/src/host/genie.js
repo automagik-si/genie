@@ -26,6 +26,7 @@ import {
   commitOf,
   currentBranch,
   ensureStore,
+  fetchRefusal,
   fetchWishBranch,
   gitProblem,
   gitRunner,
@@ -651,7 +652,13 @@ export function install(rt) {
     const { repo, folder, branch } = entry;
     // A v1 record (granted before v2) names its base commit `base`.
     const baseSha = entry.baseSha ?? entry.base;
+    // `errors` is shown in the team view, so it holds no path; git's own words go to the log.
     const errors = [];
+    const raw = [];
+    const refused = async (name, tip, error) => {
+      errors.push(`${name}: not brought back, ${await fetchRefusal(repo, folder, name, tip, g)}`);
+      raw.push(`${name}: ${error}`);
+    };
     const head = await commitOf(folder, `refs/heads/${branch}`, g, 'wish-head');
     const ahead =
       head === null || typeof baseSha !== 'string' ? null : await aheadOf(folder, baseSha, head, g, 'wish-ahead');
@@ -663,7 +670,6 @@ export function install(rt) {
       // changes the project's branch.
       const before = start === undefined ? await commitOf(repo, `refs/heads/${name}`, g, 'given-before') : undefined;
       const back = await fetchWishBranch(repo, folder, name, g);
-      if (!back.ok) errors.push(`${name}: ${back.error}`);
       let moved;
       let count = null;
       if (start === undefined) moved = (await commitOf(repo, `refs/heads/${name}`, g, 'given-after')) !== before;
@@ -672,15 +678,23 @@ export function install(rt) {
         moved = tip !== null && tip !== start;
       }
       given[name] = { start: start ?? before ?? null, head: tip, ahead: count, moved, fetch: back.code };
+      if (back.ok) continue;
+      given[name].fetchError = back.error;
+      // A branch the wish never changed loses nothing when the project keeps its own.
+      if (start === undefined || tip === null || moved) await refused(name, tip, back.error);
     }
     if (ahead !== null && ahead > 0) {
       const back = await fetchWishBranch(repo, folder, branch, g);
-      if (!back.ok) errors.push(`${branch}: ${back.error}`);
+      if (!back.ok) {
+        evidence.fetchError = back.error;
+        await refused(branch, head, back.error);
+      }
     }
     let state;
     if (head === null || ahead === null) {
       // What the copy holds cannot be read, so nothing is claimed for it.
-      errors.unshift(`${branch} could not be read in ${folder}`);
+      errors.unshift(`${branch} could not be read in the wish's copy`);
+      raw.unshift(`${branch} could not be read in ${folder}`);
       state = outcome === 'done' ? 'failed' : outcome;
     } else if (errors.length > 0) {
       state = outcome === 'done' ? 'failed' : outcome;
@@ -691,7 +705,7 @@ export function install(rt) {
     entry.endedAt = Date.now();
     if (errors.length > 0) {
       entry.error = errors.join('; ');
-      rt.warn?.('genie: wish %s: %s', branch, entry.error);
+      rt.warn?.('genie: wish %s: %s', branch, raw.join('; '));
     } else entry.error = undefined; // JSON drops it
     save();
   }

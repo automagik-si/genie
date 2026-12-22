@@ -111,7 +111,8 @@ function endedOutcome(wish) {
   const state = wish.state ?? wish.status;
   const errorReason = firstLine(wish.error);
   if (state === "failed") {
-    const reason = errorReason || firstLine(wish.summary);
+    const summary = firstLine(wish.summary);
+    const reason = wish.status === "failed" && summary && errorReason ? `${summary.replace(/[.;]$/, "")}; ${errorReason}` : errorReason || summary;
     return { state: "failed", short: "Failed", full: reason ? `Failed: ${reason}` : "Failed" };
   }
   if (wish.state !== void 0) {
