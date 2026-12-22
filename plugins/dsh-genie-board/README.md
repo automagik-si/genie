@@ -183,22 +183,19 @@ structure at zero release cost, while a rename would have to move
 ## Build and install
 
 Requires Bun (checkout builds), a Host-installed Genie CLI, and DSH
-**0.1.2-rc.1 up to, not including, 0.3.0** — top-level `engines.dsh` in
+**0.1.2-rc.1 up to, not including, 0.4.0** — top-level `engines.dsh` in
 `package.json` (where DSH's manifest contract puts it) reads
-`>=0.1.2-rc.1 <0.3.0-0`. The ceiling is the next minor that has not been
+`>=0.1.2-rc.1 <0.4.0-0`. The ceiling is the next minor that has not been
 exercised yet. The floor was exercised with the Host installed at the time and
 has not been re-verified since.
 
-Verified Host: `@deepseek-ai/dsh@0.2.2-rc.2` (npm dist-tag `next`), on
-2026-11-12, both halves. The smoke under *Validation* passed against it, pinned
-with `DSH_BIN`, under Node 22 and Node 24: install, list, restart, health, load,
-create, move, disable-by-id and disable-manager. The built `client.js` mounted
-both panels against `@deepseek-ai/dsh-client-ui-primitives@0.2.2-rc.2`, whose
-318 exports are exactly the primitives table that Host serves (*Validation*, the
-icons step). Every Host API and slot the plugin uses — `workspaceRegistry.list`,
-`webServer.register`, `connection.requestRejection`, `sidebar.panellist`, `main`
-— and the primitives it renders (`Button`, `Tag`, `StateDot`) are declared the
-same in 0.2.2-rc.1 and 0.2.2-rc.2.
+Verified Host: `@deepseek-ai/dsh@0.3.0-rc.4` (npm dist-tags `latest` and `next`),
+on 2026-12-21, both halves, under Node 24. The smoke under *Validation* passed
+against it and against `0.2.2-rc.2`, pinned with `DSH_BIN`: install, list,
+restart, health, the authentication refusals, load, create, move, disable-by-id
+and disable-manager. Both panels also rendered on each in a headless Chrome,
+driven by a throwaway script that is not in this repository: the board showed a
+created card and Workflows listed a catalog entry.
 
 The earlier proof was narrower than it read. On 2026-09-28 the smoke passed
 against `0.2.0-rc.1` and `0.1.7-rc.2`, but the smoke probes Host routes only,
@@ -225,10 +222,9 @@ version on that dsh version, `dsh plugin allow-version`. Hosts before
 0.2.1-alpha.4 do not read the range. `@deepseek-ai/dsh-package-manifest`'s own
 README still says the opposite through 0.2.2-rc.2 ("Current installers and
 loaders do not enforce `dsh.manifestVersion` or `engines.dsh`", README.md:96);
-the code above is what runs. Under that include-prerelease rule `<0.3.0` would
-admit every 0.3.0 prerelease, so the ceiling is spelled `<0.3.0-0`, the same as
-the other two Genie DSH plugins: an untested 0.3.0 Host refuses all three
-together (`plugins/dsh-engines.test.ts`).
+the code above is what runs. Under that include-prerelease rule `<0.4.0` would
+admit every 0.4.0 prerelease, so the ceiling is spelled `<0.4.0-0`. Each Genie
+DSH plugin moves its ceiling on its own (`plugins/dsh-engines.test.ts`).
 
 **Node floor: 22.12.** A git install has no `dist/` (it is not committed), so the
 package builds itself in its `prepare` script, `node build.mjs`, under the host's
@@ -256,7 +252,7 @@ The immutable artifacts are the three Host bundles — `dist/index.js`,
 `dist/board.js`, `dist/workflows.js` — and `dist/client.js`
 (browser). Each is enumerated explicitly in `DSH_PLUGIN_MEMBERS`; the attested
 tarball gaining or losing a member is a reviewed change, never a build detail.
-Source builds use the root checkout version as their compatibility floor.
+Source, git and plugin-lane builds enforce the `minimumGenieVersion` this package declares.
 Release packaging stamps `minimumGenieVersion` and package version together and
 rebuilds the Host with that exact candidate without changing checkout metadata. Startup
 checks strict SemVer using the fixed executable's version; incompatible or invalid
@@ -275,9 +271,14 @@ Browser requests contain only registry IDs, selected board/task IDs and validate
 action fields. They never supply paths, worker identity, executables, environment
 or commands. Positional comment arguments use the standard `--` boundary so
 option-shaped text is literal. All routes first apply DSH connection
-authentication (its signed browser-session cookie), then require a loopback
-address and a loopback Host header, and reject any cross-origin Origin or
-Sec-Fetch-Site. A mutation additionally requires an exact Origin and
+authentication, chosen once at assembly. Below DSH 0.3 that is
+`connection.requestRejection`. DSH 0.3 removed it: every route states
+`auth: 'required'`, so DSH's web server verifies the credential before the
+handler, and the route also requires the live owner Peer it was passed. Who is an
+owner is DSH's decision; on 0.3 that includes a paired device's login. A Host
+offering neither mechanism is refused at assembly. Then the routes require a
+loopback address and a loopback Host header, and reject any cross-origin Origin
+or Sec-Fetch-Site, so a paired device on DSH's public address is still refused. A mutation additionally requires an exact Origin and
 application/json; a read does not, because a same-origin `fetch` sends no Origin
 and older Safari/Firefox and embedded WebViews send no Sec-Fetch-Site either.
 Every route answers exactly once, including when its handler throws: an
@@ -374,26 +375,35 @@ install scripts off (nothing global, nothing under your `DSH_HOME`) and point th
 smoke at it:
 
 ```sh
-npm install --prefix /tmp/dsh-0.2.2-rc.2 --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.2
-DSH_BIN=/tmp/dsh-0.2.2-rc.2/node_modules/.bin/dsh bun scripts/dsh-genie-board-smoke.ts
+npm install --prefix /tmp/dsh-0.3.0-rc.4 --ignore-scripts @deepseek-ai/dsh@0.3.0-rc.4
+DSH_BIN=/tmp/dsh-0.3.0-rc.4/node_modules/.bin/dsh bun scripts/dsh-genie-board-smoke.ts
 ```
 
 The pinned binary's directory also goes first on the children's PATH, so
 anything the Host itself spawns as `dsh` is the same version.
 
 The smoke never loads the browser half, so a Host bump also checks that **the
-icons the client imports exist in the Host's primitives table**. The table is
-one frozen object in the Host's web bundle; print the names the client takes
-from it:
+icons the client imports exist in the Host's primitives**. From DSH 0.3 they are
+the exports of a client module; print the names the client takes from it:
 
 ```sh
+F=/tmp/dsh-0.3.0-rc.4/node_modules/@deepseek-ai/dsh-client-ui-primitives/lib/client.js
+grep -oE 'exports\.(Button|Tag|StateDot|Icon(Refresh|Plus|Search)Outline(Regular|16))=' "$F" \
+  | sed 's/exports\.//; s/=$//' | sort
+```
+
+Below 0.3 they are one frozen object in the Host's web bundle instead. Install
+that Host into its own prefix first:
+
+```sh
+npm install --prefix /tmp/dsh-0.2.2-rc.2 --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.2
 F=$(ls /tmp/dsh-0.2.2-rc.2/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js)
 grep -oE 'Object\.freeze\(Object\.defineProperty\(\{__proto__:null,[^}]*\}' "$F" \
   | grep 'StateDot:' | tr ',{' '\n\n' \
   | grep -xE '(Button|Tag|StateDot|Icon(Refresh|Plus|Search)Outline(Regular|16)):[A-Za-z0-9_$]+' | cut -d: -f1 | sort
 ```
 
-On 0.2.2-rc.2 it prints `Button`, `IconPlusOutlineRegular`,
+On 0.3.0-rc.4 and on 0.2.2-rc.2 they print `Button`, `IconPlusOutlineRegular`,
 `IconRefreshOutlineRegular`, `IconSearchOutlineRegular`, `StateDot` and `Tag`.
 `Button`, `Tag` and `StateDot` must all be there, or the panels cannot render;
 each of `Refresh`, `Plus` and `Search` needs one of its two spellings, or that

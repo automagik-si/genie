@@ -26,6 +26,7 @@ import {
   closeInstallStagingDirectory,
   installPromotionCapability,
   promoteStagedInstall,
+  prunePriorBinaryBackups,
   recoverPendingInstallPromotions,
   removeInstallStagingDirectory,
   verifyAdmittedInstallStagingPayload,
@@ -335,6 +336,10 @@ export function installPromoteCommand(
     });
     promotionComplete = true;
     assertAuthority();
+    // stderr: stdout carries the JSON report.
+    for (const warning of prunePriorBinaryBackups({ genieHome, transactionId: report.transactionId })) {
+      console.error(warning);
+    }
     linkGuard = prepareCanonicalInstallLink({
       trustedHome: userHome,
       linkPath,

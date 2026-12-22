@@ -16,12 +16,15 @@ import type { Registry } from './service';
 
 export interface HostContext {
   workspaceRegistry: Registry;
-  connection: { requestRejection(req: IncomingMessage): 401 | 403 | undefined };
+  /** DSH 0.3 removed `requestRejection`; see `admissionOf`. */
+  connection: { requestRejection?(req: IncomingMessage): 401 | 403 | undefined };
   webServer: {
     register(route: {
       kind: 'exact';
       path: string;
-      handler: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
+      /** DSH 0.3 verifies the credential before the handler; earlier Hosts ignore the key. */
+      auth: 'required';
+      handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void>;
     }): () => void;
   };
   effect(effect: () => () => void, label?: string): void;
@@ -79,6 +82,56 @@ export function requireService<T>(ctx: HostContext, key: keyof HostContext & str
   )
     throw new Error(`@automagik/genie-dsh-board requires the host service "${key}.${method}"`);
   return service as T;
+}
+
+/** Why a request is not authenticated, `undefined` when it is. Never throws. */
+export type Admission = (req: IncomingMessage, peer: unknown) => 401 | 403 | undefined;
+
+/** Exactly the live Peer of the Host's owner; any other shape is not one. */
+function isOwnerPeer(peer: unknown): boolean {
+  if (typeof peer !== 'object' || peer === null) return false;
+  const { principal, signal } = peer as {
+    principal?: { kind?: unknown } | null;
+    signal?: { aborted?: unknown } | null;
+  };
+  return principal?.kind === 'owner' && signal?.aborted === false;
+}
+
+/**
+ * Choose, once at assembly, the check that authenticates every route.
+ *
+ * A Host with `connection.requestRejection` (below DSH 0.3) is asked, and the
+ * Peer argument is never read. DSH 0.3 removed it: its web server verifies the
+ * credential for an `auth: 'required'` route and passes the handler the Peer it
+ * admitted. That Host is recognised by its `connection.authentication` service.
+ * A Host with neither is refused here rather than served a board that answers
+ * 401 to everything.
+ */
+export function admissionOf(ctx: Pick<HostContext, 'connection' | 'get'>): Admission {
+  let check: Admission;
+  if (typeof ctx.connection?.requestRejection === 'function') {
+    check = (req) => {
+      // A method gone by request time throws here, and a throw is 401.
+      const rejection = (ctx.connection as Required<HostContext['connection']>).requestRejection(req);
+      // Only `undefined` accepts.
+      if (rejection === undefined) return undefined;
+      return rejection === 403 ? 403 : 401;
+    };
+  } else {
+    const registry = ctx.get('connection.authentication') as { authenticate?: unknown } | undefined;
+    if (typeof registry?.authenticate !== 'function')
+      throw new Error(
+        '@automagik/genie-dsh-board requires the host service "connection.requestRejection" or "connection.authentication"',
+      );
+    check = (_req, peer) => (isOwnerPeer(peer) ? undefined : 401);
+  }
+  return (req, peer) => {
+    try {
+      return check(req, peer);
+    } catch {
+      return 401;
+    }
+  };
 }
 
 /** The manager service if this Host has one, `undefined` when the manager row is off. */
@@ -211,7 +264,12 @@ export interface RuntimeVerdict {
 }
 
 /** Build the manager service over an already-resolved executable verdict. */
-export function createRuntime(ctx: HostContext, config: ManagerConfig, verdict: RuntimeVerdict): GenieRuntime {
+export function createRuntime(
+  ctx: HostContext,
+  config: ManagerConfig,
+  verdict: RuntimeVerdict,
+  admission: Admission,
+): GenieRuntime {
   const registered = new Map<SubRow, Record<string, unknown>>();
   const socketDeadlineMs = socketDeadlineOf(config);
   return {
@@ -228,10 +286,11 @@ export function createRuntime(ctx: HostContext, config: ManagerConfig, verdict: 
       return ctx.webServer.register({
         kind: 'exact',
         path,
-        handler: async (req, res) => {
+        auth: 'required',
+        handler: async (req, res, peer) => {
           try {
             if (req.method !== method) return json(res, 405, { error: 'Method not allowed' });
-            const rejection = ctx.connection.requestRejection(req);
+            const rejection = admission(req, peer);
             if (rejection) return json(res, rejection, { error: 'DSH browser authentication required' });
             if (!trusted(req)) return json(res, 403, { error: 'Same-origin loopback request required' });
             if (mutation) {

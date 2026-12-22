@@ -1909,13 +1909,13 @@ describe('checkout reassignment briefing + status timeline', () => {
   test('task status renders a Timeline section with authored events', async () => {
     const db = openDb({ cwd: repo });
     const task = createTask(db, { title: 'timelined' });
-    appendTaskEvent(db, task.id, { kind: 'comment', note: 'a note', author: 'felipe', authorKind: 'human' });
+    appendTaskEvent(db, task.id, { kind: 'comment', note: 'a note', author: 'morgan', authorKind: 'human' });
     db.close();
 
     const r = await cli(repo, 'status', task.id);
     expect(r.code).toBe(0);
     expect(r.stdout).toContain('Timeline:');
-    expect(r.stdout).toContain('comment by felipe');
+    expect(r.stdout).toContain('comment by morgan');
     expect(r.stdout).toContain('a note');
   });
 });
@@ -2253,6 +2253,13 @@ describe('genie-rs pass-through (T6)', () => {
     const list = await cliEnv(repo, { GENIE_RS_BIN: stub }, 'v7-list', '--project', repo, '--json');
     expect(list.code).toBe(0);
     expect(echoed(list.stdout)).toEqual(['list', '--project', repo, '--json']);
+  });
+
+  test('export-rebuild hands its tail to genie-rs export --rebuild', async () => {
+    const stub = writeGenieRsStub(join(repo, 'genie-rs-stub'));
+    const r = await cliEnv(repo, { GENIE_RS_BIN: stub }, 'export-rebuild', '--project', repo);
+    expect(r.code).toBe(0);
+    expect(echoed(r.stdout)).toEqual(['export', '--rebuild', '--project', repo]);
   });
 
   test('start and push (group 2) hand their tails to genie-rs start and push with every exit code', async () => {

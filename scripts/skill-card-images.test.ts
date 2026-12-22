@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { copyFileBytes } from '../src/lib/byte-copy.js';
 import {
   CORE_SKILLS,
   SkillCardError,
@@ -372,9 +373,10 @@ describe('writeSkillCards and checkSkillCards', () => {
   test('every shipped skill fits a card (name ≤ 12, title ≤ 24, line splits into two of 34), and docs mode writes them all through the docs link', () => {
     const root = tempRoot();
     mkdirSync(join(root, 'skills', 'draft', 'agents'), { recursive: true });
-    cpSync(
+    copyFileBytes(
       join(root, 'skills', 'wish', 'agents', 'openai.yaml'),
       join(root, 'skills', 'draft', 'agents', 'openai.yaml'),
+      { exclusive: true },
     );
     docsInVendor(root);
     const shipped = readdirSync(join(REPO, 'skills'))

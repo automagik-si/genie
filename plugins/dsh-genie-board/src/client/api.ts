@@ -24,14 +24,20 @@ export interface Health {
   config?: Record<string, Record<string, unknown>>;
 }
 
+/** DSH 0.3 refuses a request in plain text before the plugin sees it, so only a good answer must be JSON. */
+async function readAnswer<T>(response: Response): Promise<T> {
+  if (response.ok) return (await response.json()) as T;
+  const refusal = (await response.json().catch(() => null)) as { error?: string } | null;
+  const fallback = response.status === 401 ? 'Sign in to DSH again' : 'Request failed';
+  throw new Error(refusal?.error ?? `${fallback} (${response.status})`);
+}
+
 async function get<T>(path: string, params: Record<string, string> = {}): Promise<T> {
   const query = new URLSearchParams(params).toString();
   const response = await fetch(`/api/genie-board/${path}${query ? `?${query}` : ''}`, {
     headers: { accept: 'application/json' },
   });
-  const value = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new Error(value.error ?? 'Request failed');
-  return value;
+  return readAnswer<T>(response);
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
@@ -40,9 +46,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(body),
   });
-  const value = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new Error(value.error ?? 'Request failed');
-  return value;
+  return readAnswer<T>(response);
 }
 
 export const api = {

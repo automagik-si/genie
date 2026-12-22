@@ -25,16 +25,14 @@ describe('the v4 workspace gate exempts every verb that must run outside a genie
     // in every repository it is meant for. Removing 'wish' from WORKSPACE_EXEMPT
     // fails here.
     ['wish', 'lint'],
-    // The retired `orca` stub reads no repository state; a host script calling
-    // it from an Orca-managed worktree must reach its retirement notice.
-    ['orca', 'mirror'],
-    // The microagent runtime, for the same reason.
+    // The microagent runtime runs in any repository, for the same reason.
     ['mikro', 'call'],
     // Lifecycle verbs that run before any workspace can exist.
     ['init', undefined],
     ['setup', undefined],
     ['doctor', undefined],
     ['update', undefined],
+    ['upgrade', undefined],
     ['install', undefined],
     ['uninstall', undefined],
     ['shortcuts', undefined],

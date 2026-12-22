@@ -27,7 +27,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { DELIVERY_EVIDENCE_REPOSITORY, type DeliveryEvidenceRepository } from '../../lib/delivery-evidence-verify.js';
 import {
   testCertificateExtension,
@@ -68,7 +68,6 @@ import {
   resolvePlatformId,
   resolveUpdateExecutionMode,
   resumePendingDelivery,
-  rollbackBinaryAt,
   runCommandSilent,
   runFreshBinaryPostDeliveryConvergence,
   runManualUpdateConvergence,
@@ -348,8 +347,12 @@ describe('decideDowngrade', () => {
 
   test('malformed installed and manifest versions are explicit tagged outcomes', () => {
     expect(
-      decideDowngrade({ installedVersion: 'broken', latestVersion: '5.260710.1', explicitChannel: false }),
-    ).toEqual({ kind: 'invalid-version', field: 'installed', value: 'broken' });
+      decideDowngrade({ installedVersion: 'broken', latestVersion: '6.261222.1', explicitChannel: false }),
+    ).toEqual({
+      kind: 'invalid-version',
+      field: 'installed',
+      value: 'broken',
+    });
     expect(
       decideDowngrade({ installedVersion: '5.260710.1', latestVersion: 'broken', explicitChannel: false }),
     ).toEqual({ kind: 'invalid-version', field: 'latest', value: 'broken' });
@@ -1240,6 +1243,46 @@ describe('private external update staging', () => {
       rmSync(namespace, { recursive: true, force: true });
     }
   });
+
+  // #3308: the test above makes the namespace 0777, so a guard narrowed to the other-write bit
+  // (mask 0o002) still passed the whole suite, though #3271's host had a group-writable (775)
+  // temp parent. Each row sets one write bit on one of the two directories the guard checks.
+  // runDelivery calls createPrivateUpdateTempRoot() before it downloads anything, so an empty
+  // base means nothing was staged and nothing could be promoted. The same directory at 0700
+  // must then be accepted, so the refusal comes from that one bit and nothing else.
+  test.each([
+    ['a group-writable (0775) base', 'base', 0o775],
+    ['a world-writable (0757) base', 'base', 0o757],
+    ['a group-writable (0775) namespace parent', 'namespace', 0o775],
+  ] as const)('refuses %s and stages nothing, then accepts it at 0700', (_label, unsafeDir, mode) => {
+    const namespace = mkdtempSync(join(tmpdir(), 'genie-update-temp-mode-'));
+    const base = join(namespace, 'base');
+    mkdirSync(base, { mode: 0o700 });
+    const unsafe = unsafeDir === 'base' ? base : namespace;
+    chmodSync(unsafe, mode);
+    try {
+      // The whole message, not toThrow's substring match: the namespace path is a prefix of the
+      // base path, so a guard that named the base on the namespace check would still match.
+      let refusal: unknown = null;
+      try {
+        createPrivateUpdateTempRoot(base);
+      } catch (error) {
+        refusal = error;
+      }
+      expect(refusal instanceof Error ? refusal.message : refusal).toBe(
+        `update temp parent permits unsafe cross-principal replacement: ${unsafe}`,
+      );
+      expect(readdirSync(base)).toEqual([]);
+
+      chmodSync(unsafe, 0o700);
+      const root = createPrivateUpdateTempRoot(base);
+      expect(readdirSync(base)).toEqual([basename(root)]);
+      expect(statSync(root).mode & 0o777).toBe(0o700);
+    } finally {
+      chmodSync(namespace, 0o700);
+      rmSync(namespace, { recursive: true, force: true });
+    }
+  });
 });
 
 // ============================================================================
@@ -1544,6 +1587,17 @@ describe('downloadAndVerifyTarball (G5)', () => {
     expect(notices).toEqual([]);
   });
 
+  test('a v7-labelled 7.x stable passes the download gate only during an upgrade', async () => {
+    const fixture = buildReleaseFixture({ version: '7.261222.1' });
+    fixture.descriptor.sourceBranch = 'v7';
+    const { runner } = stubGh(tmp, fixture, { success: true, output: '' });
+    const download = (majorUpgrade?: boolean) =>
+      downloadAndVerifyTarball(fixture.manifest, HOST_PLATFORM_ID, tmp, { ...opts(runner), majorUpgrade });
+
+    await expect(download()).rejects.toThrow('delivery evidence sourceBranch is invalid');
+    await expect(download(true)).resolves.toBe(join(tmp, fixture.tarballName));
+  });
+
   test('throws when gh release download fails', async () => {
     const fixture = buildReleaseFixture();
     const runner = async () => ({ success: false, output: 'release not found' });
@@ -1841,33 +1895,6 @@ describe('extractTarball (G5 — corrupt artifact)', () => {
 });
 
 // ============================================================================
-// G5 — Atomic binary swap + rollback.
-// Real fs operations on tmp dir; no mocks. The swap needs same-fs primitives,
-// so tmp dir is on the test runner's filesystem.
-// ============================================================================
-
-describe('rollbackBinary (G5)', () => {
-  test('fails closed without mutating a legacy binary-only backup', () => {
-    const root = mkdtempSync(join(tmpdir(), 'genie-rollback-read-only-'));
-    const bin = join(root, 'bin');
-    const previous = join(bin, '.previous');
-    mkdirSync(previous, { recursive: true });
-    writeFileSync(join(bin, 'genie'), 'LIVE');
-    writeFileSync(join(bin, 'VERSION'), '5.260714.3\n');
-    writeFileSync(join(previous, 'genie-5.260714.2'), 'LEGACY');
-    const before = readdirSync(previous);
-    try {
-      expect(() => rollbackBinaryAt(bin)).toThrow(/exact genie\+VERSION generation/);
-      expect(readFileSync(join(bin, 'genie'), 'utf8')).toBe('LIVE');
-      expect(readFileSync(join(bin, 'VERSION'), 'utf8')).toBe('5.260714.3\n');
-      expect(readdirSync(previous)).toEqual(before);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
-
-// ============================================================================
 // Diagnostics schema lock (G5: bumped 2 → 3).
 // ============================================================================
 
@@ -1886,15 +1913,15 @@ describe('Diagnostics schema (G5)', () => {
   test('diagnostics process snapshot excludes pgserve/autopg noise and keeps Genie serve lines', () => {
     expect(
       isGenieProcessSnapshotLine(
-        '2554274 1 2554274 Ssl 0.0 0.4 00:08:00 /home/genie/.local/bin/genie serve start --daemon',
+        '2554274 1 2554274 Ssl 0.0 0.4 00:08:00 /home/u/.local/bin/genie serve start --daemon',
       ),
     ).toBe(true);
     expect(
       isGenieProcessSnapshotLine(
-        '2588570 171462 2588570 Rsl 1.0 2.8 3-12:34:22 bun /home/genie/.bun/install/global/node_modules/pgserve/bin/postgres-server.js postmaster --port 8432',
+        '2588570 171462 2588570 Rsl 1.0 2.8 3-12:34:22 bun /home/u/.bun/install/global/node_modules/pgserve/bin/postgres-server.js postmaster --port 8432',
       ),
     ).toBe(false);
-    expect(isGenieProcessSnapshotLine('2588570 1 2588570 S postgres -D /home/genie/.genie/data/pgserve')).toBe(false);
+    expect(isGenieProcessSnapshotLine('2588570 1 2588570 S postgres -D /home/u/.genie/data/pgserve')).toBe(false);
   });
 
   test('colour is delegated to the one gate — update.ts keeps no private NO_COLOR copy', () => {
@@ -1974,7 +2001,7 @@ describe('update install-promotion authority', () => {
   test('legacy pending delivery and rollback are production fail-closed', () => {
     const source = readFileSync(join(__dirname, '..', 'update.ts'), 'utf-8');
     expect(source).toContain('legacy pending delivery is retained read-only');
-    expect(source).toContain('Automatic rollback is disabled');
+    expect(source).toContain('Rollback refused: automatic rollback was retired');
     expect(source).not.toContain('atomicBinarySwap(');
   });
 });
@@ -2277,7 +2304,7 @@ describe('ensureCanonicalInstall + resolveLiveBinaryPath (review fix #3)', () =>
 // ============================================================================
 
 describe('shouldEmitPathDivergenceWarning (self-symlink suppression)', () => {
-  const canonical = '/home/genie/.genie/bin/genie';
+  const canonical = '/home/u/.genie/bin/genie';
 
   test('suppresses when live is null (nothing on PATH)', () => {
     expect(

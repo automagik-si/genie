@@ -20,8 +20,10 @@
 # Default flow (gh attestation verify, falls back to cosign verify-blob):
 #   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
 #
-# INSECURE=1 (audit-logged bypass; SHA256 floor only — DO NOT USE in production):
-#   INSECURE=1 curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
+# A chosen release instead of the channel's latest, 5.260901.1 or newer:
+#   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | GENIE_VERSION=X.Y.Z bash
+#
+# Release verification is mandatory; INSECURE bypasses are rejected with exit 4 (see SECURITY.md).
 #
 # Exit codes: 0 ok | 1 generic | 2 unsupported platform | 3 missing prereq | 4 verification failed | 5 download failed
 #
@@ -234,11 +236,6 @@ LIFECYCLE_LOCK_STALE_SECONDS=600
 # Set while extraction is in flight. This is private disposable source input;
 # durable recovery authority lives only in the promoter's internal transaction.
 STAGING_DIR=""
-# The only exit-2 result that means "delivery committed; activation deferred".
-# handoff_to_subcommand streams child stdout while capturing it privately and
-# requires it to be the sole lifecycle result line, byte-exact, before projecting
-# action-required.
-INSTALL_ACTION_REQUIRED_TRAILER='{"schemaVersion":1,"code":"activation-pending","deliveryComplete":true,"retry":false,"nextAction":"retire tasks → genie setup --codex → /hooks → new task"}'
 
 cleanup() {
   local status=$?
@@ -711,11 +708,6 @@ fetch_latest() {
   printf '%s\n' "$payload"
 }
 
-audit_log() {
-  mkdir -p "$GENIE_HOME/audit"
-  printf '%s\n' "$1" >> "$GENIE_HOME/audit/install.jsonl"
-}
-
 # Map a detected platform to the gh release asset infix + archive extension.
 # gh publishes Linux as .tar.gz and macOS ONLY as .zip (there is no macOS
 # tarball), so the extension travels with the slug and bootstrap_gh picks the
@@ -783,9 +775,7 @@ bootstrap_gh() {
 }
 
 # Resolve a gh capable of `gh attestation`. Prefer an attestation-capable system
-# gh (no download); otherwise bootstrap the pinned official gh. INSECURE=1 skips
-# all attestation upstream in download_and_verify, so this is never reached under
-# the bypass — consistent with how cosign is only bootstrapped when verifying.
+# gh (no download); otherwise bootstrap the pinned official gh.
 ensure_gh_verifier() {
   local platform="$1"
   if [[ -n "$GH_BIN" ]]; then
@@ -891,32 +881,76 @@ verify_with_cosign() {
   return 1
 }
 
-emit_insecure_banner() {
-  printf '\033[1;31m'
-  printf '!! ============================================================\n'
-  printf '!! INSECURE=1 — cosign + attestation verification SKIPPED.\n'
-  printf '!! SHA256 logged; signing identity NOT cross-checked.\n'
-  printf '!! Bypass audit-logged to %s/audit/install.jsonl.\n' "$GENIE_HOME"
-  printf '!! ============================================================\n'
-  printf '\033[0m'
+# The oldest release this installer can finish: every earlier one can answer
+# `genie install` with a Codex activation outcome that nothing here handles.
+MIN_CHOSEN_VERSION="5.260901.1"
+# Only `genie upgrade` goes to the next major.
+MAX_CHOSEN_MAJOR=6
+
+# GENIE_VERSION becomes part of a URL and of file names, so it is held to digits
+# and two dots before anything else reads it.
+require_installable_version() {
+  local version="$1" LC_ALL=C
+  local strict_re='^(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,7})\.(0|[1-9][0-9]{0,4})$'
+  [[ "$version" =~ $strict_re ]] ||
+    die "GENIE_VERSION must be X.Y.Z, digits only and no leading v (for example 6.261108.1); got: $(printf '%q' "$version")" 1
+  if version_is_newer "$MIN_CHOSEN_VERSION" "$version"; then
+    die "GENIE_VERSION=${version} is too old for this installer; choose ${MIN_CHOSEN_VERSION} or newer" 1
+  fi
+  if [[ "${version%%.*}" -gt "$MAX_CHOSEN_MAJOR" ]]; then
+    die "GENIE_VERSION=${version} is a newer major version, which this installer does not install; install Genie ${MAX_CHOSEN_MAJOR}, then run: genie upgrade" 1
+  fi
+}
+
+# What an older release cannot read of what a newer one wrote. Nothing is
+# migrated; each line says what the operator loses.
+warn_older_release() {
+  local version="$1" record="$GENIE_HOME/skills-install.json" receipt first
+  if version_is_newer "5.260920.1" "$version"; then
+    warn "v${version} cannot open a task database (.genie/genie.db) that genie 5.260920.1 or newer has used; the database is not changed"
+  fi
+  if version_is_newer "5.260915.9" "$version"; then
+    warn "v${version} installs its skills for every agent it supports, creating their folders and replacing same-named skill folders; a later current release removes the folders genie created"
+  fi
+  if version_is_newer "6.261019.1" "$version" && grep -q '"skipped"[[:space:]]*:' "$record" 2>/dev/null; then
+    warn "v${version} replaces skill folders that a newer genie had left alone; a later release does not put your copy back (find it under ${GENIE_HOME}/state-backups)"
+  fi
+  if version_is_newer "6.261019.2" "$version" && [[ -f "$GENIE_HOME/config.json" ]] &&
+    tr -d '[:space:]' < "$GENIE_HOME/config.json" | grep -q '"excludeAgents":\["'; then
+    warn "v${version} ignores skills.excludeAgents in config.json and installs into the excluded agents too"
+  fi
+  for receipt in workflows:5.260919.1 herdrMod:6.261104.3; do
+    first="${receipt#*:}"
+    receipt="${receipt%:*}"
+    if version_is_newer "$first" "$version" && grep -q "\"${receipt}\"[[:space:]]*:" "$record" 2>/dev/null; then
+      warn "v${version} rewrites skills-install.json without the ${receipt} receipt; those files stay on disk and genie uninstall no longer removes them"
+    fi
+  done
+  # Older binaries read the channel manifests frozen at the repository rename.
+  if version_is_newer "6.261111.2" "$version"; then
+    warn "genie update from v${version} cannot reach current releases; to move forward, run this installer again without GENIE_VERSION"
+  fi
+}
+
+reject_insecure_bypass() {
+  if [[ -n "${INSECURE:-}" && "${INSECURE}" != "0" ]]; then
+    die "INSECURE verification bypass is not supported; release signature verification is mandatory (see SECURITY.md)" 4
+  fi
 }
 
 download_and_verify() {
+  reject_insecure_bypass
   local version="$1" platform="$2" tarball_base="$3"
   local fname="genie-${version}-${platform}.tar.gz"
   local tarball="$TMP_DIR/$fname"
   local bundle="$TMP_DIR/${fname}.bundle"
   local tried_bootstrap=0
   log "downloading ${tarball_base}/${fname}"
-  curl -fsSL -o "$tarball" "${tarball_base}/${fname}" || die "download failed: ${fname}" 5
+  curl -fsSL -o "$tarball" "${tarball_base}/${fname}" || die "download failed: ${fname}${GENIE_VERSION:+ (check that release v${version} exists and has a ${platform} build: https://github.com/${REPO}/releases)}" 5
   curl -fsSL -o "$bundle"  "${tarball_base}/${fname}.bundle" 2>/dev/null || true
   local sha
   sha="$(sha256_file "$tarball")"
-  if [[ "${INSECURE:-0}" == "1" ]]; then
-    emit_insecure_banner >&2
-    audit_log "$(printf '{"ts":"%s","event":"insecure_install","version":"%s","platform":"%s","sha256":"%s","expected_identity":"%s"}' \
-      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$version" "$platform" "$sha" "$EXPECTED_COSIGN_IDENTITY")"
-  elif verify_with_gh_attestation "$tarball" "$platform"; then
+  if verify_with_gh_attestation "$tarball" "$platform"; then
     log "gh attestation: OK (sha256=${sha:0:12}...)"
   elif ensure_cosign_verifier "$platform"; then
     if verify_with_cosign "$tarball" "$bundle"; then
@@ -990,7 +1024,7 @@ extract_and_link() {
     "$STAGING_DIR/genie" __install-promote \
       --staging-root "$STAGING_DIR" \
       --expected-version "$expected_version"; then
-    die "verified staged promoter could not complete the install transaction; retained artifacts are retryable" 1
+    die "verified staged promoter could not complete the install transaction; read the error above" 1
   fi
   STAGING_DIR=""
   log "canonical link: $LOCAL_BIN/genie → $bin/genie"
@@ -1089,20 +1123,6 @@ ensure_path_wired() {
   warn "  open a new shell, or run:  export PATH=\"$LOCAL_BIN:\$PATH\" && hash -r"
 }
 
-# Return success only for a whole-line JSON-object-shaped lifecycle result.
-# Pure Bash matching keeps this classifier inside the authenticated installer:
-# no eval and no parser executable selected from the ambient PATH. Key order,
-# ordinary whitespace, schema generations, and future code values are
-# intentionally irrelevant. A prose line containing a JSON example, or JSON
-# without both lifecycle keys, remains ordinary human output.
-is_lifecycle_result_line() {
-  local line="$1"
-  local object_re='^[[:space:]]*\{.*\}[[:space:]]*$'
-  local schema_key_re='(^|[,{])[[:space:]]*"schemaVersion"[[:space:]]*:'
-  local code_key_re='(^|[,{])[[:space:]]*"code"[[:space:]]*:'
-  [[ "$line" =~ $object_re && "$line" =~ $schema_key_re && "$line" =~ $code_key_re ]]
-}
-
 # Post-install handoff: run the TypeScript-side finishing step on the binary
 # we just linked. The v4 legacy cleanup (stale ~/.claude/rules orchestration
 # file, orphaned automagik/genie/4.* plugin caches) lives there — see
@@ -1118,8 +1138,7 @@ handoff_to_subcommand() {
   log "handing off to: genie install (post-install finishing, channel=${delivery_channel})"
   [[ -n "$LIFECYCLE_LOCK" && -n "$LIFECYCLE_OWNER_RECORD" ]] ||
     die "lifecycle lease was lost before the post-install finisher" 1
-  local finisher_status=0 finisher_path="$PATH" finisher_stdout finisher_line
-  local -a finisher_pipeline_status=()
+  local finisher_path="$PATH"
   if [[ -n "$GH_BIN" ]]; then
     [[ "$GH_BIN" == /* && "${GH_BIN##*/}" == "gh" && -x "$GH_BIN" ]] ||
       die "verified gh became unavailable before the post-install finisher" 1
@@ -1128,16 +1147,9 @@ handoff_to_subcommand() {
     # still owned by this shell and is removed only after the child returns.
     finisher_path="${GH_BIN%/*}:$PATH"
   fi
-  finisher_stdout="$TMP_DIR/finisher-stdout"
-  (umask 077; set -o noclobber; : > "$finisher_stdout") 2>/dev/null ||
-    die "could not create private post-install result capture" 1
-  [[ -f "$finisher_stdout" && ! -L "$finisher_stdout" ]] ||
-    die "post-install result capture is not a physical file" 1
-  # A pipeline is intentional: the builtin-only read/printf leg preserves the
-  # child's live stdout while the private capture provides an exact, post-exit
-  # line-classification record. Disable errexit only across this pipeline so
-  # PIPESTATUS is available for both legs.
-  set +e
+  # The child's stdout stays a pipe, never the caller's terminal. The builtin-only
+  # loop passes it through; under `pipefail` a failed child fails the pipeline.
+  local finisher_line
   GENIE_LIFECYCLE_LEASE_PATH="$LIFECYCLE_LOCK" \
     GENIE_LIFECYCLE_LEASE_OWNER="$LIFECYCLE_OWNER_RECORD" \
     GENIE_INSTALL_DELIVERY_CHANNEL="$delivery_channel" \
@@ -1146,36 +1158,7 @@ handoff_to_subcommand() {
     "$LOCAL_BIN/genie" install "$@" |
     while IFS= read -r finisher_line || [[ -n "$finisher_line" ]]; do
       printf '%s\n' "$finisher_line"
-      printf '%s\n' "$finisher_line" >> "$finisher_stdout"
-    done
-  finisher_pipeline_status=("${PIPESTATUS[@]}")
-  set -e
-  finisher_status="${finisher_pipeline_status[0]:-1}"
-  [[ "${finisher_pipeline_status[1]:-1}" -eq 0 ]] ||
-    die "could not capture post-install result; installation remains incomplete and retryable" 1
-  # Exit 2 from the finisher is delivered-but-action-required (installed
-  # generation N ≠ delivered T): the signed binary/payload is installed, but the
-  # Codex plugin generation was NOT activated. The finisher already printed the
-  # single machine-readable result trailer over inherited stdout. Propagate it as
-  # exit 2 with no all-green footer — never as a failure (die 1). Exit 2 is
-  # disambiguated from busy/incomplete/unsupported-platform exit 2 only when the
-  # byte-exact action-required trailer is the sole lifecycle result line.
-  # Contradictory or duplicate lifecycle trailers remain visible in the stream
-  # but are fatal to this installer invocation.
-  if [[ "$finisher_status" -eq 2 ]]; then
-    local action_required_count=0 lifecycle_result_count=0 captured_line
-    while IFS= read -r captured_line || [[ -n "$captured_line" ]]; do
-      is_lifecycle_result_line "$captured_line" &&
-        lifecycle_result_count=$((lifecycle_result_count + 1))
-      [[ "$captured_line" == "$INSTALL_ACTION_REQUIRED_TRAILER" ]] &&
-        action_required_count=$((action_required_count + 1))
-    done < "$finisher_stdout"
-    if [[ "$action_required_count" -eq 1 && "$lifecycle_result_count" -eq 1 ]]; then
-      DELIVERY_ACTION_REQUIRED=1
-      return 0
-    fi
-  fi
-  [[ "$finisher_status" -eq 0 ]] ||
+    done ||
     die "genie install finishing failed; installation remains incomplete and retryable" 1
 }
 
@@ -1207,39 +1190,47 @@ verify_installation() {
 }
 
 main() {
+  reject_insecure_bypass
+  local chosen="${GENIE_VERSION:-}"
+  [[ -z "$chosen" ]] || require_installable_version "$chosen"
   need curl; need tar; need uname; need ln
   local platform channel payload version tarball_base tarball
   platform="$(detect_platform)"
   channel="$(resolve_channel)"
   log "platform=${platform} channel=${channel}"
-  payload="$(fetch_latest "$channel")"
-  version="$(manifest_get "$payload" version)"
-  tarball_base="$(manifest_get "$payload" tarball_base)"
-  [[ -n "$version"      && "$version"      != "null" ]] || die "latest.json missing .version" 1
-  [[ -n "$tarball_base" && "$tarball_base" != "null" ]] || die "latest.json missing .tarball_base" 1
-  tarball_base="$(current_name_tarball_base "$tarball_base")"
+  if [[ -n "$chosen" ]]; then
+    version="$chosen"
+    tarball_base="https://github.com/${REPO}/releases/download/v${chosen}"
+    log "version chosen by GENIE_VERSION; no channel manifest is read: ${tarball_base}"
+  else
+    payload="$(fetch_latest "$channel")"
+    version="$(manifest_get "$payload" version)"
+    tarball_base="$(manifest_get "$payload" tarball_base)"
+    [[ -n "$version"      && "$version"      != "null" ]] || die "latest.json missing .version" 1
+    [[ -n "$tarball_base" && "$tarball_base" != "null" ]] || die "latest.json missing .tarball_base" 1
+    tarball_base="$(current_name_tarball_base "$tarball_base")"
+  fi
   log "installing genie v${version}"
+  # A chosen version may not exist, so it is downloaded and verified in the
+  # private temp dir first; a refusal then leaves GENIE_HOME untouched.
+  [[ -z "$chosen" ]] || tarball="$(download_and_verify "$version" "$platform" "$tarball_base")"
   # The home is materialized first so a relocated GENIE_HOME on a fresh host is
   # an ordinary install rather than a refusal (dogfood r2 §3.3 #1).
   ensure_genie_home_root
-  # Acquire before download verification because INSECURE=1 records its audit
-  # event under GENIE_HOME. Ownership then remains continuous through every
-  # extraction, PATH, child-finisher, and final-verification mutation.
+  # Acquire before download verification (a chosen version is already verified)
+  # so lease ownership remains continuous through every extraction, PATH, child-finisher, and final-verification
+  # mutation.
   acquire_lifecycle_lock
-  tarball="$(download_and_verify "$version" "$platform" "$tarball_base")"
+  if [[ -n "$chosen" ]]; then
+    warn_older_release "$version"
+  else
+    tarball="$(download_and_verify "$version" "$platform" "$tarball_base")"
+  fi
   extract_and_link "$tarball" "$version"
   detect_legacy_install
   ensure_path_wired
   handoff_to_subcommand "$channel" "$@"
   verify_installation "$version"
-  if [[ "${DELIVERY_ACTION_REQUIRED:-0}" -eq 1 ]]; then
-    # Delivered/action-required: the binary is installed and verified, but the
-    # Codex plugin generation is deferred to explicit activation. NO all-green
-    # "installed" footer — the finisher's result trailer is the machine signal.
-    warn "genie v${version} delivered; Codex activation deferred — retire tasks, then run: genie setup --codex → /hooks → new task"
-    release_lifecycle_lock
-    exit 2
-  fi
   log "genie v${version} installed"
   release_lifecycle_lock
 }

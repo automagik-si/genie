@@ -16,19 +16,75 @@ From inside a trusted initialized repo, run `genie init` to scaffold state and r
 ## Lifecycle authority
 
 Genie has one lifecycle authority: its own per-repository board — `.genie/genie.db`, reconciled with the tracked
-`.genie/roadmap.json`. Orca mode is retired. For one release `genie setup --orchestration-mode` stays as a hidden
-stub: `standalone` prints a notice and exits 0, `orca` prints a retirement notice and exits 2, and neither writes
-configuration. A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — genie ignores it and drops
-it on the next config write.
+`.genie/roadmap.json`. Orca mode is retired, and `genie setup --orchestration-mode` is gone with it.
+A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — genie ignores it and drops it on the next config write.
 
 ### Update, rollback, and uninstall
 
 Run `genie doctor` after installation or update before resuming lifecycle mutations.
-`genie update --rollback` checks the retained rollback state and prints signed-version reinstall guidance when a safe
-in-place rollback is unavailable; follow that guidance, then run `genie doctor`. A failed update or rollback leaves the
-prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
-Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
-backup/recovery output before removing any retained files manually.
+`genie update --rollback` changes nothing: automatic rollback is retired, and the command prints the installer line
+that installs a release you choose. Run it with the version you want, then run `genie doctor`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | GENIE_VERSION=X.Y.Z bash
+```
+
+`X.Y.Z` is a release number without the leading `v`, 5.260901.1 or newer and of major 6. It passes the same signature,
+provenance and platform checks as the latest one. Nothing is migrated when you go back, and the installer warns about what the
+chosen version cannot read or will change:
+
+- below 5.260915.9, it installs skills for every agent it supports, creating their folders and replacing same-named
+  skill folders (a later current release removes the folders genie created);
+- below 6.261019.1, it replaces skill folders a newer genie had left alone. A later release does not put your copy back:
+  find it under `<GENIE_HOME>/state-backups`;
+- below 6.261019.2, it ignores `skills.excludeAgents` in `config.json`;
+- below 5.260920.1, it cannot open a task database that a newer genie has used;
+- below 6.261111.2, `genie update` cannot reach current releases, so run the installer again without `GENIE_VERSION`;
+- below 6.261104.3 (Herdr mod) or 5.260919.1 (workflows), installed files stay on disk but `genie uninstall` no longer
+  removes them.
+
+A failed update or rollback leaves the prior configuration unchanged.
+`genie uninstall` removes only ownership-proven Genie artifacts and registrations.
+It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
+It deletes the rest of `~/.genie`, including `config.json`, the metrics ledger (`metrics/events.jsonl`) and the task
+export (`tasks.jsonl`); `state-backups/` stays. Each repository's `.genie/` folder, with its wishes and task database,
+is not touched. A recorded skill, workflow or Herdr mod file that no longer matches is preserved, and `~/.genie` then
+stays until you deal with it. Review the command's backup/recovery output before removing any retained files manually.
+
+### Moving to the next major (`genie upgrade`)
+
+`genie update` keeps a host on its own major version. If the channel it reads names a newer major, it says so, installs
+nothing and exits 0; no flag or environment variable changes that.
+
+`genie upgrade` is the one way to Genie 7. It takes the current Genie 7 stable release, whatever your update channel is,
+and verifies and installs it the way `genie update` does. There is no supported way back to v6, so it asks first and the
+default is no. Without a terminal it refuses unless you pass `-y`/`--yes`; `GENIE_UPDATE_YES` does not count. Before
+Genie 7 is released it says so and changes nothing.
+
+### An update interrupted before a reboot
+
+If an update or install is interrupted (power loss, a killed process) and the machine then restarts, releases without
+this fix refuse every later update. This was reproduced on macOS. They print:
+
+```text
+✖ Pending update recovery failed: pending install transaction could not be recovered safely
+```
+
+`genie` itself may be missing (`command not found`), and `genie update` cannot get past this. Run the installer, which
+recovers with the release it downloads:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
+```
+
+If it still refuses, or installs a release without the fix, move the folder `~/.genie/.install-transaction-<id>` out of
+`~/.genie` and run the installer again. Do not delete that folder: it holds what remains of the previous install. With
+`GENIE_HOME` set, look there instead of `~/.genie`.
+
+If it says another Genie lifecycle command is active and none is running, the restart left a lock behind. It expires
+after 10 minutes. If the message persists, remove `.genie-lifecycle-<id>.lock`, which sits beside `~/.genie`.
+
+On the dev channel, put `GENIE_CHANNEL=dev` before `bash` in the command above, or the installer moves you to stable.
 
 ### Repository rename (2026-11)
 
@@ -78,15 +134,15 @@ place under the new name with no duplicates; for a project install, run the same
 The legacy Genie MCP server is retired, and v6 removed the `genie mcp` stub that stood in for it — the verb no longer
 parses. Use the standalone `genie task` and `genie board` commands instead. `genie init` removes only marker-owned or
 exact Genie-owned historical project registrations and preserves unrelated or unproven user configuration
-byte-for-byte. Rollback to a pre-A7 signed release remains the migration escape hatch for a host that still needs the
-verb to answer at all.
+byte-for-byte. Going back to an older release does not bring the server back: the releases the installer still accepts
+have at most the retired stub.
 
 ### Orca integration retired
 
-The Orca plugin, its adapter and the one-way card mirror are gone. For one release `genie orca` stays visible as a
-stub: any `genie orca …` call, `genie orca mirror` included, prints a retirement notice, writes nothing and exits 2.
-Release tarballs keep an empty `plugins/genie/` directory only so earlier binaries can still update; nothing reads
-it. An Orca install of the plugin keeps running the commit Orca pinned, so uninstall it from Orca yourself.
+The Orca plugin, its adapter, the one-way card mirror and the `genie orca` command are gone. A script that still calls
+`genie orca …` or `genie setup --orchestration-mode` gets an unknown command or unknown option error and exit 1; remove
+the call. Release tarballs keep an empty `plugins/genie/` directory only so earlier binaries can still update; nothing
+reads it. An Orca install of the plugin keeps running the commit Orca pinned, so uninstall it from Orca yourself.
 
 ### Standalone Mikro source runtime
 
@@ -209,6 +265,9 @@ genie uninstall   # removes the recorded install, then the binary
 uninstall` deletes only the recorded skill directories it can still prove are Genie's, leaves skills you installed
 yourself in place, and does not restore a foreign directory a previous install overwrote (the backup it took is
 yours to restore).
+It applies the same rule to the Herdr mod files the record claims in `mods/genie-herdr` under the Herdr app
+home: a matching file is removed, a changed one is preserved and keeps `~/.genie` and the record. Files Herdr
+generates there stay, and so does the folder while it holds them.
 
 ## MCP retirement
 

@@ -49,7 +49,6 @@
 import { type Hash, createHash } from 'node:crypto';
 import type { Dirent, Stats } from 'node:fs';
 import {
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -67,6 +66,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { atomicRenameDirectoryNoClobber, fsyncParentDir, fsyncPath } from './atomic-fs.js';
+import { copyTreeBytes } from './byte-copy.js';
 import { resolveGenieHome } from './genie-home.js';
 import { type LegacySkillLeftover, findLegacySkillLeftovers, legacyScanHomes } from './legacy-skills.js';
 import {
@@ -1187,7 +1187,9 @@ export function snapshotSkillsCollisions(options: SkillsCollisionSnapshotOptions
         // Owner-only: the backup root lives under GENIE_HOME/state-backups and
         // may carry a foreign operator's skill content.
         mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-        cpSync(target, destination, { recursive: true });
+        // Bytes, never a clone (byte-copy.ts, #3334). It keeps link targets verbatim and
+        // refuses to write over an existing backup.
+        copyTreeBytes(target, destination);
       } catch (error) {
         failures.push(`${target}: ${errorMessage(error)}`);
         continue;
@@ -1703,6 +1705,23 @@ function isCrossDeviceError(error: unknown): boolean {
 }
 
 /**
+ * The cross-device half of an archive move: a byte copy, never a clone (byte-copy.ts, #3334), into a
+ * destination that must not exist yet. A failed copy removes only what it wrote, so an archive
+ * already at that path is neither merged into nor deleted, and the caller still has its source.
+ */
+function copyIntoArchive(source: string, destination: string): void {
+  if (lstatSync(destination, { throwIfNoEntry: false }) !== undefined) {
+    throw new Error(`archive destination already exists: ${destination}`);
+  }
+  try {
+    copyTreeBytes(source, destination);
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/**
  * Rename when both paths share a filesystem; copy when they do not.
  *
  * `GENIE_HOME` on another mount is ordinary (`/data/genie`, a bind-mounted
@@ -1722,14 +1741,9 @@ function moveRetiredSkillDir(target: string, destination: string, context: Skill
   } catch (error) {
     if (!isCrossDeviceError(error)) throw error;
   }
-  try {
-    // `verbatimSymlinks` keeps link targets byte-identical to what the digest
-    // hashes; rewriting them would fail the post-copy verification below.
-    cpSync(target, destination, { recursive: true, verbatimSymlinks: true });
-  } catch (error) {
-    rmSync(destination, { recursive: true, force: true });
-    throw error;
-  }
+  // Link targets arrive byte-identical to what the digest hashes, so the
+  // post-copy verification below holds.
+  copyIntoArchive(target, destination);
   return false;
 }
 
@@ -2209,12 +2223,7 @@ function moveProductRoot(source: string, destination: string, rename: (a: string
   } catch (error) {
     if (!isCrossDeviceError(error)) throw error;
   }
-  try {
-    cpSync(source, destination, { recursive: true, verbatimSymlinks: true });
-  } catch (error) {
-    rmSync(destination, { recursive: true, force: true });
-    throw error;
-  }
+  copyIntoArchive(source, destination);
   rmSync(source, { recursive: true, force: true });
 }
 
@@ -2479,7 +2488,8 @@ function isUnderAnyPrunedDir(path: string, prunedDirs: ReadonlySet<string>): boo
 }
 
 /**
- * Preflight → archive the skills this release retires → skip foreign dirs in
+ * Archive the skills this release retires → hand back genie-created homes and
+ * detect agents (none: skipped) → Node preflight → skip foreign dirs in
  * selected homes → collision snapshot → spawn the pinned CLI (one `'*'` spawn,
  * plus one explicit-list spawn per home with a skip) → discovery scan → record.
  * Never throws: every failure is a returned reason plus the remedy command.
@@ -2496,8 +2506,6 @@ export function runSkillsInstall(options: SkillsInstallOptions): SkillsInstallOu
   if (options.version.trim() === '') {
     return { ok: false, reason: 'running binary version is unknown', remedy };
   }
-  const preflight = preflightNode({ which: options.which });
-  if (!preflight.ok) return { ok: false, reason: preflight.reason, remedy };
 
   const nowMs = options.nowMs ?? (() => Date.now());
   const now = options.now ?? (() => new Date());
@@ -2578,6 +2586,19 @@ export function runSkillsInstall(options: SkillsInstallOptions): SkillsInstallOu
       noAgents: true,
       reason: 'no agent skill home detected (genie installs to detected agents only, and creates none)',
       remedy: `Install an agent (or create its home, e.g. ${join(home, '.claude')}), then run: genie update`,
+      warnings,
+    };
+  }
+  // Node only now, once an agent is detected and the CLI must run: a host with
+  // no agent skips above whether Node is present or not (issue #3331). The
+  // passes before this point need no Node and are idempotent, so a failure
+  // here leaves the host where the next run with Node would take it anyway.
+  const preflight = preflightNode({ which: options.which });
+  if (!preflight.ok) {
+    return {
+      ok: false,
+      reason: `${preflight.reason}; Node is needed to install skills for the detected agent(s): ${selection.agents.join(', ')}`,
+      remedy,
       warnings,
     };
   }

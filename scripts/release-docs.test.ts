@@ -497,11 +497,13 @@ describe('Group E release and documentation contracts', () => {
 
   test('Node setup is immutable in every workflow, including the signed release build', () => {
     const pin = 'actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444';
-    for (const path of [
-      '.github/workflows/audit-next-tag.yml',
-      '.github/workflows/build-tarballs.yml',
-      '.github/workflows/ci.yml',
-    ]) {
+    const workflowsWithSetupNode = readdirSync(join(ROOT, '.github/workflows'))
+      .filter((entry) => entry.endsWith('.yml'))
+      .map((entry) => `.github/workflows/${entry}`)
+      .filter((path) => read(path).includes('actions/setup-node'));
+    expect(workflowsWithSetupNode).toContain('.github/workflows/build-tarballs.yml');
+    expect(workflowsWithSetupNode).toContain('.github/workflows/ci.yml');
+    for (const path of workflowsWithSetupNode) {
       expect(read(path)).toContain(pin);
       expect(read(path)).not.toMatch(/actions\/setup-node@(?![a-f0-9]{40}\b)/);
     }
@@ -1023,7 +1025,7 @@ describe('Group E release and documentation contracts', () => {
       'genie update --rollback',
       'genie uninstall',
       'The legacy Genie MCP server is retired',
-      'pre-A7 signed release',
+      'does not bring the server back',
     ]) {
       expect(operator).toContain(topic);
     }
@@ -1076,6 +1078,7 @@ describe('Group E release and documentation contracts', () => {
       16: 'Sixteen',
       17: 'Seventeen',
       18: 'Eighteen',
+      19: 'Nineteen',
     };
     const word = countWords[expected.length];
     if (word === undefined) throw new Error(`no count word recorded for a ${expected.length}-command registry`);
@@ -1224,6 +1227,54 @@ describe('Group E release and documentation contracts', () => {
     expect(wish).toContain('**depends-on:** none');
   });
 
+  test('a review is bounded: diff-first brief, stop point, one verdict file, no waiting', () => {
+    const contracts: Record<string, string[]> = {
+      'skills/review/SKILL.md': [
+        'Its one deliverable file is its verdict',
+        'changes nothing else',
+        'no tool that modifies existing files',
+        'individual commits in chronological order',
+        'first file read',
+        'trace a finding or check a criterion',
+        'The budget is a hard stop',
+        'Implementation, PR, and diff reviews budget 60 tool calls',
+        'budget only when the brief sets one',
+        'still get one full pass',
+        'plus an `unchecked` list',
+        'rules out SHIP',
+        'in the foreground, with a time bound',
+        'Never sleep or poll',
+        'never background a check',
+        'the diff to a file once per reviewed SHA',
+        'base and head ids',
+        'touched files',
+        'high reasoning effort, not the maximum',
+        'only because its budget ran out',
+        'second pass over the `unchecked` list',
+        'before recording BLOCKED',
+        'Dispatch the assessment as two calls',
+        'one second pass',
+        'last call kept for writing the verdict',
+      ],
+      'skills/fix/SKILL.md': [
+        'only means the review budget ran out',
+        'second pass over the `unchecked` list',
+        'goes once',
+      ],
+      'skills/wish/references/native-fallback.md': [
+        '`unchecked` lists',
+        'One second Review',
+        'combined findings',
+        'individual commit since the merge-base',
+        'only because its budget ran out',
+      ],
+    };
+    for (const [path, phrases] of Object.entries(contracts)) {
+      const text = read(path);
+      for (const phrase of phrases) expect(text).toContain(phrase);
+    }
+  });
+
   test('lifecycle treats simplicity as a hard gate and replans overdesigned work', () => {
     const architecture = read('skills/review/references/lenses/architecture.md');
     const brainstorm = read('skills/brainstorm/SKILL.md');
@@ -1300,7 +1351,7 @@ describe('Group E release and documentation contracts', () => {
 
   test('refine accepts sonnet, opus and fable after --for claude, each loading its own overlay', () => {
     const refine = read('skills/refine/SKILL.md');
-    const overlays = { sonnet: 'claude-sonnet-5-5.md', opus: 'claude-opus-5-5.md', fable: 'claude-fable-5-1.md' };
+    const overlays = { sonnet: 'claude-sonnet-5-5.md', opus: 'claude-opus-5-5.md', fable: 'claude-fable-5-2.md' };
     for (const [target, file] of Object.entries(overlays)) {
       expect(refine).toContain(`| \`--for claude --target ${target}\` | \`prompts/claude.md\` + \`prompts/${file}\` |`);
       expect(read(`skills/refine/prompts/${file}`)).toContain(`(\`--target ${target}\`)`);
@@ -1444,5 +1495,20 @@ describe('release major (drift guard across the two authorities)', () => {
   test('a renamed or deleted site fails loudly instead of passing vacuously', () => {
     const gutted = { ...sources(), versionYml: 'echo "prefix=x"\n' };
     expect(() => collectReleaseMajorSites(gutted)).toThrow(/release-major site not found/);
+  });
+});
+
+describe('retired npm @next audit and workflow continue-on-error hygiene', () => {
+  test('retired audit-next-tag workflow and script are removed', () => {
+    expect(existsSync(join(ROOT, '.github/workflows/audit-next-tag.yml'))).toBe(false);
+    expect(existsSync(join(ROOT, 'scripts/audit-next-tag-pinning.sh'))).toBe(false);
+  });
+
+  test('no GitHub workflow tolerates failure via continue-on-error', () => {
+    const continueOnErrorTrue = new RegExp(['continue-on-error', 'true'].join(':\\s*'));
+    for (const name of readdirSync(join(ROOT, '.github/workflows')).filter((entry) => entry.endsWith('.yml'))) {
+      const workflow = read(`.github/workflows/${name}`);
+      expect(workflow, name).not.toMatch(continueOnErrorTrue);
+    }
   });
 });

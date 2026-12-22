@@ -4,7 +4,7 @@
  * genie — Single entrypoint CLI (zero-daemon v5).
  *
  * Surviving surface after the v4 runtime demolition:
- *   Utilities:  setup, doctor, update, install, uninstall, shortcuts
+ *   Utilities:  setup, doctor, update, upgrade, install, uninstall, shortcuts
  *   Lifecycle:  init (scaffold), context (spawn plan)
  *   State:      task, board  (SQLite-backed, .genie/genie.db)
  */
@@ -25,7 +25,7 @@ import {
   shortcutsUninstallCommand,
 } from './genie-commands/shortcuts.js';
 import { uninstallCommand } from './genie-commands/uninstall.js';
-import { updateCommand } from './genie-commands/update.js';
+import { type UpgradeCommandOptions, updateCommand, upgradeCommand } from './genie-commands/update.js';
 import { installWorkspaceCheck } from './lib/interactivity.js';
 import { colorizeFor } from './lib/term-color.js';
 import { printErr, runUnderBrokenPipeGuard, writeErr } from './lib/term-output.js';
@@ -37,7 +37,6 @@ import { registerIdeaCommand } from './term-commands/idea.js';
 import { registerInitCommand } from './term-commands/init.js';
 import { registerMetricsCommand } from './term-commands/metrics.js';
 import { registerMikroCommands } from './term-commands/mikro.js';
-import { registerOrcaCommands } from './term-commands/orca.js';
 import { registerV5BoardCommands } from './term-commands/v5-board.js';
 import { registerV5TaskCommands } from './term-commands/v5-task.js';
 import { registerWishCommands } from './term-commands/wish.js';
@@ -58,7 +57,7 @@ program
       // Preflight/link failures are operator-fixable environment problems
       // (e.g. a group-writable ~/.local/bin); print the remedy, never a stack.
       const name = error instanceof Error ? error.name : '';
-      if (name === 'CanonicalInstallLinkError' || name === 'InstallPromoteCommandError') {
+      if (['CanonicalInstallLinkError', 'InstallPromoteCommandError', 'InstallPromotionError'].includes(name)) {
         printErr(`\u2716 ${(error as Error).message}`);
         process.exitCode = 1;
         return;
@@ -97,15 +96,8 @@ program
   .description('Configure genie settings')
   .option('--quick', 'Accept all defaults')
   .option('--shortcuts', 'Only configure keyboard shortcuts')
-  .option('--terminal', 'Only configure terminal defaults')
-  .option('--session', 'Only configure session settings')
-  .addOption(
-    // Retired with Orca mode: a hidden one-release stub that prints the notice.
-    new Option('--orchestration-mode <mode>', 'Retired: Orca mode no longer exists')
-      .choices(['standalone', 'orca'])
-      .hideHelp()
-      .conflicts(['quick', 'shortcuts', 'terminal', 'session', 'reset', 'show']),
-  )
+  .option('--terminal', 'Accepted for old scripts; configures nothing')
+  .option('--session', 'Accepted for old scripts; configures nothing')
   .option('--reset', 'Reset configuration to defaults')
   .option('--show', 'Show current configuration')
   .action(async (options: SetupOptions) => {
@@ -137,7 +129,7 @@ program
   .option('--no-verify', 'Skip the post-update binary verify probe')
   .option('--skip-maintenance', 'Skip the post-update binary verify probe (or set GENIE_UPDATE_SKIP_MAINTENANCE=1)')
   .addOption(
-    new Option('--rollback', 'Check legacy rollback state and print signed-version reinstall guidance').conflicts(
+    new Option('--rollback', 'Print how to install a chosen version; automatic rollback is retired').conflicts(
       'syncOnly',
     ),
   )
@@ -184,6 +176,12 @@ program
       ]),
   )
   .action(updateCommand);
+
+program
+  .command('upgrade')
+  .description('Move this host to Genie 7, the next major version (there is no supported way back)')
+  .option('-y, --yes', 'Upgrade without asking; GENIE_UPDATE_YES does not')
+  .action((options: UpgradeCommandOptions) => upgradeCommand(options));
 
 program
   .command('install')
@@ -236,7 +234,9 @@ program
 
 program
   .command('uninstall')
-  .description('Remove Genie CLI, plugins, marker-owned agents, and hooks')
+  .description(
+    'Remove the Genie CLI, its ~/.genie home (backups and a non-empty worktrees/ folder kept), its client plugin registrations and the skills, workflows and Herdr mod files it recorded',
+  )
   .option('--remove-marketplace', 'Also remove the shared Automagik marketplace registrations')
   .action(uninstallCommand);
 
@@ -267,7 +267,6 @@ registerDesktopCommand(program);
 registerIdeaCommand(program);
 registerMikroCommands(program);
 registerMetricsCommand(program);
-registerOrcaCommands(program);
 registerWishCommands(program);
 
 // ============================================================================

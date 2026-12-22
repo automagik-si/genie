@@ -45,6 +45,7 @@ const WORKSPACE_EXEMPT = new Set([
   'setup',
   'doctor',
   'update',
+  'upgrade',
   'install', // post-install finisher — invoked by install.sh from arbitrary cwd, before any workspace exists
   'uninstall',
   'shortcuts',
@@ -88,11 +89,6 @@ const WORKSPACE_EXEMPT = new Set([
   // legacy per-repo workspace gate must not exit 2 on a machine that has a
   // config but no workspace — which is every fresh install.
   'config',
-  // `orca` is the one-release retirement stub of the removed Orca integration.
-  // It reads no repo state at all, and a host script calling it from an
-  // Orca-managed worktree (none of which carries a workspace.json) must get the
-  // retirement notice, not the v4 workspace gate. Leaves with the stub.
-  'orca',
   // `desktop` downloads and opens the Automagik desktop app. It reads no repo
   // state, only its cache under ~/.automagik/app, and is run from any cwd.
   'desktop',

@@ -815,10 +815,15 @@ const GENIE_RS_VERBS = [
     'Start a task in its own worktree from a freshly fetched base: (<gh-N|gl-N> | --title <t>) --lead <bot id> [--type <t>] (genie-rs start)',
   ],
   ['push', 'push', "Push a task worktree's HEAD to its recorded task branch, and nowhere else (genie-rs push)"],
+  [
+    'export-rebuild',
+    'export --rebuild',
+    "Replace a project's rows in tasks.jsonl with what its database holds now; --project <repository path> is required. After a database reset this removes the old rows and still exits 0 (genie-rs export --rebuild)",
+  ],
 ] as const;
 
 /** `GENIE_RS_BIN`, else the installed payload's binary, else a checkout's release build. */
-function resolveGenieRsBin(): { path: string } | { missing: string } {
+export function resolveGenieRsBin(): { path: string } | { missing: string } {
   const explicit = process.env.GENIE_RS_BIN;
   if (explicit)
     return existsSync(explicit) ? { path: explicit } : { missing: `GENIE_RS_BIN=${explicit} does not exist` };
@@ -866,7 +871,7 @@ export function registerV5TaskCommands(v5: Command): void {
       .allowUnknownOption()
       .passThroughOptions()
       .action((args: string[]) => {
-        process.exitCode = runGenieRs([rustVerb, ...args]);
+        process.exitCode = runGenieRs([...rustVerb.split(' '), ...args]);
       });
   }
 

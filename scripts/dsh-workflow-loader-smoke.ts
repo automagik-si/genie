@@ -131,6 +131,10 @@ export function probeModule(): string {
     '    try {',
     '      found = ctx.tools.get(config.toolName);',
     '    } catch (error) {',
+    // DSH 0.3 loads the root registry in its own row, after `tools` is served.
+    "      if (error.name === 'ToolRegistryUnavailableError' && Date.now() - started <= 5000) {",
+    '        return setTimeout(check, 25);',
+    '      }',
     '      return report({ registered: false, error: String(error) });',
     '    }',
     '    if (found || Date.now() - started > 5000) return report({ registered: Boolean(found) });',

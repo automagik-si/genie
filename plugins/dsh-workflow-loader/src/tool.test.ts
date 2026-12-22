@@ -11,7 +11,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveLoaderConfig } from './config';
-import { apply, inject, workflowRunTool } from './index';
+import { USAGE_GUIDANCE, apply, inject, workflowRunTool } from './index';
 import { journalDirectory } from './run';
 
 const REPO = join(import.meta.dir, '..', '..', '..');
@@ -131,6 +131,7 @@ function harness(config: Record<string, unknown> = {}) {
   const resolved = resolveLoaderConfig({ journalDir: join(root, 'journal'), userRoot: userWorkflows, ...config });
   const tool = workflowRunTool(ctx as never, resolved) as {
     execute: (args: unknown, exec: unknown) => Promise<Record<string, unknown>>;
+    output: { render: (args: unknown, value: Record<string, unknown>) => Array<{ type: string; text: string }> };
     name: string;
   };
   const exec = { agent: { session: { header: { cwd: workspace } } } };
@@ -378,7 +379,75 @@ describe('the workflow_run row', () => {
     expect(sections).toHaveLength(1);
     expect(sections[0]?.name).toBe('tool:workflow_run');
     expect(sections[0]?.text).toContain('workflow` tool only when no saved workflow fits');
+    expect(sections[0]?.text).not.toContain(
+      'refuses anything the engine cannot honour instead of running a weaker script',
+    );
+    expect(USAGE_GUIDANCE).not.toContain(
+      'refuses anything the engine cannot honour instead of running a weaker script',
+    );
     dispose();
     expect(registered).toHaveLength(0);
+  });
+
+  test('output.render() surfaces stripped effort count when stoppedEffort > 0 and omits it when 0 or absent', async () => {
+    const h = harness();
+    try {
+      const withStripped = h.tool.output.render(
+        {},
+        {
+          ok: true,
+          name: 'wish',
+          agentsStarted: 5,
+          stoppedEffort: 9,
+          journalPath: '/tmp/j.json',
+          truncated: false,
+          preview: '{}',
+        },
+      );
+      expect(withStripped[0]?.text).toMatch(/9 effort options? stripped/i);
+      expect(withStripped[0]?.text).toContain('/tmp/j.json');
+      expect(withStripped[0]?.text).toContain('{}');
+
+      const withZero = h.tool.output.render(
+        {},
+        {
+          ok: true,
+          name: 'council',
+          agentsStarted: 6,
+          stoppedEffort: 0,
+          journalPath: '/tmp/j.json',
+          truncated: false,
+          preview: '{}',
+        },
+      );
+      expect(withZero[0]?.text).not.toMatch(/effort options? stripped/i);
+
+      const withUndefined = h.tool.output.render(
+        {},
+        {
+          ok: true,
+          name: 'council',
+          agentsStarted: 6,
+          journalPath: '/tmp/j.json',
+          truncated: false,
+          preview: '{}',
+        },
+      );
+      expect(withUndefined[0]?.text).not.toMatch(/effort options? stripped/i);
+
+      writeFileSync(
+        join(h.workspace, '.claude', 'workflows', 'effortful.js'),
+        [
+          "export const meta = { name: 'effortful', description: 'uses effort', phases: [{ title: 'One' }] }",
+          "const answer = await agent('answer', { label: 'a', phase: 'One', schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }, effort: 'high' })",
+          'return { answer }',
+        ].join('\n'),
+      );
+      const outcome = await h.tool.execute({ name: 'effortful' }, h.exec);
+      const rendered = h.tool.output.render({ name: 'effortful' }, outcome);
+      expect(rendered[0]?.text).toMatch(/1 effort option stripped/i);
+    } finally {
+      h.cleanup();
+    }
   });
 });

@@ -1135,5 +1135,5 @@ test('the manager names a missing host service instead of failing later as a sil
       provide: () => () => {},
       get: () => undefined,
     }),
-  ).rejects.toThrow('requires the host service "connection.requestRejection"');
+  ).rejects.toThrow('requires the host service "connection.requestRejection" or "connection.authentication"');
 });
