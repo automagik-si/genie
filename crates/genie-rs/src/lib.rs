@@ -16,8 +16,8 @@ use std::path::PathBuf;
 
 use genie_forge::SyncOptions;
 use genie_tasks::meter::{
-    BranchUsageSummary, MAX_QUERY_BRANCHES, MeterRowState, MeterTaskRow, QUERY_WINDOWS, query_repo_by_branches,
-    query_repo_by_task, query_repo_by_task_in, repo_aliases_for_query, repo_slug_of_project,
+    BranchUsageSummary, MAX_QUERY_BRANCHES, MeterCostState, MeterRowState, MeterTaskRow, QUERY_WINDOWS,
+    query_repo_by_branches, query_repo_by_task, query_repo_by_task_in, repo_aliases_for_query, repo_slug_of_project,
 };
 use genie_tasks::store::{Listed, Store, open_store_read};
 use genie_tasks::{Lane, StartOptions, StoredEvent, VerbError, genie_home, rebuild};
@@ -434,8 +434,14 @@ fn usage(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
         return Ok(());
     };
     for r in &a.rows {
-        let tokens = r.tokens.as_ref().map_or("–".to_string(), |t| t.total.to_string());
-        let usd = r.cost.as_ref().and_then(|c| c.usd).map_or("–".to_string(), |u| format!("${u:.4}"));
+        // A stale or missing row shows neither; a partial cost is a lower bound and says so.
+        let measured = matches!(r.state, MeterRowState::Measured | MeterRowState::Zero);
+        let tokens = r.tokens.as_ref().filter(|_| measured).map_or("–".to_string(), |t| t.total.to_string());
+        let usd = r.cost.as_ref().filter(|_| measured).and_then(|c| {
+            let mark = if c.state == MeterCostState::Partial { " (partial)" } else { "" };
+            c.usd.map(|u| format!("${u:.4}{mark}"))
+        });
+        let usd = usd.unwrap_or_else(|| "–".to_string());
         let line = format!("{}  {tokens} tokens  {usd}  {}", r.task, r.reason.as_deref().unwrap_or(""));
         writeln!(out, "{}", line.trim_end())?;
     }

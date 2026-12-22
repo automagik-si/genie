@@ -1442,6 +1442,13 @@ fn usage_queries_by_task_with_the_alias_and_window_and_reports_a_meter_that_cann
         )
     };
 
+    let mut stale = row("gn-6", cost("priced", json!(9.99), json!([])));
+    stale["state"] = json!("stale");
+    stale["reason"] = json!("ingestion_stale");
+    let mut zero = row("gn-7", cost("zero", json!(0.0), json!([])));
+    zero["state"] = json!("zero");
+    zero["tokens"]["total"] = json!(0);
+
     // 1. Renamed repository: one call with the alias and the window; rows as the meter gave them.
     serve(
         &envelope(
@@ -1449,7 +1456,10 @@ fn usage_queries_by_task_with_the_alias_and_window_and_reports_a_meter_that_cann
             "ok",
             json!([
                 row("gn-1", cost("priced", json!(0.0275), json!([]))),
-                row("gn-4", cost("unpriced", Value::Null, json!(["acme-local-1"])))
+                row("gn-4", cost("unpriced", Value::Null, json!(["acme-local-1"]))),
+                row("gn-5", cost("partial", json!(0.0052), json!(["acme-local-1"]))),
+                stale,
+                zero
             ]),
         ),
         0,
@@ -1476,7 +1486,16 @@ fn usage_queries_by_task_with_the_alias_and_window_and_reports_a_meter_that_cann
     assert_eq!(ok["rows"][1]["tokens"]["total"], 900);
     let text = fx.run(&["usage", "--window", "d7"]);
     assert_eq!(code(&text), 0);
-    assert!(String::from_utf8_lossy(&text.stdout).contains("gn-4  900 tokens  –  unpriced_models"));
+    // A partial cost is a lower bound and says so; a stale row shows neither tokens nor cost,
+    // while a true zero stays a zero.
+    assert_eq!(
+        String::from_utf8_lossy(&text.stdout),
+        "gn-1  900 tokens  $0.0275\n\
+         gn-4  900 tokens  –  unpriced_models\n\
+         gn-5  900 tokens  $0.0052 (partial)\n\
+         gn-6  – tokens  –  ingestion_stale\n\
+         gn-7  0 tokens  $0.0000\n"
+    );
 
     let missing = |args: &[&str]| -> (Value, Value) {
         let out = json_out(&fx.run(args));
