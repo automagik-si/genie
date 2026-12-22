@@ -176,7 +176,7 @@ fn refuse_shared_worktree_keys(root: &Path) -> Result<(), VerbError> {
     let worktree = git_read(root, &["config", "--local", "--get", "core.worktree"])?;
     if bare.as_deref() == Some("true") || worktree.is_some() {
         return Err(VerbError::Refused(format!(
-            "{} sets core.bare or core.worktree in its shared config: move them to the main worktree's config.worktree (git help config, extensions.worktreeConfig), then run start again",
+            "{} sets core.bare or core.worktree in its shared config: move them to the main worktree's config.worktree (git help config, extensions.worktreeConfig), then run 'genie task start' again",
             root.display()
         )));
     }

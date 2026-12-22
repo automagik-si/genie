@@ -17,7 +17,7 @@ The full gate runs type checking, Biome, dead-code analysis, skill/wish/council 
 - `src/genie.ts` is the Commander CLI entry point.
 - `src/lib/v5/` owns SQLite state. The per-repo `.genie/genie.db` stores task state and is the only database genie writes; the machine-scope `~/.genie/genie.db` path carries no genie state in v6, and the per-repo opener refuses it so the two can never merge.
 - `src/term-commands/` owns `init`, `context`, MCP, task, and board commands.
-- `plugins/genie/` is retired with the Orca integration: the source tree carries none, and release tarballs keep an empty `plugins/genie/` compat directory only because earlier binaries' update path requires it. `genie orca` is a one-release stub that prints a retirement notice and exits 2.
+- `plugins/genie/` is retired with the Orca integration: the source tree carries none, and release tarballs keep an empty `plugins/genie/` compat directory only because earlier binaries' update path requires it. The `genie orca` command is gone.
 - `skills/` is shared runtime-neutral workflow guidance, delivered to every agent home by the skills channel. `genie install`/`genie update` run the pinned skills.sh CLI over the local delivered tree and record the result in `<GENIE_HOME>/skills-install.json`; without the Genie binary the same skills install with `npx skills add automagik-si/genie`, which serves the repository's default branch rather than a release.
 - `.genie/` contains git-tracked wishes, reviewed designs (`brainstorms/*/DESIGN.md`) and the index, plus gitignored brainstorm working notes and operational SQLite files.
 - Brand: brand/ is a byte copy of Automagik's (the skill's SOURCE.json names the commit). Never edit it; change it in automagik and copy again. Agents use the automagik-brand skill for colours, type and logos.
@@ -48,6 +48,17 @@ The two-mode contract plus git-state freeze is the current answer, not a permane
 (iv) 3+ file-scope collision incidents → the disjoint-scope mode dies.
 
 Open investigations feeding these conditions: [#2706](https://github.com/automagik-si/genie/issues/2706) pilots native `isolation: "worktree"` on one real `/work` group and closes (i)'s remaining gap; [#2705](https://github.com/automagik-si/genie/issues/2705) asks whether the freeze can be enforced mechanically at dispatch — a recorded infeasibility there is itself evidence toward (i).
+
+## Integrity rules (hidden-downgrade prevention)
+
+- Never report success for an action whose result you did not check. Check SDK, subprocess, and RPC return values; many return errors instead of throwing.
+- Never swallow an error into an empty success (an empty catch block followed by exit 0 or a green message). Propagate errors to callers, exit codes, and UI views.
+- Never fall back silently across a cost, privacy, security, or capability boundary (requested model or tier to another, batch discount to full price, verified to unverified). Fail visibly or refuse.
+- Record the actual outcome, model, and tier from execution results, not the request; write limits and timeouts with explicit units and boundary tests.
+- Safety, spend, and verification guards default to ON. Do not add bypass flags (`INSECURE=1`, `continue-on-error: true`, or unverified fallbacks).
+- Never weaken, delete, skip, xfail, deselect, or mock a check to make a run pass. Prove every new test or guard fails on the broken code first in a separate test commit.
+- Reachability over existence: a passing unit test or helper is not proof a mechanism is wired; trace the `file:line` call chain from real CLI, MCP, ACP, and plugin entry points.
+- Report suite results (`bun run check` and plugin test suites) only from clean checkouts with exact counts, and never claim "done" or "tests pass" without fresh session tool output.
 
 ## Owner approvals
 

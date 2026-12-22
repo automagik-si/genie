@@ -16,19 +16,20 @@ From inside a trusted initialized repo, run `genie init` to scaffold state and r
 ## Lifecycle authority
 
 Genie has one lifecycle authority: its own per-repository board — `.genie/genie.db`, reconciled with the tracked
-`.genie/roadmap.json`. Orca mode is retired. For one release `genie setup --orchestration-mode` stays as a hidden
-stub: `standalone` prints a notice and exits 0, `orca` prints a retirement notice and exits 2, and neither writes
-configuration. A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — genie ignores it and drops
-it on the next config write.
+`.genie/roadmap.json`. Orca mode is retired, and `genie setup --orchestration-mode` is gone with it.
+A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — genie ignores it and drops it on the next config write.
 
 ### Update, rollback, and uninstall
 
 Run `genie doctor` after installation or update before resuming lifecycle mutations.
-`genie update --rollback` checks the retained rollback state and prints signed-version reinstall guidance when a safe
-in-place rollback is unavailable; follow that guidance, then run `genie doctor`. A failed update or rollback leaves the
+`genie update --rollback` rolls nothing back: it refuses and tells you to reinstall an explicit signed version; follow
+that guidance, then run `genie doctor`. A failed update or rollback leaves the
 prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
-Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
-backup/recovery output before removing any retained files manually.
+It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
+It deletes the rest of `~/.genie`, including `config.json`, the metrics ledger (`metrics/events.jsonl`) and the task
+export (`tasks.jsonl`); `state-backups/` stays. Each repository's `.genie/` folder, with its wishes and task database,
+is not touched. A recorded skill, workflow or Herdr mod file that no longer matches is preserved, and `~/.genie` then
+stays until you deal with it. Review the command's backup/recovery output before removing any retained files manually.
 
 ### Repository rename (2026-11)
 
@@ -83,10 +84,10 @@ verb to answer at all.
 
 ### Orca integration retired
 
-The Orca plugin, its adapter and the one-way card mirror are gone. For one release `genie orca` stays visible as a
-stub: any `genie orca …` call, `genie orca mirror` included, prints a retirement notice, writes nothing and exits 2.
-Release tarballs keep an empty `plugins/genie/` directory only so earlier binaries can still update; nothing reads
-it. An Orca install of the plugin keeps running the commit Orca pinned, so uninstall it from Orca yourself.
+The Orca plugin, its adapter, the one-way card mirror and the `genie orca` command are gone. A script that still calls
+`genie orca …` or `genie setup --orchestration-mode` gets an unknown command or unknown option error and exit 1; remove
+the call. Release tarballs keep an empty `plugins/genie/` directory only so earlier binaries can still update; nothing
+reads it. An Orca install of the plugin keeps running the commit Orca pinned, so uninstall it from Orca yourself.
 
 ### Standalone Mikro source runtime
 
@@ -209,6 +210,9 @@ genie uninstall   # removes the recorded install, then the binary
 uninstall` deletes only the recorded skill directories it can still prove are Genie's, leaves skills you installed
 yourself in place, and does not restore a foreign directory a previous install overwrote (the backup it took is
 yours to restore).
+It applies the same rule to the Herdr mod files the record claims in `mods/genie-herdr` under the Herdr app
+home: a matching file is removed, a changed one is preserved and keeps `~/.genie` and the record. Files Herdr
+generates there stay, and so does the folder while it holds them.
 
 ## MCP retirement
 

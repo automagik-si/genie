@@ -47,7 +47,7 @@ Inspect `genie task list --wish <slug>` or `genie board --wish <slug>` as needed
 ## Complete a group
 
 1. Receive the worker’s result and inspect the changed scope and evidence.
-2. Dispatch a different reviewer through `review` against the group’s criteria. Append returned evidence under `## Review Results`; reviewers do not edit the wish.
+2. Dispatch a different reviewer through `review` against the group’s criteria, with the diff file and brief that skill names. Append returned evidence under `## Review Results`; reviewers do not edit the wish.
 3. Route FIX-FIRST through `fix`, carrying its per-group budget `B` (default 2) and counters. An `overdesigned-plan` returns to planning; a user-approved simplification invalidates superseded evidence and requires fresh review. A review finding names a risk; it does not authorize a new subsystem. When closing one would cross into a risk domain this group never owned — a schema change, an authorization boundary, release machinery, a new dependency — stop the loop and take the choice back to the wish owner instead of widening the group.
 4. Obtain the separate quality pass for security, maintainability, and performance. Its repair cap is one loop, separate from `B`.
 5. Verify the group’s checks and actual diff. Use checks that can disprove the changed behavior; preserve repository-required aggregate gates. Shared runtime, schema, dependency, executable artifact, CI/release, broad-refactor, or uncertain-impact changes require the full gate and affected build/end-to-end checks. Validation is never zero. Reuse current applicable evidence; rerun for changed code, failures, or unresolved concerns. A passing full suite is valid; missing scope rationale alone is a write-up gap.

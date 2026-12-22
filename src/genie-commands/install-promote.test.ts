@@ -80,7 +80,7 @@ function fixture(withLive = true) {
 function run(
   f: ReturnType<typeof fixture>,
   emit: string[] = [],
-  promotionOverrides: Omit<InstallPromotionDependencies, 'randomId'> = {},
+  promotionOverrides: InstallPromotionDependencies = {},
 ): void {
   installPromoteCommand(
     { stagingRoot: f.staging, expectedVersion: '2.0.0' },
@@ -114,6 +114,20 @@ describe('hidden installer promoter command', () => {
     expect(lstatSync(f.leasePath).nlink).toBe(2);
     expect(readFileSync(f.leasePath, 'utf8')).toBe(`${f.owner}\n`);
     expect(JSON.parse(output[0] as string)).toMatchObject({ outcome: 'committed', canonicalLink });
+  });
+
+  test('repeated installs keep only the two newest prior binaries', () => {
+    const f = fixture();
+    for (const digit of ['4', '3', '2']) {
+      rmSync(f.staging, { recursive: true, force: true });
+      mkdirSync(f.staging, { mode: 0o700 });
+      writePayload(f.staging, '2.0.0');
+      run(f, [], { randomId: () => `${digit.repeat(8)}-2222-4222-8222-222222222222` });
+    }
+    expect(readdirSync(join(f.bin, '.previous')).sort()).toEqual([
+      'genie-prior-22222222-2222-4222-8222-222222222222',
+      'genie-prior-33333333-2222-4222-8222-222222222222',
+    ]);
   });
 
   test('acquires the lifecycle lease before promotion and releases it after', () => {

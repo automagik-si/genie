@@ -119,7 +119,7 @@ network lookup. A conflicting link refuses with exit 2 and names the current own
 Linking the same target/id twice or unlinking an absent link succeeds without adding history.
 A read-only preflight handles refusals and no-ops before installing or migrating Rust tables.
 An unlink with the wrong owner refuses. Malformed requests refuse with 2; a committed event whose
-export fails returns 1 and names `export --rebuild` as its repair.
+export fails returns 1 and names `genie task export-rebuild` as its repair.
 
 Link/unlink events are append-only in `v7_link_events`; `v7_links` changes in the same transaction.
 They overlay the original task attribution, without changing lifecycle keys, timestamps or state.

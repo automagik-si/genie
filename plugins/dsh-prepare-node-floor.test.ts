@@ -2,6 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { copyFileBytes } from '../src/lib/byte-copy.js';
 
 /**
  * #3275: a git install builds each DSH plugin with its `prepare` script, under whatever
@@ -82,7 +83,7 @@ async function floorTarball(scratch: string): Promise<string> {
   const staged = join(cache, `${name}.${process.pid}`);
   try {
     await mkdir(cache, { recursive: true });
-    await cp(fresh, staged);
+    copyFileBytes(fresh, staged, { exclusive: true });
     await rename(staged, cached);
   } catch {
     // A cache that cannot be written costs the next run a download, nothing else.

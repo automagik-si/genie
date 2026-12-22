@@ -68,7 +68,6 @@ import {
   resolvePlatformId,
   resolveUpdateExecutionMode,
   resumePendingDelivery,
-  rollbackBinaryAt,
   runCommandSilent,
   runFreshBinaryPostDeliveryConvergence,
   runManualUpdateConvergence,
@@ -1881,33 +1880,6 @@ describe('extractTarball (G5 — corrupt artifact)', () => {
 });
 
 // ============================================================================
-// G5 — Atomic binary swap + rollback.
-// Real fs operations on tmp dir; no mocks. The swap needs same-fs primitives,
-// so tmp dir is on the test runner's filesystem.
-// ============================================================================
-
-describe('rollbackBinary (G5)', () => {
-  test('fails closed without mutating a legacy binary-only backup', () => {
-    const root = mkdtempSync(join(tmpdir(), 'genie-rollback-read-only-'));
-    const bin = join(root, 'bin');
-    const previous = join(bin, '.previous');
-    mkdirSync(previous, { recursive: true });
-    writeFileSync(join(bin, 'genie'), 'LIVE');
-    writeFileSync(join(bin, 'VERSION'), '5.260714.3\n');
-    writeFileSync(join(previous, 'genie-5.260714.2'), 'LEGACY');
-    const before = readdirSync(previous);
-    try {
-      expect(() => rollbackBinaryAt(bin)).toThrow(/exact genie\+VERSION generation/);
-      expect(readFileSync(join(bin, 'genie'), 'utf8')).toBe('LIVE');
-      expect(readFileSync(join(bin, 'VERSION'), 'utf8')).toBe('5.260714.3\n');
-      expect(readdirSync(previous)).toEqual(before);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-});
-
-// ============================================================================
 // Diagnostics schema lock (G5: bumped 2 → 3).
 // ============================================================================
 
@@ -2014,7 +1986,7 @@ describe('update install-promotion authority', () => {
   test('legacy pending delivery and rollback are production fail-closed', () => {
     const source = readFileSync(join(__dirname, '..', 'update.ts'), 'utf-8');
     expect(source).toContain('legacy pending delivery is retained read-only');
-    expect(source).toContain('Automatic rollback is disabled');
+    expect(source).toContain('Rollback refused: automatic rollback was retired');
     expect(source).not.toContain('atomicBinarySwap(');
   });
 });

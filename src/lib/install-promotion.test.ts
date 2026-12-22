@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -14,6 +14,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,6 +32,7 @@ import {
   closeInstallStagingDirectory,
   createInstallStagingDirectory,
   promoteStagedInstall,
+  prunePriorBinaryBackups,
   recoverPendingInstallPromotions,
   removeInstallStagingDirectory,
   verifyAdmittedInstallStagingPayload,
@@ -909,16 +911,15 @@ describe('installer promotion transaction', () => {
     }
   });
 
-  // #3323: the payload copy reads and writes bytes. A copy that fails part-way must end exactly where the
-  // cpSync copy did: the source's error, a partial stage held under its own name and nothing published.
+  // #3323: the payload copy reads and writes bytes. A copy that fails part-way surfaces the source's error
+  // and publishes nothing. #3325: it also removes the partial stage it created.
   test.skipIf(process.getuid?.() === 0)(
-    'a payload copy that fails part-way stays in the held stage, publishes nothing and restores the cwd',
+    'a payload copy that fails part-way leaves no stage, publishes nothing and restores the cwd',
     () => {
       const root = makeRoot();
       const home = join(root, 'home');
       const bin = join(home, 'bin');
       const external = join(root, 'external');
-      const stageName = '.install-staging-66666666-6666-4666-8666-666666666666';
       mkdirSync(bin, { recursive: true, mode: 0o700 });
       mkdirSync(external, { mode: 0o700 });
       writePayload(external, '2.0.0');
@@ -945,15 +946,100 @@ describe('installer promotion transaction', () => {
 
       expect((failure as NodeJS.ErrnoException).code).toBe('EACCES');
       expect(lstatSync('.').ino).toBe(cwdBefore.ino);
-      // The failure path removes the held stage only when it is empty (rmdir), so the members copied
-      // before the failure stay inside it under its own name, outside every published path.
-      expect(readdirSync(bin)).toEqual([stageName]);
-      expect(readdirSync(join(bin, stageName)).sort()).toEqual(
-        ['.agents', '.claude-plugin', 'LICENSE', 'VERSION', 'genie', 'plugins'].sort(),
-      );
-      expect(readdirSync(join(bin, stageName, 'plugins'))).toEqual([]);
+      expect(readdirSync(bin)).toEqual([]);
     },
   );
+
+  // Admits a payload and throws `injected` after the last member lands, once `plant` has run.
+  function failAfterCopy(plant: (stage: string, outside: string) => void) {
+    const root = makeRoot();
+    const home = join(root, 'home');
+    const bin = join(home, 'bin');
+    const external = join(root, 'external');
+    const outside = join(root, 'outside');
+    for (const path of [bin, external, outside]) mkdirSync(path, { recursive: true, mode: 0o700 });
+    writeFileSync(join(outside, 'sentinel'), 'safe\n');
+    writePayload(external, '2.0.0');
+    const name = '.install-staging-88888888-8888-4888-8888-888888888888';
+    const injected = new Error('injected copy failure');
+    const cwdBefore = lstatSync('.');
+    let failure: unknown;
+    try {
+      admitExternalInstallStaging({
+        genieHome: home,
+        externalStagingRoot: external,
+        expectedVersion: '2.0.0',
+        randomId: () => '88888888-8888-4888-8888-888888888888',
+        verifyVersion: () => true,
+        afterPayloadMemberCopied: (member) => {
+          if (member !== INSTALL_PAYLOAD_MEMBERS.at(-1)) return;
+          plant(join(bin, name), outside);
+          throw injected;
+        },
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBe(injected);
+    expect(lstatSync('.').ino).toBe(cwdBefore.ino);
+    return { bin, outside, name, stage: join(bin, name) };
+  }
+
+  test('a failed admission unlinks planted symlinks and leaves their targets untouched', () => {
+    const { bin, outside } = failAfterCopy((stage, target) => {
+      symlinkSync(target, join(stage, 'directory-link'));
+      symlinkSync(join(target, 'sentinel'), join(stage, 'plugins', 'file-link'));
+      mkdirSync(join(stage, 'plugins', 'nested'), { mode: 0o755 });
+      symlinkSync(target, join(stage, 'plugins', 'nested', 'deep-link'));
+      // A copied member keeps its source mode, so a read-only directory must not strand the stage.
+      chmodSync(join(stage, 'skills'), 0o555);
+    });
+    expect(readdirSync(bin)).toEqual([]);
+    expect(readdirSync(outside)).toEqual(['sentinel']);
+    expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('safe\n');
+  });
+
+  test('a failed admission touches neither a foreign directory at the stage name nor the moved stage', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    let kept: ReturnType<typeof failAfterCopy>;
+    let warnings: string;
+    try {
+      kept = failAfterCopy((path) => {
+        renameSync(path, `${path}-moved`);
+        mkdirSync(path, { mode: 0o700 });
+        writeFileSync(join(path, 'foreign'), 'foreign\n');
+      });
+      warnings = warn.mock.calls.join('\n');
+    } finally {
+      warn.mockRestore();
+    }
+    const { bin, name, stage } = kept;
+    expect(warnings).toContain(`left partial install staging at ${stage}: its name no longer refers`);
+    expect(readdirSync(bin).sort()).toEqual([name, `${name}-moved`]);
+    expect(readFileSync(join(stage, 'foreign'), 'utf8')).toBe('foreign\n');
+    expect(readdirSync(`${stage}-moved`).sort()).toEqual([...INSTALL_PAYLOAD_MEMBERS].sort());
+  });
+
+  test.skipIf(process.getuid?.() === 0)('a cleanup that fails keeps the stage and the original error', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    let kept: ReturnType<typeof failAfterCopy>;
+    let warnings: string;
+    try {
+      kept = failAfterCopy((path) => {
+        mkdirSync(join(path, 'sealed'), { mode: 0o755 });
+        writeFileSync(join(path, 'sealed', 'file'), 'sealed\n');
+        chmodSync(join(path, 'sealed'), 0o000);
+      });
+      warnings = warn.mock.calls.join('\n');
+    } finally {
+      warn.mockRestore();
+    }
+    const { bin, name, stage } = kept;
+    expect(warnings).toContain(`left partial install staging at ${stage}`);
+    chmodSync(join(stage, 'sealed'), 0o700);
+    expect(readdirSync(bin)).toEqual([name]);
+    expect(readdirSync(join(stage, 'sealed'))).toEqual(['file']);
+  });
 });
 
 // Bun 1.4 caches process.cwd() lazily and does not see the libc fchdir that binds the payload copy to
@@ -1111,5 +1197,165 @@ describe('admission leaves the runtime cwd where the caller had it (Bun 1.3 and 
     const out = runAdmissionChild(fixture, 'spawn', 'e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5');
     expect(out.spawn).toBe(0);
     expect(out.cwd).toBe(fixture.cwd);
+  });
+});
+
+/** A reboot can renumber the volume: each journal then records another `device`, and so another digest. */
+function renumberVolume(home: string, id: string, boot: number): void {
+  const path = join(home, '.install-history', `${id}.committed`, 'journal.json');
+  const journal = JSON.parse(readFileSync(path, 'utf8'));
+  for (const member of journal.members) {
+    for (const identity of [member.incoming, member.prior]) {
+      if (identity) Object.assign(identity, { device: String(1000 + boot), digest: String(boot).repeat(64) });
+    }
+  }
+  writeFileSync(path, `${JSON.stringify(journal)}\n`);
+}
+
+describe('prior binary backup retention', () => {
+  // Lexical order of the ids runs AGAINST install order, and so do the binary mtimes: neither a
+  // name sort nor a time sort can pass these tests by accident.
+  const IDS = [
+    '99999999-9999-4999-8999-999999999999',
+    '77777777-7777-4777-8777-777777777777',
+    '55555555-5555-4555-8555-555555555555',
+    '33333333-3333-4333-8333-333333333333',
+    '11111111-1111-4111-8111-111111111111',
+  ] as const;
+  const backupName = (id: string) => `genie-prior-${id}`;
+
+  function install(fixture: Fixture, step: number, deps: Partial<InstallPromotionDependencies> = {}) {
+    const version = `${step + 2}.0.0`;
+    rmSync(fixture.staging, { recursive: true, force: true });
+    mkdirSync(fixture.staging, { mode: 0o700 });
+    writePayload(fixture.staging, version);
+    const older = new Date(Date.UTC(2030 - step, 0, 1));
+    utimesSync(join(fixture.staging, 'genie'), older, older);
+    return promoteStagedInstall({
+      genieHome: fixture.home,
+      stagingRoot: fixture.staging,
+      expectedVersion: version,
+      verifyVersion: () => undefined,
+      dependencies: { ...deps, randomId: () => IDS[step] as string },
+    });
+  }
+
+  const prune = (fixture: Fixture, step: number) =>
+    prunePriorBinaryBackups({ genieHome: fixture.home, transactionId: IDS[step] as string });
+  const previous = (fixture: Fixture) => join(fixture.bin, '.previous');
+  const listed = (fixture: Fixture) => readdirSync(previous(fixture)).sort();
+
+  function fourInstalls(): Fixture {
+    const fixture = makeFixture();
+    for (let step = 0; step < 4; step++) install(fixture, step);
+    return fixture;
+  }
+
+  test('four promotions leave the two newest backups, by install order', () => {
+    const fixture = makeFixture();
+    for (let step = 0; step < 4; step++) {
+      install(fixture, step);
+      expect(prune(fixture, step)).toEqual([]);
+    }
+    expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
+  });
+
+  test('a volume renumbered between installs does not break the install order', () => {
+    const fixture = fourInstalls();
+    for (let step = 0; step < 4; step++) renumberVolume(fixture.home, IDS[step] as string, step + 1);
+
+    expect(prune(fixture, 3)).toEqual([]);
+    expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
+  });
+
+  test('a pile left by earlier releases is cut to two, with capability sidecars of the removed ones', () => {
+    const fixture = fourInstalls();
+    for (const id of IDS.slice(0, 4))
+      writeFileSync(join(previous(fixture), `${backupName(id)}.capabilities.json`), '{}');
+    expect(prune(fixture, 3)).toEqual([]);
+    expect(listed(fixture)).toEqual(
+      [IDS[3], IDS[2]].flatMap((id) => [backupName(id), `${backupName(id)}.capabilities.json`]),
+    );
+  });
+
+  test('foreign names, older naming schemes, symlinks and directories are left alone', () => {
+    const fixture = fourInstalls();
+    const victim = join(fixture.root, 'victim');
+    writeFileSync(victim, 'keep');
+    const link = 'genie-prior-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const directory = 'genie-prior-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const foreign = ['genie-5.0.0', 'genie-prior-manual', `${backupName(IDS[0])}.bak`, 'notes.txt'];
+    for (const name of foreign) writeFileSync(join(previous(fixture), name), name);
+    symlinkSync(victim, join(previous(fixture), link));
+    mkdirSync(join(previous(fixture), directory));
+    symlinkSync(victim, join(previous(fixture), `${backupName(IDS[0])}.capabilities.json`));
+
+    expect(prune(fixture, 3)).toEqual([]);
+
+    expect(listed(fixture)).toEqual(
+      [
+        ...foreign,
+        link,
+        directory,
+        `${backupName(IDS[0])}.capabilities.json`,
+        backupName(IDS[2]),
+        backupName(IDS[3]),
+      ].sort(),
+    );
+    expect(readFileSync(victim, 'utf8')).toBe('keep');
+  });
+
+  test('a symlinked .previous directory is never pruned through', () => {
+    const fixture = fourInstalls();
+    const elsewhere = join(fixture.root, 'elsewhere');
+    renameSync(previous(fixture), elsewhere);
+    symlinkSync(elsewhere, previous(fixture));
+
+    expect(prune(fixture, 3).join(' ')).toContain('not a physical directory');
+    expect(readdirSync(elsewhere)).toHaveLength(4);
+  });
+
+  test.each(['publish-prior-binary', 'activate-transaction'] as const)(
+    'removes nothing while a transaction interrupted at %s is pending, nor after its recovery',
+    (operation) => {
+      const fixture = makeFixture();
+      for (let step = 0; step < 3; step++) install(fixture, step);
+      expect(() => install(fixture, 3, { interruptAfterRename: (event) => event.operation === operation })).toThrow(
+        InstallPromotionInterruptedError,
+      );
+      const before = listed(fixture);
+      expect(before.length).toBeGreaterThanOrEqual(3);
+
+      expect(prune(fixture, 3)).toEqual([]);
+      expect(prune(fixture, 2)).toEqual([]);
+      expect(listed(fixture)).toEqual(before);
+
+      const [report] = recoverPendingInstallPromotions({ genieHome: fixture.home, dependencies: dependencies() });
+      expect(report?.outcome).toBe('rolledback');
+      expect(listed(fixture)).toEqual([IDS[0], IDS[1], IDS[2]].map(backupName).sort());
+    },
+  );
+
+  test('an unprovable install order removes nothing and says so', () => {
+    const fixture = fourInstalls();
+    rmSync(join(fixture.home, '.install-history', `${IDS[3]}.committed`, 'journal.json'));
+
+    expect(prune(fixture, 3).join(' ')).toContain('kept every prior binary backup');
+    expect(listed(fixture)).toHaveLength(4);
+  });
+
+  test('a removal failure is a warning and the other old backups still go', () => {
+    const fixture = fourInstalls();
+    const warnings = prunePriorBinaryBackups({
+      genieHome: fixture.home,
+      transactionId: IDS[3],
+      beforeRemove: (path) => {
+        if (path.endsWith(backupName(IDS[1]))) throw new Error('simulated EPERM');
+      },
+    });
+
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('simulated EPERM');
+    expect(listed(fixture)).toEqual([IDS[3], IDS[2], IDS[1]].map(backupName).sort());
   });
 });

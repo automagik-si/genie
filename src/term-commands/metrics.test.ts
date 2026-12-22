@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { copyFileBytes } from '../lib/byte-copy.js';
 
 const GENIE = join(import.meta.dir, '..', 'genie.ts');
 
@@ -421,7 +422,7 @@ describe('genie metrics', () => {
     // What a pre-#3134 suite run left behind: the same events, verifiable, under a test database path.
     const scratch = join(root, 'genie-task-AbCd', 'race.db');
     execFileSync('mkdir', ['-p', join(root, 'genie-task-AbCd')]);
-    execFileSync('cp', [join(repo, '.genie', 'genie.db'), scratch]);
+    copyFileBytes(join(repo, '.genie', 'genie.db'), scratch, { exclusive: true });
     const polluted = captured
       .trim()
       .split('\n')

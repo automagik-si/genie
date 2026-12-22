@@ -112,7 +112,7 @@ impl fmt::Display for Error {
             Error::Export { seq, source } => {
                 write!(
                     f,
-                    "event {seq} committed but its tasks.jsonl row was not written ({source}); run export --rebuild"
+                    "event {seq} committed but its tasks.jsonl row was not written ({source}); run 'genie task export-rebuild --project <repository path>'"
                 )
             }
             Error::Busy { path, waited, source } => write!(

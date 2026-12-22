@@ -26,6 +26,7 @@ import {
   checkContextBudget,
   checkGlobalDbContamination,
   checkIndexLaneDrift,
+  checkInstallStaging,
   checkRetiredJsonMcpEntry,
   checkSkillsChannel,
   checkSubagentModelOverride,
@@ -456,6 +457,38 @@ describe('doctorCommand — genie.db check branches', () => {
       expect(exitCode).toBe(1);
     });
   }
+});
+
+describe('checkInstallStaging', () => {
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'doctor-staging-'));
+  });
+
+  afterEach(() => {
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  test('passes when there is no bin directory or no stage in it', () => {
+    expect(checkInstallStaging(home)).toEqual([{ name: 'install staging', status: 'pass', detail: 'none left over' }]);
+    mkdirSync(join(home, 'bin', '.previous'), { recursive: true });
+    expect(checkInstallStaging(home)[0]).toMatchObject({ status: 'pass' });
+  });
+
+  test('warns once, naming every leftover stage, and removes nothing', () => {
+    const names = ['.install-staging-a', '.install-staging-b'];
+    for (const name of names) mkdirSync(join(home, 'bin', name), { recursive: true });
+    writeFileSync(join(home, 'bin', names[0] as string, 'VERSION'), '1.0.0\n');
+
+    const results = checkInstallStaging(home);
+
+    expect(results).toHaveLength(1);
+    expect(results[0]).toMatchObject({ name: 'install staging', status: 'warn' });
+    expect(results[0]?.detail).toContain(names.join(', '));
+    expect(readdirSync(join(home, 'bin')).sort()).toEqual(names);
+    expect(readdirSync(join(home, 'bin', names[0] as string))).toEqual(['VERSION']);
+  });
 });
 
 // ============================================================================
@@ -2302,5 +2335,25 @@ describe('doctor: pre-record genie leftovers', () => {
     expect(check.status).toBe('warn');
     expect(check.detail).toContain(`${join(agents, 'pm')} (proven)`);
     expect(check.detail).toContain(`${join(openclaw, 'wizard')} (proven)`);
+  });
+});
+
+describe('genie doctor — genie not on PATH', () => {
+  test('suggests the PATH line the installer prints, not `genie setup`, which changes no PATH', () => {
+    const home = mkdtempSync(join(tmpdir(), 'genie-doctor-path-'));
+    try {
+      const result = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'genie.ts'), 'doctor', '--json'], {
+        cwd: home,
+        // `which` lives in /usr/bin; no install puts genie there.
+        env: { ...process.env, HOME: home, GENIE_HOME: join(home, '.genie'), PATH: '/usr/bin:/bin', NO_COLOR: '1' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      });
+      const report = JSON.parse(result.stdout.toString()) as { checks: { name: string; suggestion?: string }[] };
+      const check = report.checks.find((entry) => entry.name === 'genie on PATH');
+      expect(check?.suggestion).toBe('Open a new shell, or run: export PATH="$HOME/.local/bin:$PATH" && hash -r');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

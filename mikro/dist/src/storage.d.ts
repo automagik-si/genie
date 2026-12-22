@@ -30,6 +30,13 @@ export declare class PgStorage {
     /** Get the underlying pg Client (for observability recorder). */
     getClient(): InstanceType<typeof Client> | null;
     /**
+     * Open an independent, non-owning PgStorage handle connected to this
+     * running pgserve instance. Each handle owns its own pg.Client so concurrent
+     * workers can run read-only transactions and observability writes in parallel
+     * without sharing a client or stopping the owner's pgserve process on `stop()`.
+     */
+    attachClient(): Promise<PgStorage>;
+    /**
      * Start pgserve and connect to it. For persistent-mode dataDirs where
      * another PgStorage instance already spawned pgserve (discovered via
      * `.mikro-server.json` sidecar), we attach as a second client instead of

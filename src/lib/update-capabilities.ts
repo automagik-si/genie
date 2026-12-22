@@ -1,38 +1,18 @@
 /**
- * Update capability probe + digest-bound rollback capability floor.
- *
- * Binary rollback must never hand control back to an updater that bypasses the
- * Codex activation gate. Every fixed binary exposes a bounded, read-only
- * `update --print-update-capabilities --json` probe reporting exactly
- * `{schemaVersion:1, reportedVersion, binarySha256, codexActivationProtocol,
- * readableIntentSchemas}`. When a binary is backed up for rollback it is paired
- * atomically with a `<backup>.capabilities.json` sidecar that binds the same
- * facts to the authenticated delivery record, backup slot, expected previous
- * version, and delivery id.
- *
- * Before any live-binary exchange, `enforceRollbackCapabilityFloor` re-opens the
- * backup and sidecar no-follow, fstat-confirms both are regular files, rehashes
- * the backup under a bounded read, runs the no-shell probe in a sterile
- * environment (<=5s, <=64 KiB, empty stderr, exactly one schema-valid JSON
- * object), requires sidecar/probe/rehash agreement, `codexActivationProtocol >=
- * 1`, support for every extant intent schema, and finally revalidates both
- * device/inode identities immediately before returning `ok`. Any mismatch,
- * tamper, malformed probe, or replacement between check/probe/exchange refuses
- * before mutation. This module never renames, swaps, or deletes the live binary;
- * it only proves a candidate backup is safe to restore.
+ * Update capability probe: `update --print-update-capabilities --json` prints exactly one
+ * `{schemaVersion:1, reportedVersion, binarySha256, codexActivationProtocol, readableIntentSchemas}`
+ * object and mutates nothing. The last two fields are fixed values kept for the report's shape;
+ * the Codex activation flow they described is gone.
  */
 
 import { createHash } from 'node:crypto';
 import { type Stats, closeSync, existsSync, constants as fsConstants, fstatSync, openSync, readSync } from 'node:fs';
 import { VERSION } from './version.js';
 
-/**
- * Current Codex activation protocol. Protocol 1 includes the rollback-floor
- * rule itself, so any binary reporting `>= 1` is known to enforce the same gate.
- */
+/** Reported as `codexActivationProtocol`. */
 export const CODEX_ACTIVATION_PROTOCOL = 1 as const;
 
-/** Intent schemas this binary can read; a rollback target must cover every extant schema. */
+/** Reported as `readableIntentSchemas`. */
 export const READABLE_INTENT_SCHEMAS: readonly number[] = [1];
 
 const CAPABILITY_SCHEMA_VERSION = 1 as const;
@@ -40,9 +20,8 @@ const HASH_BUFFER_BYTES = 64 * 1024;
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
 
 /**
- * The on-disk file this process runs AS — the file the sidecar hashes and the
- * rollback floor rehashes. Two shapes exist and each must resolve to a real,
- * hashable file:
+ * The on-disk file this process runs AS, which the report hashes. Two shapes exist and each must
+ * resolve to a real, hashable file:
  *
  * - Interpreted (`bun src/genie.ts`, or the shebang'd `dist/genie.js`):
  *   `process.execPath` is the `bun` interpreter and `argv[1]` is the genie
@@ -51,13 +30,6 @@ const MAX_BINARY_BYTES = 256 * 1024 * 1024;
  *   `argv[1]` is the virtual `/$bunfs/root/genie` entry embedded inside the
  *   executable — absent on the real filesystem (a no-follow open ENOENTs) — and
  *   `process.execPath` IS the real on-disk binary. We return `execPath`.
- *
- * Probing a backup spawns that backup path, so under a compiled backup this
- * resolves to `execPath` = the backup binary being verified, which is exactly
- * the file `publishBackupCapabilitySidecar` hashed. Preferring `execPath` when
- * `argv[1]` is a virtual bunfs entry or is absent on disk keeps probe/sidecar
- * hashes in agreement on shipped binaries while preserving script-hashing in
- * interpreted mode.
  */
 export function resolveSelfBinaryPath(): string {
   const argvScript = process.argv[1];
@@ -99,11 +71,7 @@ export interface BuildCapabilityReportOptions {
   version?: string;
 }
 
-/**
- * Build this binary's capability report by self-hashing its own executable.
- * The `binarySha256` a probe reports must equal the rehash a rollback performs
- * of the same on-disk file, which is what makes tamper detectable.
- */
+/** Build this binary's capability report by self-hashing its own executable. */
 export function buildUpdateCapabilityReport(options: BuildCapabilityReportOptions = {}): UpdateCapabilityReport {
   const binaryPath = options.binaryPath ?? resolveSelfBinaryPath();
   return {
@@ -128,8 +96,7 @@ export function serializeUpdateCapabilityReport(report: UpdateCapabilityReport):
 
 /**
  * The `update --print-update-capabilities --json` handler: emit exactly one
- * schema-valid JSON object to stdout, nothing to stderr, and exit 0. The probe
- * contract requires this output be the only thing on stdout.
+ * schema-valid JSON object to stdout, nothing to stderr, and exit 0.
  */
 export function printUpdateCapabilities(write: (text: string) => void = (text) => process.stdout.write(text)): void {
   write(`${serializeUpdateCapabilityReport(buildUpdateCapabilityReport())}\n`);

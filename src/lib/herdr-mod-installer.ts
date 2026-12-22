@@ -17,6 +17,14 @@
  *    never remove), and so does a host with no Herdr app home — genie creates
  *    no product home (A18). The app home is `$HERDR_APP_HOME`, else
  *    `~/.config/herdr-app`.
+ *  - AN APP HOME IS ONE THE APP WROTE (#3267): it holds `herdr.d.ts`, which the
+ *    Herdr app writes each time it starts, however it was installed. A folder
+ *    that merely exists is not one, and neither is whatever `$HERDR_APP_HOME`
+ *    happens to name: when that has no `herdr.d.ts`, the app home the record
+ *    already delivered into is used, if it is one.
+ *  - WRONG DELIVERY: files the record claims in a home that is no app home are
+ *    archived and removed while they still match the recorded digest. A changed
+ *    one is left in place.
  *  - NO MOD IN THE PAYLOAD is a skip, never an empty catalog (review r1
  *    MEDIUM-1): a dev release can carry this channel before the mod exists, and
  *    reading that as "the release ships no files" would retire every installed
@@ -79,11 +87,12 @@ import {
   writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fsyncParentDir, unlinkWithParentFsync } from './atomic-fs.js';
 import type { IntegrationSelection } from './runtime-integrations.js';
 import {
   type SkillsHerdrModInstall,
+  type SkillsInstallRecord,
   inspectSkillsInstallRecord,
   isSafeHerdrModFilePath,
   releaseTag,
@@ -91,10 +100,13 @@ import {
 } from './skills-installer.js';
 
 /** The mod's folder name inside Herdr's `mods/`. */
-const MOD_NAME = 'genie-herdr';
+export const MOD_NAME = 'genie-herdr';
 
 /** Files Herdr generates in a mod folder; genie never delivers or touches them. */
-const HERDR_OWNED_FILES: ReadonlySet<string> = new Set(['gpui-kit.d.ts', 'jsconfig.json']);
+export const HERDR_OWNED_FILES: ReadonlySet<string> = new Set(['gpui-kit.d.ts', 'jsconfig.json']);
+
+/** The type declarations the Herdr app writes into its home each time it starts. */
+const APP_WRITTEN_FILE = 'herdr.d.ts';
 
 /** O_NOFOLLOW is POSIX-only; Linux and macOS are the targets. */
 const O_NOFOLLOW = (fsConstants.O_NOFOLLOW ?? 0) as number;
@@ -148,9 +160,22 @@ export function runHerdrModChannelConvergence(
   if (options.selection === 'none') return skip('consent: none');
   const read = inspectSkillsInstallRecord(options.genieHome);
   if (read.status !== 'ok') return skip('no install record — run genie update');
-  const appHome = options.herdrAppHome === undefined ? resolveHerdrAppHome() : resolve(options.herdrAppHome);
-  // `statSync` follows: the configured root may be a symlink (policy above).
-  if (!isDirectory(appHome)) return skip(`no Herdr app home — ${appHome} does not exist`);
+  const configured = options.herdrAppHome === undefined ? resolveHerdrAppHome() : resolve(options.herdrAppHome);
+  const previous = read.record.herdrMod;
+  const now = options.now ?? (() => new Date());
+  let appHome: string | undefined;
+  try {
+    appHome = settleAppHome({ configured, record: read.record, genieHome: options.genieHome, now, warnings });
+  } catch (error) {
+    return fail(errorMessage(error));
+  }
+  if (appHome === undefined) {
+    for (const warning of warnings) emit(warning);
+    const reason = isDirectory(configured)
+      ? `no Herdr app — ${configured} has no ${APP_WRITTEN_FILE}, which the app writes when it starts`
+      : `no Herdr app home — ${configured} does not exist`;
+    return { ...skip(reason), warnings };
+  }
   // Every walk below starts AT a configured root, so the root itself may be a
   // symlink while each component under it is `lstat`ed (policy above).
   let source: ChainResult;
@@ -171,10 +196,10 @@ export function runHerdrModChannelConvergence(
   } catch (error) {
     return fail(errorMessage(error));
   }
-  const previousDir = read.record.herdrMod?.dir;
+  const previousDir = previous?.dir;
   if (previousDir !== undefined && previousDir !== modDir) {
     warnings.push(
-      `herdr-mod: the install record named ${previousDir}; this run installs into ${modDir}, so the files in the previous dir are no longer tracked (nothing there was moved or removed)`,
+      `herdr-mod: the install record named ${previousDir}; this run installs into ${modDir}, so any files left in the previous dir are no longer tracked`,
     );
   }
   let outcome: ApplyOutcome;
@@ -183,9 +208,9 @@ export function runHerdrModChannelConvergence(
       modDir: modReal,
       deliveredRoot: source.path,
       delivered: readDeliveredMod(source.path),
-      recorded: previousDir === modDir ? (read.record.herdrMod?.files ?? {}) : {},
+      recorded: previousDir === modDir ? (previous?.files ?? {}) : {},
       genieHome: options.genieHome,
-      now: options.now ?? (() => new Date()),
+      now,
       warnings,
     });
   } catch (error) {
@@ -200,6 +225,64 @@ export function runHerdrModChannelConvergence(
   for (const warning of warnings) emit(warning);
   emit(summaryLine(herdrMod, outcome));
   return { status: 'installed', warnings };
+}
+
+/** Follows links: the configured root may be a symlink (policy above). */
+function isAppHome(home: string): boolean {
+  try {
+    return statSync(join(home, APP_WRITTEN_FILE)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The app home this run delivers into — the configured one, else the one the
+ * record delivered into, whichever the app wrote — or undefined. A record that
+ * claims files in a home the app never wrote is retired on the way.
+ */
+function settleAppHome(args: {
+  configured: string;
+  record: SkillsInstallRecord;
+  genieHome: string;
+  now: () => Date;
+  warnings: string[];
+}): string | undefined {
+  const previous = args.record.herdrMod;
+  if (previous === undefined) return isAppHome(args.configured) ? args.configured : undefined;
+  const recordedHome = dirname(dirname(previous.dir));
+  if (!isAppHome(recordedHome)) retireWrongDelivery({ ...args, previous });
+  return [args.configured, recordedHome].find(isAppHome);
+}
+
+/**
+ * Undo a delivery into a home no Herdr app loads: archive and remove the
+ * recorded files that still match their digest, and drop those claims. A mod
+ * dir that is absent or redirected is left alone, record included.
+ */
+function retireWrongDelivery(args: {
+  record: SkillsInstallRecord;
+  previous: SkillsHerdrModInstall;
+  genieHome: string;
+  now: () => Date;
+  warnings: string[];
+}): void {
+  const { record, previous, genieHome, now, warnings } = args;
+  const chain = physicalChain(dirname(dirname(previous.dir)), ['mods', MOD_NAME], false);
+  if (chain.status !== 'ok' || chain.path !== previous.dir) return;
+  warnings.push(`herdr-mod: no Herdr app loads ${previous.dir}; retiring the files genie wrote there`);
+  const { files } = applyModPlan({
+    modDir: previous.dir,
+    deliveredRoot: '',
+    delivered: new Map(),
+    recorded: previous.files,
+    genieHome,
+    now,
+    warnings,
+    keepModified: true,
+  });
+  const herdrMod = Object.keys(files).length === 0 ? undefined : { ...previous, files };
+  writeSkillsInstallRecord(genieHome, { ...record, herdrMod });
 }
 
 function refusal(path: string): string {
@@ -224,7 +307,7 @@ type ChainResult = { status: 'ok'; path: string } | { status: 'absent' | 'redire
  * at a time, so nothing is created through a redirect). `absent` and
  * `redirected` name the first offending path.
  */
-function physicalChain(base: string, segments: readonly string[], create: boolean): ChainResult {
+export function physicalChain(base: string, segments: readonly string[], create: boolean): ChainResult {
   let current = base;
   for (const segment of segments) {
     current = join(current, segment);
@@ -242,7 +325,7 @@ function physicalChain(base: string, segments: readonly string[], create: boolea
 }
 
 /** The directory segments of a relative POSIX file path (`a/b/c.svg` → `a`, `b`). */
-function parentSegments(path: string): string[] {
+export function parentSegments(path: string): string[] {
   return path.split('/').slice(0, -1);
 }
 
@@ -259,6 +342,8 @@ interface ApplyContext {
   genieHome: string;
   now: () => Date;
   warnings: string[];
+  /** Retiring a wrong delivery: a file that no longer matches its receipt stays. */
+  keepModified?: boolean;
 }
 
 interface ApplyOutcome {
@@ -372,9 +457,14 @@ function retireDroppedFiles(context: ApplyContext, archive: ArchiveSink, outcome
       preserve(context, outcome, path, 'no longer shipped, and not a regular file');
       continue;
     }
+    if (context.keepModified && state.digest !== recorded) {
+      preserve(context, outcome, path, 'changed since genie wrote it');
+      continue;
+    }
     archive.take(path, target);
     unlinkWithParentFsync(target);
-    const how = state.digest === recorded ? 'no longer shipped' : 'no longer shipped, modified locally';
+    let how = state.digest === recorded ? 'no longer shipped' : 'no longer shipped, modified locally';
+    if (context.keepModified) how = 'no Herdr app loads it';
     context.warnings.push(
       `herdr-mod: retired ${path} — ${how}; previous contents backed up to ${archive.usedRoot() ?? ''}`,
     );
@@ -532,7 +622,7 @@ function readDeliveredMod(root: string): Map<string, string> {
 type OnDisk = { kind: 'absent' } | { kind: 'file'; digest: string } | { kind: 'other' };
 
 /** Fail-closed: anything that is not a physical regular file is `other`. */
-function inspectOnDisk(path: string): OnDisk {
+export function inspectOnDisk(path: string): OnDisk {
   let stat: ReturnType<typeof lstatSync>;
   try {
     stat = lstatSync(path);

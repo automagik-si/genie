@@ -15,6 +15,7 @@ import {
   readSync,
   readdirSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -164,6 +165,8 @@ interface InstallStagingAtApi {
   openDirectory: (parentFd: number, name: string) => number;
   mkdir: (parentFd: number, name: string, mode: number) => number;
   removeDirectory: (parentFd: number, name: string) => number;
+  /** Removes one non-directory entry; a symlink is removed, never followed. */
+  unlink: (parentFd: number, name: string) => number;
 }
 
 interface JournalMember {
@@ -284,6 +287,10 @@ export class InstallPromotionInterruptedError extends InstallPromotionError {
   }
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 function isNodeError(error: unknown, code: string): boolean {
   return error instanceof Error && 'code' in error && error.code === code;
 }
@@ -345,6 +352,7 @@ function openInstallStagingAtApi(path: string): InstallStagingAtApi | null {
         ),
       mkdir: (parentFd, name, mode) => libc.symbols.mkdirat(parentFd, cString(name), mode),
       removeDirectory: (parentFd, name) => libc.symbols.unlinkat(parentFd, cString(name), AT_REMOVEDIR),
+      unlink: (parentFd, name) => libc.symbols.unlinkat(parentFd, cString(name), 0),
     };
   } catch {
     return null;
@@ -437,7 +445,7 @@ function assertHeldInstallDirectoryVisible(fd: number, path: string, label: stri
   }
 }
 
-function removeExactHeldInstallStagingChild(liveFd: number, stagingName: string, directoryFd: number): boolean {
+function isHeldInstallStagingChild(liveFd: number, stagingName: string, directoryFd: number): boolean {
   let visibleFd: number;
   try {
     visibleFd = openOwnedInstallChildDirectory(liveFd, stagingName, 'install staging directory', 0o700);
@@ -445,17 +453,71 @@ function removeExactHeldInstallStagingChild(liveFd: number, stagingName: string,
     return false;
   }
   try {
-    if (
-      !installDirectoryObjectsEqual(fstatSync(directoryFd, { bigint: true }), fstatSync(visibleFd, { bigint: true }))
-    ) {
-      return false;
-    }
+    return installDirectoryObjectsEqual(
+      fstatSync(directoryFd, { bigint: true }),
+      fstatSync(visibleFd, { bigint: true }),
+    );
   } finally {
     closeSync(visibleFd);
   }
+}
+
+function removeExactHeldInstallStagingChild(liveFd: number, stagingName: string, directoryFd: number): boolean {
+  if (!isHeldInstallStagingChild(liveFd, stagingName, directoryFd)) return false;
   const removed = installStagingAtApi().removeDirectory(liveFd, stagingName) === 0;
   if (removed) fsyncSync(liveFd);
   return removed;
+}
+
+/**
+ * Empty a held directory through descriptor-relative calls only. An entry is entered solely when it
+ * opens as a no-follow directory; anything else, symlinks included, is unlinked by name. Must run
+ * inside runInHeldDirectory: listing moves the kernel cwd and the caller's has to be restored.
+ */
+function removeHeldContents(directoryFd: number, device: bigint): void {
+  const api = installStagingAtApi();
+  if (api.changeDirectory(directoryFd) !== 0)
+    throw new InstallPromotionError('could not list a held staging directory');
+  for (const name of readdirSync('.')) {
+    const childFd = api.openDirectory(directoryFd, name);
+    if (childFd < 0) {
+      if (api.unlink(directoryFd, name) !== 0) throw new InstallPromotionError(`could not remove staged ${name}`);
+      continue;
+    }
+    try {
+      const stat = fstatSync(childFd, { bigint: true });
+      if (stat.dev !== device || stat.uid !== currentUid()) {
+        throw new InstallPromotionError(`staged directory ${name} is foreign or on another device`);
+      }
+      // A copied directory keeps its source mode, which may deny its owner the unlinks below.
+      fchmodSync(childFd, 0o700);
+      removeHeldContents(childFd, device);
+      if (api.removeDirectory(directoryFd, name) !== 0) {
+        throw new InstallPromotionError(`could not remove staged directory ${name}`);
+      }
+    } finally {
+      closeSync(childFd);
+    }
+  }
+}
+
+/**
+ * Remove the partial stage of a failed admission, before any transaction can name it. Never throws,
+ * so the admission error stays the one the caller sees; a stage left behind is reported on stderr.
+ */
+function discardPartialInstallStaging(guard: HeldInstallStagingDirectory): void {
+  let reason = 'its name no longer refers to the directory this process created';
+  try {
+    if (isHeldInstallStagingChild(guard.liveFd, guard.stagingName, guard.directoryFd)) {
+      const { dev } = fstatSync(guard.directoryFd, { bigint: true });
+      runInHeldDirectory(guard.directoryFd, () => removeHeldContents(guard.directoryFd, dev));
+      if (removeExactHeldInstallStagingChild(guard.liveFd, guard.stagingName, guard.directoryFd)) return;
+      reason = 'the emptied directory could not be removed';
+    }
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error);
+  }
+  console.warn(`Warning: left partial install staging at ${guard.stagingRoot}: ${reason}`);
 }
 
 /** Reopen the canonical chain no-follow and require it to name the exact three held directory objects. */
@@ -718,11 +780,8 @@ export function verifyAdmittedInstallStagingPayload(guardValue: InstallStagingDi
   }
 }
 
-function copyPayloadIntoHeldStaging(
-  externalStagingRoot: string,
-  guard: InstallStagingDirectoryGuard,
-  afterPayloadMemberCopied?: (member: InstallPayloadMember) => void,
-): void {
+/** Run `operation` with the kernel cwd bound to a held staging directory, then restore the caller's. */
+function runInHeldDirectory(directoryFd: number, operation: () => void): void {
   const cwdFd = openSync('.', constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   let entered = false;
   let operationError: unknown;
@@ -730,34 +789,11 @@ function copyPayloadIntoHeldStaging(
   let resyncError: unknown;
   let resyncFailed = false;
   try {
-    if (installStagingAtApi().changeDirectory(guard.directoryFd) !== 0) {
-      throw new InstallPromotionError('could not bind payload copy to the held install staging directory');
+    if (installStagingAtApi().changeDirectory(directoryFd) !== 0) {
+      throw new InstallPromotionError('could not bind to the held install staging directory');
     }
     entered = true;
-    for (const name of INSTALL_PAYLOAD_MEMBERS) {
-      // A byte copy, never an in-kernel clone of the payload tar just extracted (#3323). The relative
-      // destination resolves against the kernel cwd, the held stage.
-      copyTreeBytes(join(externalStagingRoot, name), name);
-      afterPayloadMemberCopied?.(name);
-    }
-    const binaryFd = openSync('genie', constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const binaryStat = fstatSync(binaryFd, { bigint: true });
-      if (
-        !binaryStat.isFile() ||
-        binaryStat.isSymbolicLink() ||
-        binaryStat.uid !== currentUid() ||
-        binaryStat.nlink !== 1n
-      ) {
-        throw new InstallPromotionError('admitted Genie binary is not an owned physical file');
-      }
-      fchmodSync(binaryFd, 0o755);
-      fsyncSync(binaryFd);
-    } finally {
-      closeSync(binaryFd);
-    }
-    for (const name of INSTALL_PAYLOAD_MEMBERS) fsyncRelativePhysicalTree(name);
-    fsyncSync(guard.directoryFd);
+    operation();
   } catch (error) {
     operationError = error;
   } finally {
@@ -799,6 +835,39 @@ function copyPayloadIntoHeldStaging(
     });
   }
   if (operationError !== undefined) throw operationError;
+}
+
+function copyPayloadIntoHeldStaging(
+  externalStagingRoot: string,
+  guard: InstallStagingDirectoryGuard,
+  afterPayloadMemberCopied?: (member: InstallPayloadMember) => void,
+): void {
+  runInHeldDirectory(guard.directoryFd, () => {
+    for (const name of INSTALL_PAYLOAD_MEMBERS) {
+      // A byte copy, never an in-kernel clone of the payload tar just extracted (#3323). The relative
+      // destination resolves against the kernel cwd, the held stage.
+      copyTreeBytes(join(externalStagingRoot, name), name);
+      afterPayloadMemberCopied?.(name);
+    }
+    const binaryFd = openSync('genie', constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const binaryStat = fstatSync(binaryFd, { bigint: true });
+      if (
+        !binaryStat.isFile() ||
+        binaryStat.isSymbolicLink() ||
+        binaryStat.uid !== currentUid() ||
+        binaryStat.nlink !== 1n
+      ) {
+        throw new InstallPromotionError('admitted Genie binary is not an owned physical file');
+      }
+      fchmodSync(binaryFd, 0o755);
+      fsyncSync(binaryFd);
+    } finally {
+      closeSync(binaryFd);
+    }
+    for (const name of INSTALL_PAYLOAD_MEMBERS) fsyncRelativePhysicalTree(name);
+    fsyncSync(guard.directoryFd);
+  });
 }
 
 /**
@@ -875,7 +944,7 @@ export function admitExternalInstallStaging(options: AdmitExternalInstallStaging
     verifyInstallStagingDirectory(guard);
     return guard;
   } catch (error) {
-    removeInstallStagingDirectory(guard);
+    discardPartialInstallStaging(guard as HeldInstallStagingDirectory);
     closeInstallStagingDirectory(guard);
     throw error;
   }
@@ -2133,5 +2202,153 @@ export function promoteStagedInstall(options: PromoteStagedInstallOptions): Inst
         },
       );
     }
+  }
+}
+
+export interface PrunePriorBinaryBackupsOptions {
+  genieHome: string;
+  /** The transaction that just committed; its backup is always kept. */
+  transactionId: string;
+  /** Fault-injection seam, called before each unlink. */
+  beforeRemove?: (path: string) => void;
+}
+
+const PRIOR_BACKUP_PREFIX = 'genie-prior-';
+const RETAINED_PRIOR_BACKUPS = 2;
+
+interface ArchivedBinaryGeneration {
+  id: string;
+  incoming: PhysicalPathIdentity;
+  prior: PhysicalPathIdentity | null;
+}
+
+/**
+ * Whether two identities record the same file, for ordering backups only. Unlike the transaction's
+ * own equality it ignores `device`, which a reboot can change (macOS renumbers volumes), and
+ * `digest`, which hashes the device number.
+ */
+function sameRecordedFile(left: PhysicalPathIdentity | null, right: PhysicalPathIdentity | null): boolean {
+  if (left === null || right === null) return false;
+  const fields = ['kind', 'inode', 'mode', 'uid', 'gid', 'links', 'size', 'modifiedNanoseconds'] as const;
+  return fields.every((field) => left[field] === right[field]);
+}
+
+/** The `genie` member of every readable committed journal. Unreadable entries are simply absent. */
+function archivedBinaryGenerations(genieHome: string): ArchivedBinaryGeneration[] {
+  const historyRoot = join(genieHome, HISTORY_DIRECTORY);
+  const generations: ArchivedBinaryGeneration[] = [];
+  if (!lstatSync(historyRoot, { throwIfNoEntry: false })?.isDirectory()) return generations;
+  for (const name of readdirSync(historyRoot)) {
+    const [id, outcome] = name.split('.');
+    if (id === undefined || !TRANSACTION_ID_PATTERN.test(id) || outcome !== 'committed') continue;
+    try {
+      const journal = JSON.parse(stableFileBytes(join(historyRoot, name, JOURNAL_FILE)));
+      const binary = (journal.members as Array<Record<string, unknown>>).find((member) => member.name === 'genie');
+      if (binary === undefined) continue;
+      generations.push({
+        id,
+        incoming: parsePhysicalPathIdentity(binary.incoming),
+        prior: binary.prior === null ? null : parsePhysicalPathIdentity(binary.prior),
+      });
+    } catch {
+      // A gap here can only make the walk below keep more, never less.
+    }
+  }
+  return generations;
+}
+
+/**
+ * The backups to keep, newest first, or null when install order cannot be proven. The order comes
+ * from the journals alone: the binary one transaction displaced is the record an earlier one
+ * published. No clock or file time is consulted (a binary's mtime is its release's build time).
+ */
+function newestPriorBackups(genieHome: string, transactionId: string, present: Set<string>): Set<string> | null {
+  const generations = archivedBinaryGenerations(genieHome);
+  const newest = generations.find((generation) => generation.id === transactionId);
+  if (newest === undefined || !present.has(transactionId)) return null;
+  let current: ArchivedBinaryGeneration = newest;
+  const keep = new Set([transactionId]);
+  const visited = new Set([transactionId]);
+  while (keep.size < RETAINED_PRIOR_BACKUPS) {
+    const displaced: PhysicalPathIdentity | null = current.prior;
+    const earlier: ArchivedBinaryGeneration[] = generations.filter((generation) =>
+      sameRecordedFile(generation.incoming, displaced),
+    );
+    const next: ArchivedBinaryGeneration | undefined = earlier[0];
+    if (earlier.length !== 1 || next === undefined || visited.has(next.id)) return null;
+    visited.add(next.id);
+    if (present.has(next.id)) keep.add(next.id);
+    current = next;
+  }
+  return keep;
+}
+
+function unlinkRegularFile(path: string, beforeRemove: PrunePriorBinaryBackupsOptions['beforeRemove']): void {
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return;
+  beforeRemove?.(path);
+  unlinkSync(path);
+}
+
+/**
+ * Remove all but the two newest `.previous/genie-prior-<uuid>` backups after a committed promotion.
+ * Recovery reads only the backup named by a pending transaction, so nothing is removed while one
+ * exists. Never throws: the update already succeeded, so every problem is returned as a warning.
+ * The caller holds the lifecycle lease.
+ */
+export function prunePriorBinaryBackups(options: PrunePriorBinaryBackupsOptions): string[] {
+  const warnings: string[] = [];
+  try {
+    const genieHome = resolve(options.genieHome);
+    if (pendingTransactionPaths(genieHome).length > 0) return warnings;
+    const previousRoot = join(genieHome, 'bin', '.previous');
+    const root = lstatSync(previousRoot, { throwIfNoEntry: false });
+    if (root === undefined) return warnings;
+    if (!root.isDirectory()) return [`kept every prior binary backup: ${previousRoot} is not a physical directory`];
+    const present = new Set<string>();
+    for (const entry of readdirSync(previousRoot, { withFileTypes: true })) {
+      const id = entry.name.slice(PRIOR_BACKUP_PREFIX.length);
+      if (entry.isFile() && entry.name.startsWith(PRIOR_BACKUP_PREFIX) && TRANSACTION_ID_PATTERN.test(id)) {
+        present.add(id);
+      }
+    }
+    if (present.size <= RETAINED_PRIOR_BACKUPS) return warnings;
+    const keep = newestPriorBackups(genieHome, options.transactionId, present);
+    if (keep === null) {
+      return [`kept every prior binary backup in ${previousRoot}: the install history does not show which are newest`];
+    }
+    for (const id of present) {
+      if (keep.has(id)) continue;
+      const backup = join(previousRoot, `${PRIOR_BACKUP_PREFIX}${id}`);
+      try {
+        // Sidecar first: if it cannot go, the binary stays and the next update retries both.
+        unlinkRegularFile(`${backup}.capabilities.json`, options.beforeRemove);
+        unlinkRegularFile(backup, options.beforeRemove);
+      } catch (error) {
+        warnings.push(`could not remove the old binary backup ${backup}: ${errorMessage(error)}`);
+      }
+    }
+  } catch (error) {
+    warnings.push(`could not prune old binary backups: ${errorMessage(error)}`);
+  }
+  return warnings;
+}
+
+/**
+ * {@link prunePriorBinaryBackups} for a process that did not run the promotion. The transaction is
+ * the one whose journal published the live binary, by its recorded identity, and which no later journal
+ * displaced; without exactly that proof nothing is removed. Never throws.
+ */
+export function prunePriorBinaryBackupsForLiveBinary(options: { genieHome: string }): string[] {
+  try {
+    const genieHome = resolve(options.genieHome);
+    const live = inspectPhysicalPath(join(genieHome, 'bin', 'genie'));
+    const generations = archivedBinaryGenerations(genieHome);
+    const published = generations.filter((generation) => sameRecordedFile(generation.incoming, live));
+    const [current] = published;
+    const displaced = generations.some((generation) => sameRecordedFile(generation.prior, live));
+    if (published.length !== 1 || current === undefined || displaced) return [];
+    return prunePriorBinaryBackups({ genieHome, transactionId: current.id });
+  } catch (error) {
+    return [`could not prune old binary backups: ${errorMessage(error)}`];
   }
 }

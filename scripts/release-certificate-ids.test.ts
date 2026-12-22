@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +11,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { copyFileBytes } from '../src/lib/byte-copy.js';
 
 // A release is installed only when the certificate that signed it carries GitHub's
 // numeric ids for this repository (1030039430) and for its owner (245047546). The
@@ -483,7 +483,7 @@ function downloadAndVerify(delivery: Delivery): Run & { cosignCalls: string[]; g
   const served = join(dir, 'served');
   mkdirSync(served);
   writeFileSync(join(served, 'tarball'), 'tarball');
-  copyFileSync(delivery.bundle, join(served, 'bundle'));
+  copyFileBytes(delivery.bundle, join(served, 'bundle'), { exclusive: true });
   script(join(bin, 'curl'), [
     '#!/bin/bash',
     'out=""; url=""',

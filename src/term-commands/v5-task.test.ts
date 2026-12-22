@@ -2255,6 +2255,13 @@ describe('genie-rs pass-through (T6)', () => {
     expect(echoed(list.stdout)).toEqual(['list', '--project', repo, '--json']);
   });
 
+  test('export-rebuild hands its tail to genie-rs export --rebuild', async () => {
+    const stub = writeGenieRsStub(join(repo, 'genie-rs-stub'));
+    const r = await cliEnv(repo, { GENIE_RS_BIN: stub }, 'export-rebuild', '--project', repo);
+    expect(r.code).toBe(0);
+    expect(echoed(r.stdout)).toEqual(['export', '--rebuild', '--project', repo]);
+  });
+
   test('start and push (group 2) hand their tails to genie-rs start and push with every exit code', async () => {
     const stub = writeGenieRsStub(join(repo, 'genie-rs-stub'));
     for (const code of [0, 1, 2]) {

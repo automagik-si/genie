@@ -16,8 +16,8 @@ use std::path::PathBuf;
 
 use genie_forge::SyncOptions;
 use genie_tasks::meter::{
-    BranchUsageSummary, MAX_QUERY_BRANCHES, MeterRowState, MeterTaskRow, QUERY_WINDOWS, query_repo_by_branches,
-    query_repo_by_task, query_repo_by_task_in, repo_aliases_for_query, repo_slug_of_project,
+    BranchUsageSummary, MAX_QUERY_BRANCHES, MeterCostState, MeterRowState, MeterTaskRow, QUERY_WINDOWS,
+    query_repo_by_branches, query_repo_by_task, query_repo_by_task_in, repo_aliases_for_query, repo_slug_of_project,
 };
 use genie_tasks::store::{Listed, Store, open_store_read};
 use genie_tasks::{Lane, StartOptions, StoredEvent, VerbError, genie_home, rebuild};
@@ -43,6 +43,8 @@ pub const USAGE: &str = "usage: genie-rs <verb> [options]
   link <gh-N|gl-N|gn-N> (--pr <url> | --branch <b>) [--project <path>] [--json]
   unlink <id> (--pr <url> | --branch <b>) [--project <path>] [--json]
   push [<task branch>] [--project <worktree>]     push HEAD to the task worktree's recorded branch
+
+from the genie CLI: genie task forge-sync | v7-status | v7-list | start | push | export-rebuild
 
 exit: 0 ok, 1 failed, 2 refused (nothing changed)";
 
@@ -381,11 +383,52 @@ fn status(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Project only the list. Keep both immutable keys addressable by status and replay.
+/// A meter alias alone grants no authority to suppress a PR, so a transfer must be in both
+/// `TRANSFERS` and the meter's previous names. Only reviewed GitHub transfers belong here
+/// (Genie #3272: old endpoint redirected, canonical PR merged).
+/// Only `merged` is proof: a closed PR can be reopened, and a recorded `closed` never moves back.
+fn reconcile_transfers(rows: &mut Vec<Listed>) {
+    use genie_tasks::TaskState::{Merged, Opened};
+    const TRANSFERS: &[(&str, &str)] = &[("github.com/automagik-dev/genie", "github.com/automagik-si/genie")];
+
+    let mut superseded = std::collections::BTreeSet::new();
+    for listed in rows.iter() {
+        let t = &listed.row;
+        if !untracked_github(listed) || t.state != Merged || listed.pr_lead_min.is_none() {
+            continue;
+        }
+        let Some((slug, number)) = t.url.strip_prefix("https://").and_then(|s| s.split_once("/pull/")) else {
+            continue;
+        };
+        if !number.parse::<u64>().is_ok_and(|n| n > 0 && n.to_string() == number) {
+            continue;
+        }
+        for &(old, current) in TRANSFERS {
+            if slug == current && repo_aliases_for_query(current).contains(&old) {
+                superseded.insert((format!("https://{old}/pull/{number}"), listed.lifecycle.opened_at.clone()));
+            }
+        }
+    }
+    rows.retain(|l| {
+        l.row.state != Opened
+            || !untracked_github(l)
+            || l.lifecycle.opened_at.is_none()
+            || !superseded.contains(&(l.row.url.clone(), l.lifecycle.opened_at.clone()))
+    });
+}
+
+fn untracked_github(listed: &Listed) -> bool {
+    let t = &listed.row;
+    t.task.is_empty() && t.forge == "github" && t.task_key == format!("pr:github:{}", t.url)
+}
+
 fn list(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     let flags = parse(args, Extra::None)?;
     no_positionals(&flags)?;
     let store = open_store_read(&flags.project()?)?;
-    let tasks = store.listed()?;
+    let mut tasks = store.listed()?;
+    reconcile_transfers(&mut tasks);
     if flags.json {
         writeln!(out, "{}", Value::Array(tasks_json(&store, &tasks)))?;
     } else {
@@ -434,8 +477,14 @@ fn usage(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
         return Ok(());
     };
     for r in &a.rows {
-        let tokens = r.tokens.as_ref().map_or("–".to_string(), |t| t.total.to_string());
-        let usd = r.cost.as_ref().and_then(|c| c.usd).map_or("–".to_string(), |u| format!("${u:.4}"));
+        // A stale or missing row shows neither; a partial cost is a lower bound and says so.
+        let measured = matches!(r.state, MeterRowState::Measured | MeterRowState::Zero);
+        let tokens = r.tokens.as_ref().filter(|_| measured).map_or("–".to_string(), |t| t.total.to_string());
+        let usd = r.cost.as_ref().filter(|_| measured).and_then(|c| {
+            let mark = if c.state == MeterCostState::Partial { " (partial)" } else { "" };
+            c.usd.map(|u| format!("${u:.4}{mark}"))
+        });
+        let usd = usd.unwrap_or_else(|| "–".to_string());
         let line = format!("{}  {tokens} tokens  {usd}  {}", r.task, r.reason.as_deref().unwrap_or(""));
         writeln!(out, "{}", line.trim_end())?;
     }

@@ -37,7 +37,6 @@ import { registerIdeaCommand } from './term-commands/idea.js';
 import { registerInitCommand } from './term-commands/init.js';
 import { registerMetricsCommand } from './term-commands/metrics.js';
 import { registerMikroCommands } from './term-commands/mikro.js';
-import { registerOrcaCommands } from './term-commands/orca.js';
 import { registerV5BoardCommands } from './term-commands/v5-board.js';
 import { registerV5TaskCommands } from './term-commands/v5-task.js';
 import { registerWishCommands } from './term-commands/wish.js';
@@ -97,15 +96,8 @@ program
   .description('Configure genie settings')
   .option('--quick', 'Accept all defaults')
   .option('--shortcuts', 'Only configure keyboard shortcuts')
-  .option('--terminal', 'Only configure terminal defaults')
-  .option('--session', 'Only configure session settings')
-  .addOption(
-    // Retired with Orca mode: a hidden one-release stub that prints the notice.
-    new Option('--orchestration-mode <mode>', 'Retired: Orca mode no longer exists')
-      .choices(['standalone', 'orca'])
-      .hideHelp()
-      .conflicts(['quick', 'shortcuts', 'terminal', 'session', 'reset', 'show']),
-  )
+  .option('--terminal', 'Accepted for old scripts; configures nothing')
+  .option('--session', 'Accepted for old scripts; configures nothing')
   .option('--reset', 'Reset configuration to defaults')
   .option('--show', 'Show current configuration')
   .action(async (options: SetupOptions) => {
@@ -236,7 +228,9 @@ program
 
 program
   .command('uninstall')
-  .description('Remove Genie CLI, plugins, marker-owned agents, and hooks')
+  .description(
+    'Remove the Genie CLI, its ~/.genie home (backups and a non-empty worktrees/ folder kept), its client plugin registrations and the skills, workflows and Herdr mod files it recorded',
+  )
   .option('--remove-marketplace', 'Also remove the shared Automagik marketplace registrations')
   .action(uninstallCommand);
 
@@ -267,7 +261,6 @@ registerDesktopCommand(program);
 registerIdeaCommand(program);
 registerMikroCommands(program);
 registerMetricsCommand(program);
-registerOrcaCommands(program);
 registerWishCommands(program);
 
 // ============================================================================

@@ -14,5 +14,6 @@
         "badge": "genie.tasks.waiting"
       }
     ]
-  }
+  },
+  "palette": [{ "title": "Tasks", "command": "mod.open", "args": { "name": "genie-herdr" }, "words": "genie board" }]
 }
