@@ -208,6 +208,36 @@ async function assertManagerDisabled(
   return statuses;
 }
 
+/** The real cookie with one signature character changed: right name, bad credential. */
+export function tamperedCookie(cookie: string): string {
+  const at = cookie.length - 5;
+  return `${cookie.slice(0, at)}${cookie[at] === 'A' ? 'B' : 'A'}${cookie.slice(at + 1)}`;
+}
+
+/**
+ * Every route refuses a missing and a tampered cookie, and a mutation from
+ * another origin is refused although its cookie is good.
+ */
+async function assertFence(origin: string, cookie: string): Promise<void> {
+  const send = (path: string, sent: Record<string, string>) => {
+    const mutation = path === 'action';
+    return fetch(`${origin}/api/genie-board/${path}`, {
+      method: mutation ? 'POST' : 'GET',
+      headers: { origin, 'content-type': 'application/json', 'sec-fetch-site': 'same-origin', ...sent },
+      ...(mutation ? { body: JSON.stringify({ action: 'list', workspaceId: 'x' }) } : {}),
+    });
+  };
+  for (const path of GENIE_ROUTES) {
+    for (const bad of ['', tamperedCookie(cookie)]) {
+      const { status } = await send(path, { cookie: bad });
+      if (status !== 401) throw new Error(`/api/genie-board/${path} answered ${status} to a missing/tampered cookie`);
+    }
+  }
+  const foreign = await send('action', { cookie, origin: 'https://evil.test', 'sec-fetch-site': 'cross-site' });
+  if (foreign.status !== 403) throw new Error(`A cross-origin mutation answered ${foreign.status}`);
+  console.log('fence: missing and tampered cookie 401 on every route, cross-origin mutation 403: OK');
+}
+
 const root = resolve(import.meta.dir, '..');
 async function main(): Promise<void> {
   // Resolved before the temp tree exists, so a missing Host leaves nothing behind.
@@ -321,12 +351,6 @@ async function main(): Promise<void> {
     const exchange = await fetch(launchUrl, { redirect: 'manual' });
     const cookie = exchange.headers.get('set-cookie')?.split(';')[0];
     if (!cookie) throw new Error('DSH token exchange did not set cookie');
-    for (const invalidCookie of ['', 'dsh_session=invalid']) {
-      const denied = await fetch(`${origin}/api/genie-board/health`, {
-        headers: { origin, cookie: invalidCookie, 'sec-fetch-site': 'same-origin' },
-      });
-      if (denied.status !== 401) throw new Error('Missing/invalid DSH cookie was accepted');
-    }
     const request = async (path: string, data?: unknown) => {
       const response = await fetch(`${origin}/api/genie-board/${path}`, {
         method: data === undefined ? 'GET' : 'POST',
@@ -347,6 +371,7 @@ async function main(): Promise<void> {
       }
     }
     if (!health.compatible) throw new Error(`Incompatible health: ${JSON.stringify(health)}`);
+    await assertFence(origin, cookie);
     const workspaces = await request('workspaces');
     const workspaceId = workspaces[0]?.id;
     const boards = await request('action', { action: 'list', workspaceId });

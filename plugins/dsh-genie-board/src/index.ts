@@ -2,7 +2,7 @@ import sourcePackage from '../../../package.json';
 declare const __GENIE_BUILD_VERSION__: string;
 import { type ManagerConfig, resolveManagerConfig, schemaOf, socketDeadlineOf } from './config';
 import { compatible, execute, hostEnvironment, resolveExecutable } from './process';
-import { type HostContext, type RuntimeVerdict, createRuntime, requireService } from './runtime';
+import { type HostContext, type RuntimeVerdict, admissionOf, createRuntime, requireService } from './runtime';
 import type { Registry } from './service';
 
 /**
@@ -55,9 +55,9 @@ export async function apply(ctx: HostContext, rawConfig?: unknown): Promise<void
   // Validate every required host service once, here, with a named error.
   requireService<Registry>(ctx, 'workspaceRegistry', 'list');
   requireService<HostContext['webServer']>(ctx, 'webServer', 'register');
-  requireService<HostContext['connection']>(ctx, 'connection', 'requestRejection');
+  const admission = admissionOf(ctx);
   const verdict = await verdictOf(config);
-  const runtime = createRuntime(ctx, config, verdict);
+  const runtime = createRuntime(ctx, config, verdict, admission);
   ctx.effect(() => {
     const disposers = [
       ctx.provide('genieRuntime', runtime),
