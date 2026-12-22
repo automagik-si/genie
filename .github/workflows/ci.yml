@@ -406,14 +406,19 @@ jobs:
         working-directory: plugins/genie-dsh
         run: node scripts/build-client.mjs --check
 
+      # DSH's own dependencies are ranges with no lockfile: `--before` resolves all of them as of
+      # one date, so an upstream release cannot turn this required job red. Move it with the version.
       - name: Install the DSH harness
-        run: npm install --prefix "${RUNNER_TEMP}/dsh" --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
+        run: npm install --prefix "${RUNNER_TEMP}/dsh" --before=2026-12-22T00:00:00Z --fetch-retries=5 --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
 
       - name: Test
         working-directory: plugins/genie-dsh
         env:
           DSH_HARNESS: ${{ runner.temp }}/dsh
-        run: npm test
+        # `node --test` passes when its glob matches nothing, so the files are listed first.
+        run: |
+          ls test/*.test.js
+          npm test
 
   # Umbrella status check. Branch protection is configured to require
   # "Quality Gate (typecheck + lint + test)" as a required status, so the

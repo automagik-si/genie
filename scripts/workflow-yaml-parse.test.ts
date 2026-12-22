@@ -339,8 +339,13 @@ describe('the genie-dsh tests in CI (#3270)', () => {
     const ci = workflow(CI);
     const script = runScripts(job(ci, 'genie-dsh'));
     expect(script).toMatch(/npm install [^\n]*--ignore-scripts [^\n]*@deepseek-ai\/dsh@\d+\.\d+\.\d+(-[\w.]+)?$/m);
+    // DSH ships dependency ranges and no lockfile, so the date is what keeps a later upstream
+    // release from changing what this required job installs.
+    expect(script).toMatch(/npm install [^\n]*--before=\d{4}-\d{2}-\d{2}T/);
     expect(script).toContain('node scripts/build-client.mjs --check');
-    expect(script).toContain('npm test');
+    // `node --test` exits 0 when its glob matches no file; `ls` does not.
+    expect(script).toMatch(/ls test\/\*\.test\.js[^\n]*\n\s*npm test/);
+    expect(JSON.stringify(job(ci, 'genie-dsh'))).not.toContain('continue-on-error');
     const gate = job(ci, 'quality-gate');
     expect(needsOf(gate)).toContain('genie-dsh');
     // `needs` alone decides nothing under `if: always()`: the verdict script has to read it.
