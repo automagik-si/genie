@@ -137,7 +137,8 @@ impl Fx {
     fn forge_sync(&self, prs: &[Value], fetch_url: &Path) {
         git(&self.repo, &["remote", "set-url", "origin", GITHUB]);
         fs::write(self.bin.join("list.json"), Value::Array(prs.to_vec()).to_string()).unwrap();
-        let out = self.run(&["forge-sync"]);
+        // These fixtures carry fixed timestamps, so a normal pass drops them once they leave its 30-day window.
+        let out = self.run(&["forge-sync", "--full"]);
         assert_eq!(code(&out), 0, "{}", stderr(&out));
         git(&self.repo, &["remote", "set-url", "origin", fetch_url.to_str().unwrap()]);
     }
