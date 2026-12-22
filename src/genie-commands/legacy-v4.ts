@@ -83,7 +83,7 @@ export interface V4LegacyManifest {
 // on the v5 tree. "no refs" = zero hits outside tests. Deliberately EXCLUDED as
 // live or uncertain: bin/, worktrees/, state-backups/, logs/* (except
 // scheduler.log), genie.db*, config.json, keys/, plugins/, skills/, templates/,
-// scripts/, tmux.conf (written by setup.ts:437), tmux*.conf.bak + tui-* +
+// scripts/, tmux.conf (written by earlier `genie setup`), tmux*.conf.bak + tui-* +
 // .generated.theme.conf (TUI/smart-install surface — uncertain, KEEP).
 const HOME_RESIDUE: readonly HomeResidueEntry[] = [
   {

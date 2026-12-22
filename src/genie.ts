@@ -96,8 +96,8 @@ program
   .description('Configure genie settings')
   .option('--quick', 'Accept all defaults')
   .option('--shortcuts', 'Only configure keyboard shortcuts')
-  .option('--terminal', 'Only configure terminal defaults')
-  .option('--session', 'Only configure session settings')
+  .option('--terminal', 'Accepted for old scripts; configures nothing')
+  .option('--session', 'Accepted for old scripts; configures nothing')
   .option('--reset', 'Reset configuration to defaults')
   .option('--show', 'Show current configuration')
   .action(async (options: SetupOptions) => {
