@@ -135,7 +135,7 @@ and copy reports. Genie keeps a wish record while its folder is present, plus up
 whose folders are gone. The team view projects the newest 30 records. A wish record (v2) keeps its binding (the remote only in the form
 above: an `http(s)` URL without its user name or password), its base commit, its outcome, and
 the evidence: every git command the host ran for it as `{ step, argv, code, ms }` (the newest 40),
-with the base, head and ahead counts. Records written before v2 load and show as they did.
+with the base, head and ahead counts, and git's own message for a refused fetch-back (`fetchError`). Records written before v2 load and show as they did.
 
 ## Host requirements
 

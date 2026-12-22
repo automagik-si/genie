@@ -648,6 +648,7 @@ export function install(rt) {
     if (!awaitsEnd(entry)) return;
     const evidence = entry.evidence ?? newEvidence();
     entry.evidence = evidence;
+    evidence.fetchError = undefined; // a `lost` wish is settled twice; JSON drops the key
     const g = gitRunner({ note: (command) => noteCommand(evidence, command) });
     const { repo, folder, branch } = entry;
     // A v1 record (granted before v2) names its base commit `base`.
