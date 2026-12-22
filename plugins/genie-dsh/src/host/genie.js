@@ -45,6 +45,8 @@ export const GENIE_NAMES = ['Genie', 'Genie Bot', 'The Genie'];
 export const GENIE_PROJECT = 'genie';
 export const WISHES_KEPT = 30;
 // A tool's text result, drawn as the team's own tools draw theirs (bots-dsh src/host/tools.js).
+// Shown for a record of an older release, whose only text is git's own, paths included.
+const OLD_REASON = 'the work could not be brought back into the project';
 const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] };
 
 const GENIE_RULES = [
@@ -653,10 +655,13 @@ export function install(rt) {
     const { repo, folder, branch } = entry;
     // A v1 record (granted before v2) names its base commit `base`.
     const baseSha = entry.baseSha ?? entry.base;
-    // `errors` is shown in the team view, so it holds no path; git's own words go to the log.
+    // `errors` becomes `reason`, shown in the team view, so it holds no path; git's words go to the log.
     const errors = [];
     const raw = [];
     const refused = async (name, tip, error) => {
+      // Nothing is lost when the project's branch already holds the tip.
+      const held = ['merge-base', '--is-ancestor', tip, `refs/heads/${name}`];
+      if (tip !== null && (await g('fetch-held', held, repo)).ok) return;
       errors.push(`${name}: not brought back, ${await fetchRefusal(repo, folder, name, tip, g)}`);
       raw.push(`${name}: ${error}`);
     };
@@ -704,10 +709,10 @@ export function install(rt) {
     if (Object.keys(given).length > 0) evidence.given = given;
     entry.state = state;
     entry.endedAt = Date.now();
-    if (errors.length > 0) {
-      entry.error = errors.join('; ');
-      rt.warn?.('genie: wish %s: %s', branch, raw.join('; '));
-    } else entry.error = undefined; // JSON drops it
+    // `error` is where releases up to 0.2.4 kept git's raw text; it is never sent out.
+    entry.error = undefined; // JSON drops both
+    entry.reason = errors.length > 0 ? errors.join('; ') : undefined;
+    if (errors.length > 0) rt.warn?.('genie: wish %s: %s', branch, raw.join('; '));
     save();
   }
 
@@ -801,7 +806,7 @@ export function install(rt) {
           // A v2 wish carries its state (wishes.js), which the row shows instead of the task status.
           wishes: load()
             .wishes.slice(0, WISHES_KEPT)
-            .map(({ slug, title, branch, sessionId, botId, at, state, error }) => ({
+            .map(({ slug, title, branch, sessionId, botId, at, state, error, reason = error && OLD_REASON }) => ({
               slug,
               title,
               branch,
@@ -809,7 +814,7 @@ export function install(rt) {
               botId,
               at,
               ...(state === undefined ? {} : { state }),
-              ...(error === undefined ? {} : { error }),
+              ...(reason === undefined ? {} : { reason }),
             })),
         },
       })),

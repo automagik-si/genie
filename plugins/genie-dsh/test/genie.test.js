@@ -659,7 +659,7 @@ test('an ended wish says how it turned out: a failed one names why, a stopped on
     short: 'Failed',
     full: 'Failed: the provider refused the key',
   });
-  assert.deepEqual(outcomeOf({ state: 'failed', error: 'wish/x: git fetch failed\nhint', summary: 'agent summary' }), {
+  assert.deepEqual(outcomeOf({ state: 'failed', reason: 'wish/x: git fetch failed\nhint', summary: 'agent summary' }), {
     state: 'failed',
     short: 'Failed',
     full: 'Failed: wish/x: git fetch failed',

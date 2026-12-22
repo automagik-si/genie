@@ -773,13 +773,13 @@ test('T6/F5: failed fetchWishBranch on wish branch sets state=failed, preserves 
   turnEnd('session-1');
   const wish = await settled(team, 'diverged');
   assert.equal(wish.state, 'failed');
-  assert.equal(typeof wish.error, 'string');
-  assert.equal(wish.error, 'wish/diverged: not brought back, it has new commits in the project');
+  assert.equal(typeof wish.reason, 'string');
+  assert.equal(wish.reason, "wish/diverged: not brought back, its branch and the project's have diverged");
   assert.equal(gitIn(repo, 'rev-parse', 'wish/diverged'), repoTipBefore);
 
   const viewWish = team.record.views[0]().genie.wishes[0];
   assert.equal(viewWish.state, 'failed');
-  assert.equal(viewWish.error, wish.error);
+  assert.equal(viewWish.reason, wish.reason);
   const out = outcomeOf(viewWish);
   assert.equal(out.state, 'failed');
   assert.equal(out.short, 'Failed');
@@ -805,13 +805,13 @@ test('T6/F5: failed fetchWishBranch on scoped given branch sets state=failed and
   turnEnd('session-1');
   const wish = await settled(team, 'scoped-fail');
   assert.equal(wish.state, 'failed');
-  assert.equal(typeof wish.error, 'string');
-  assert.equal(wish.error, 'wish/earlier: not brought back, it has new commits in the project');
+  assert.equal(typeof wish.reason, 'string');
+  assert.equal(wish.reason, "wish/earlier: not brought back, its branch and the project's have diverged");
   assert.equal(gitIn(repo, 'rev-parse', 'wish/earlier'), repoTipBefore);
 
   const viewWish = team.record.views[0]().genie.wishes[0];
   assert.equal(viewWish.state, 'failed');
-  assert.match(viewWish.error ?? '', /wish\/earlier/);
+  assert.match(viewWish.reason ?? '', /wish\/earlier/);
 });
 
 // A given branch the wish never changed: a refused fetch-back loses nothing.
@@ -841,7 +841,7 @@ for (const [name, block] of [
     turnEnd('session-1');
     const wish = await settled(team, 'untouched');
     assert.equal(wish.state, 'local-only');
-    assert.equal(wish.error, undefined);
+    assert.equal(wish.reason, undefined);
     const given = wish.evidence.given['wish/earlier'];
     assert.equal(given.moved, false);
     assert.notEqual(given.fetch, 0);
@@ -864,7 +864,7 @@ test('T6/F5: a changed given branch that is checked out elsewhere fails the wish
   turnEnd('session-1');
   const wish = await settled(team, 'held');
   assert.equal(wish.state, 'failed');
-  assert.equal(wish.error, 'wish/earlier: not brought back, it is checked out elsewhere');
+  assert.equal(wish.reason, 'wish/earlier: not brought back, it is checked out elsewhere');
   assert.match(wish.evidence.given['wish/earlier'].fetchError, /refs\/heads\/wish\/earlier/);
 });
 
@@ -873,7 +873,7 @@ test('T6/F5: a failed task keeps its own reason ahead of a refused fetch-back', 
   const full = (status) => {
     const roster = {
       tasks: { s: { status, summary: 'Tests broke.' } },
-      genie: { wishes: [{ botId: 'g', sessionId: 's', state: 'failed', error: 'wish/x: not brought back' }] },
+      genie: { wishes: [{ botId: 'g', sessionId: 's', state: 'failed', reason: 'wish/x: not brought back' }] },
     };
     return outcomeOf(endedWishesOf(roster, 'g')[0]).full;
   };
@@ -894,7 +894,7 @@ test('T6/F5: a wish branch that cannot be read in its copy fails the wish withou
   turnEnd('session-1');
   const wish = await settled(team, 'gone');
   assert.equal(wish.state, 'failed');
-  assert.equal(wish.error, "wish/gone could not be read in the wish's copy");
+  assert.equal(wish.reason, "wish/gone could not be read in the wish's copy");
 });
 
 test('T6/F5: a fetch-back that succeeds on the second settle leaves no refusal in the evidence', async () => {
@@ -910,4 +910,66 @@ test('T6/F5: a fetch-back that succeeds on the second settle leaves no refusal i
   const wish = await until(() => savedWishes(lost.team).find((w) => w.state !== 'lost'), 'lost to settle');
   assert.equal(wish.state, 'local-only');
   assert.equal(wish.evidence.fetchError, undefined);
+});
+
+test('T6/F5: a record from an older release shows a generic reason in the view, never its raw git text', async () => {
+  const { repo } = await workingWish();
+  const file = join(dir, 'home', 'genie.json');
+  const saved = JSON.parse(readFileSync(file, 'utf8'));
+  Object.assign(saved.wishes[0], {
+    state: 'failed',
+    error: `wish/work: fatal: refusing to fetch into branch checked out at '${repo}-linked'`,
+  });
+  writeFileSync(file, JSON.stringify(saved));
+
+  const again = restart(repo);
+  await again.rt.genieReady;
+  const [viewWish] = again.team.record.views[0]().genie.wishes;
+  assert.equal(viewWish.reason, 'the work could not be brought back into the project');
+  assert.equal(viewWish.error, undefined);
+  assert.ok(!JSON.stringify(viewWish).includes(repo));
+});
+
+test('T6/F5: a follow-up that amends its given branch is told the branches diverged', async () => {
+  const { repo } = scopedRepo();
+  const team = genieIn(repo);
+  const { rt, tools, turnEnd } = compose(team);
+  await rt.genieReady;
+  await grant(tools, 'g', { title: 'Amend', wish: 'w', branches: ['wish/earlier'] });
+  const folder = wishFolder(repo, 'amend');
+  gitIn(folder, 'switch', '-q', 'wish/earlier');
+  gitIn(
+    folder,
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@t',
+    'commit',
+    '-q',
+    '--amend',
+    '--allow-empty',
+    '-m',
+    'reworded',
+  );
+  gitIn(folder, 'switch', '-q', 'wish/amend');
+
+  turnEnd('session-1');
+  const wish = await settled(team, 'amend');
+  assert.equal(wish.state, 'failed');
+  assert.equal(wish.reason, "wish/earlier: not brought back, its branch and the project's have diverged");
+});
+
+test('T6/F5: a refused fetch-back does not fail a wish whose commit the project already has', async () => {
+  const { repo } = await workingWish();
+  const lost = restart(repo, { tasks: {}, resumesDone: resumed() });
+  await lost.rt.genieReconciled;
+  assert.equal(savedWishes(lost.team)[0].state, 'lost');
+  // The lost pass brought the branch into the project; the user now has it checked out.
+  gitIn(repo, 'worktree', 'add', '-q', `${repo}-held`, 'wish/work');
+
+  lost.turnEnd('session-1');
+  const wish = await until(() => savedWishes(lost.team).find((w) => w.state !== 'lost'), 'lost to settle');
+  assert.equal(wish.state, 'local-only');
+  assert.equal(wish.reason, undefined);
+  assert.equal(typeof wish.evidence.fetchError, 'string', 'the refusal stays in the evidence');
 });

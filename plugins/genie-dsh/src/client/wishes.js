@@ -63,7 +63,7 @@ const firstLine = (value) =>
 
 function endedOutcome(wish) {
   const state = wish.state ?? wish.status;
-  const errorReason = firstLine(wish.error);
+  const errorReason = firstLine(wish.reason);
   if (state === 'failed') {
     const summary = firstLine(wish.summary);
     // A task that failed itself says why first; a refused fetch-back follows.

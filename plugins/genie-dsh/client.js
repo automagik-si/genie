@@ -109,7 +109,7 @@ function outcomeOf(wish, stopped = false) {
 var firstLine = (value) => String(value ?? "").split("\n")[0].trim();
 function endedOutcome(wish) {
   const state = wish.state ?? wish.status;
-  const errorReason = firstLine(wish.error);
+  const errorReason = firstLine(wish.reason);
   if (state === "failed") {
     const summary = firstLine(wish.summary);
     const reason = wish.status === "failed" && summary && errorReason ? `${summary.replace(/[.;]$/, "")}; ${errorReason}` : errorReason || summary;
