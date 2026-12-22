@@ -429,7 +429,7 @@ describe('Group E release and documentation contracts', () => {
       expect(read(path)).toContain('branches: [main, dev]');
     }
     expect(read('.github/workflows/version.yml')).toContain(
-      "!contains(github.event.workflow_run.head_commit.message, '[release-manifest]')",
+      "!startsWith(github.event.workflow_run.head_commit.message, 'chore(release): advance eligible manifests ')",
     );
   });
 
