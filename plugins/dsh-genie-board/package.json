@@ -1,6 +1,6 @@
 {
   "name": "@automagik/genie-dsh-board",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "minimumGenieVersion": "5.260915.5",
   "license": "Apache-2.0",
   "type": "module",
@@ -19,7 +19,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
-    "esbuild": "^0.28.1",
+    "esbuild": "0.28.1",
     "zod": "3.25.76"
   },
   "engines": {
