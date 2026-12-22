@@ -252,7 +252,7 @@ The immutable artifacts are the three Host bundles — `dist/index.js`,
 `dist/board.js`, `dist/workflows.js` — and `dist/client.js`
 (browser). Each is enumerated explicitly in `DSH_PLUGIN_MEMBERS`; the attested
 tarball gaining or losing a member is a reviewed change, never a build detail.
-Source builds use the root checkout version as their compatibility floor.
+Source, git and plugin-lane builds enforce the `minimumGenieVersion` this package declares.
 Release packaging stamps `minimumGenieVersion` and package version together and
 rebuilds the Host with that exact candidate without changing checkout metadata. Startup
 checks strict SemVer using the fixed executable's version; incompatible or invalid
