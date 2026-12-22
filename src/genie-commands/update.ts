@@ -68,7 +68,7 @@ import {
 import { parseReleaseVersion, scanPhysicalTree } from '../lib/release-payload-proof.js';
 import { type IntegrationSelection, readIntegrationConsent } from '../lib/runtime-integrations.js';
 import { type SkillsChannelConvergenceResult, runSkillsChannelConvergence } from '../lib/skills-installer.js';
-import { printOut, writeErr, writeOut } from '../lib/term-output.js';
+import { printErr, printOut, writeErr, writeOut } from '../lib/term-output.js';
 import { printUpdateCapabilities } from '../lib/update-capabilities.js';
 import { VERSION } from '../lib/version.js';
 import { type WorkflowsChannelConvergenceResult, runWorkflowsChannelConvergence } from '../lib/workflows-installer.js';
@@ -2095,7 +2095,7 @@ function runPostDeliveryConvergenceMode(): void {
     // Last, and here because this is the newly installed binary: the one that promoted it may be a
     // release that never pruned. One stderr line, never stdout or the exit code.
     const warnings = prunePriorBinaryBackupsForLiveBinary({ genieHome: GENIE_HOME });
-    if (warnings.length > 0) console.error(warnings.join('; '));
+    if (warnings.length > 0) printErr(warnings.join('; '));
   } catch (cause) {
     error(`Post-delivery convergence failed: ${errMsg(cause)}`);
     process.exitCode = 1;
