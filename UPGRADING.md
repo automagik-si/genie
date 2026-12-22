@@ -60,6 +60,11 @@ If it still refuses, or installs a release without the fix, move the folder `~/.
 `~/.genie` and run the installer again. Do not delete that folder: it holds what remains of the previous install. With
 `GENIE_HOME` set, look there instead of `~/.genie`.
 
+If it says another Genie lifecycle command is active and none is running, the restart left a lock behind. It expires
+after 10 minutes. If the message persists, remove `.genie-lifecycle-<id>.lock`, which sits beside `~/.genie`.
+
+On the dev channel, put `GENIE_CHANNEL=dev` before `bash` in the command above, or the installer moves you to stable.
+
 ### Repository rename (2026-11)
 
 The repository was renamed from `automagik-dev/genie` to `automagik-si/genie`. GitHub signs each release with a

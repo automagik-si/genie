@@ -58,7 +58,7 @@ program
       // Preflight/link failures are operator-fixable environment problems
       // (e.g. a group-writable ~/.local/bin); print the remedy, never a stack.
       const name = error instanceof Error ? error.name : '';
-      if (name === 'CanonicalInstallLinkError' || name === 'InstallPromoteCommandError') {
+      if (['CanonicalInstallLinkError', 'InstallPromoteCommandError', 'InstallPromotionError'].includes(name)) {
         printErr(`\u2716 ${(error as Error).message}`);
         process.exitCode = 1;
         return;
