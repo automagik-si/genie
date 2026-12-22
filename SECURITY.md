@@ -143,6 +143,8 @@ A v7 release on those manifests must pass every check:
 | Signed by `release-publish.yml@refs/heads/main` in this repository | refuses before installing |
 | Manifest and delivery descriptor keep exactly the schema-v1 fields, with version 1 | refuses before installing |
 | Manifest lists the host's platform and no platform v6 does not know | refuses before installing |
+| Release is tagged `v<version>` in this repository, `tarball_base` names it, and it carries the tarball and the channel's `.delivery.json` and `.sigstore.json` | refuses before installing |
+| `sign-attest.yml@refs/heads/main` attests the tarball as `release-tarballs/v1` | refuses before installing on a host with a working `gh`; other hosts skip this check |
 | Tarball has exactly the v6 top-level members, and still has `plugins/genie/` | refuses before installing |
 | New binary accepts `update --post-delivery-converge` and exits 0 (2 means "action required") | installs v7, then reports failed convergence and exits 1 |
 
@@ -150,7 +152,7 @@ A refused update still records the selected channel in `config.json`.
 
 While those manifests name a v7 stable, no v6 release can be published on either channel: `release-publish.yml` refuses a version older than the committed stable. Manifest reconciliation also never moves a channel back.
 
-Publishing v7 under a different manifest path avoids all of the above: v6 reads only `.well-known/v2/latest.json` and `dev.json` on `main`, so v6 hosts stay on v6 and hotfixes keep working. `install.sh` on `main` reads the same two files.
+Publishing v7 under a different manifest path avoids all of the above: v6 reads only `.well-known/v2/latest.json` and `dev.json` on `main`, so v6 hosts stay on v6. A v6 hotfix then still needs `main` to publish it: `release-publish.yml@refs/heads/main` has to keep producing schema-v1 releases with `sourceBranch` `main` for stable. v6 also tells users to run `install.sh` from `main`, so that file has to keep installing from these two manifests.
 
 ### Verify a release locally
 
