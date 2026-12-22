@@ -60,18 +60,20 @@ const GENIE_RULES = [
 ];
 
 // What `rt.uiLanguage` may be before it is written into a Genie's saved instructions: a locale
-// in the pattern the Bot team accepts from a browser (bots-dsh channel.js, the `state`
-// endpoint), at most 35 characters (the tag length BCP 47 asks every implementation to take),
-// or a name the team gives a language it knows (channel.js LANGUAGES). Anything else gets the
-// rule that names no language.
-const LOCALE = /^[a-z]{2,3}(-[\w-]+)?$/i;
+// made of BCP 47-like subtags (a language of 2 or 3 letters, then subtags of 2 to 8 letters or
+// digits; a singleton only when one follows it, and after `x` they may be a single character),
+// at most 35 characters (the tag length BCP 47 asks every implementation to take), with `_`
+// read as `-`; or a name the team gives a language it knows (channel.js LANGUAGES). Anything
+// else gets the rule that names no language.
+const LOCALE = /^[a-z]{2,3}(-([a-z0-9]{2,8}|[a-wyz0-9](?=-[a-z0-9]{2,8})))*(-x(-[a-z0-9]{1,8})+)?$/i;
 const LOCALE_MAX = 35;
 const LANGUAGE_NAMES = new Set(['English', 'Chinese (简体中文)']);
 const interfaceLanguage = (value) => {
   if (typeof value !== 'string') return undefined;
   const known = value.trim();
   if (LANGUAGE_NAMES.has(known)) return known;
-  return known.length <= LOCALE_MAX && LOCALE.test(known) ? known : undefined;
+  const tag = known.replaceAll('_', '-');
+  return tag.length <= LOCALE_MAX && LOCALE.test(tag) ? tag : undefined;
 };
 
 const LANGUAGE_RULE = 'Write in the language the user writes in;';
@@ -335,6 +337,8 @@ export function install(rt) {
   // instructions on every turn (bots-dsh prompt.js), so a held greeting (roster.js `kickoff`)
   // goes out in the language and a Genie that already greeted uses it from its next turn,
   // while the team's update would start a turn of its own to announce the change.
+  // The first language a browser reports stays for good, even a provisional `en` sent before
+  // the locale preference was adopted: a Genie already told a language is not rewritten.
   function nameTheLanguage() {
     if (rt.readOnly() !== undefined) return;
     const language = interfaceLanguage(rt.uiLanguage?.());
@@ -343,7 +347,10 @@ export function install(rt) {
     if (stale.length === 0) return;
     const instructions = genieInstructions(language);
     for (const bot of stale) bot.instructions = instructions;
-    rt.save().catch((error) => rt.warn?.('genie: the interface language was not saved: %s', error?.message ?? error));
+    // Called from the team's live hook, so a save that throws at once is caught here too.
+    Promise.resolve()
+      .then(() => rt.save())
+      .catch((error) => rt.warn?.('genie: the interface language was not saved: %s', error?.message ?? error));
   }
 
   // Genie's own folder starts as a repository; a folder the user picked is never changed.
