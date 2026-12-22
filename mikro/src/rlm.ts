@@ -89,8 +89,26 @@ import type {
 /** `budgetHit` set by the consecutive-empty-response abort. */
 export const EMPTY_RESPONSES_BUDGET_HIT = "empty_responses";
 
+/** `budgetHit` set by wall-clock-timeout or caller abort when no prior budget hit occurred. */
+export const TIMEOUT_BUDGET_HIT = "timeout";
+
 /** Exact `answer` returned by the wall-clock-timeout abort. */
 export const TIMEOUT_ANSWER = "Error: RLM query timed out";
+
+/**
+ * True only when `rlmLoop("warmup", ..., { maxIterations: 1 })` ended solely
+ * because maxIterations was reached after at least one LLM call succeeded
+ * (not due to an LLM/auth/network failure, budget exhaustion, or timeout).
+ */
+export function isTolerableWarmupError(err: unknown): err is RLMRunError {
+  return (
+    err instanceof RLMRunError &&
+    err.cause === undefined &&
+    err.budgetHit === null &&
+    err.usage !== undefined &&
+    err.usage.llmCalls > 0
+  );
+}
 
 /** Terminal run failure carrying observed cumulative subtotals, not inferred totals. */
 export class RLMRunError extends Error {
@@ -125,6 +143,14 @@ export interface RLMOptions {
   cache: boolean;
   /** When true, route context through pgserve storage instead of REPL variable. */
   storageMode?: boolean;
+  /**
+   * Pre-started, pre-ingested PgStorage owned by an outer coordinator (e.g. runBatch).
+   * When set with `storageMode: true`, rlmLoop attaches an isolated non-owning client
+   * instead of spawning pgserve, re-ingesting `records`, or stopping the shared server.
+   */
+  sharedStorage?: PgStorage;
+  /** Pre-ingested record count corresponding to `sharedStorage`. */
+  storageRecordCount?: number;
   logger?: Logger;
   /**
    * Live SDK event bus (Wish B live-tui G2). Optional — pass a
@@ -595,14 +621,23 @@ export async function rlmLoop(
       throw new Error("maxIterations must be a positive integer");
     }
     if (opts.storageMode) {
-      storage = new PgStorage();
-      await storage.start(config.storage);
+      if (opts.sharedStorage) {
+        storage = await opts.sharedStorage.attachClient();
+        if (opts.storageRecordCount !== undefined) {
+          storageRecordCount = opts.storageRecordCount;
+        } else if (context) {
+          storageRecordCount = await storage.count();
+        }
+      } else {
+        storage = new PgStorage();
+        await storage.start(config.storage);
 
-      // Ingest context into Postgres
-      if (context) {
-        storageRecordCount = await storage.ingest(context);
-        if (opts.verbose) {
-          process.stderr.write(`mikro: ingested ${storageRecordCount} records into pgserve storage\n`);
+        // Ingest context into Postgres
+        if (context) {
+          storageRecordCount = await storage.ingest(context);
+          if (opts.verbose) {
+            process.stderr.write(`mikro: ingested ${storageRecordCount} records into pgserve storage\n`);
+          }
         }
       }
 
@@ -669,7 +704,10 @@ export async function rlmLoop(
   } catch (err: unknown) {
     if (timeoutHandle) clearTimeout(timeoutHandle);
     removeCallerAbort?.();
-    if (recorder) recorder.recordError(err instanceof Error ? err.message : String(err));
+    if (recorder) {
+      recorder.recordError(err instanceof Error ? err.message : String(err));
+      await recorder.flush();
+    }
     if (storage) await storage.stop().catch(() => {});
     emitter.emit(makeEvent<ErrorEvent>("Error", {
       sessionId: selfCorrelationId,
@@ -789,6 +827,7 @@ export async function rlmLoop(
       await langfuse.flush().catch((err) => {
         if (opts.verbose) process.stderr.write(`mikro: Langfuse flush failed: ${err instanceof Error ? err.message : String(err)}\n`);
       });
+      if (recorder) await recorder.flush();
       if (storage) await storage.stop();
       emitter.emit(makeEvent<EmitDoneEvent>("EmitDone", {
         sessionId: selfCorrelationId,
@@ -1259,6 +1298,7 @@ export async function rlmLoop(
       removeCallerAbort?.();
       if (recorder) recorder.recordError(EMPTY_RESPONSES_BUDGET_HIT);
       await repl.stop();
+      if (recorder) await recorder.flush();
       if (storage) await storage.stop();
 
       emitter.emit(makeEvent<ErrorEvent>("Error", {
@@ -1296,14 +1336,17 @@ export async function rlmLoop(
     // The root failure packet has already been merged once. Preserve the
     // cumulative run observations, including earlier root and IPC calls, at
     // this terminal transition rather than exposing only the failed packet.
-    const terminalError = err instanceof LLMCompletionError
-      ? new RLMRunError(err.message, actualIterations, budget.getState().budgetHit,
-          usage.llmCalls > 0 ? usage : undefined, { cause: err })
+    // Any error after a paid call carries it too (a REPL crash is a plain
+    // Error): callers enforcing a cost cap only see what the error holds.
+    const terminalError = err instanceof LLMCompletionError || (usage.llmCalls > 0 && !(err instanceof RLMRunError))
+      ? new RLMRunError(err instanceof Error ? err.message : String(err), actualIterations,
+          budget.getState().budgetHit, usage.llmCalls > 0 ? usage : undefined, { cause: err })
       : err;
     clearTimeout(timeoutHandle);
     removeCallerAbort?.();
     if (recorder) recorder.recordError(err instanceof Error ? err.message : String(err));
     await repl.stop().catch(() => {});
+    if (recorder) await recorder.flush();
     if (storage) await storage.stop().catch(() => {});
 
     const aborted = (err instanceof Error && err.name === "AbortError") || abortController.signal.aborted;
@@ -1327,7 +1370,7 @@ export async function rlmLoop(
         usage,
         actualIterations,
         config,
-        budget.getState().budgetHit,
+        budget.getState().budgetHit ?? TIMEOUT_BUDGET_HIT,
         geminiCounts,
         repl.getGeminiBatteriesUsed(),
         buildUsageBreakdown(usage, childUsage)

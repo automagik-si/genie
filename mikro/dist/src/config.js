@@ -123,8 +123,16 @@ async function readOptionalFile(path) {
  * Validate a budget value is a positive number or null.
  */
 function validatePositiveBudget(value, field) {
-    if (value !== null && (typeof value !== "number" || value <= 0)) {
+    if (value !== null && (typeof value !== "number" || !Number.isFinite(value) || value <= 0)) {
         throw new Error(`Invalid ${field}: must be a positive number or null, got ${value}.`);
+    }
+}
+/**
+ * Validate budget.max-depth is a non-negative integer or null.
+ */
+function validateMaxDepth(value, field) {
+    if (value !== null && (typeof value !== "number" || !Number.isInteger(value) || value < 0)) {
+        throw new Error(`Invalid ${field}: must be a non-negative integer or null, got ${value}.`);
     }
 }
 // ─── Model References ────────────────────────────────────
@@ -270,7 +278,7 @@ function parseYamlConfig(content, dir, globalProviders = []) {
     // Validate budget values
     validatePositiveBudget(budget.maxCost, "budget.max-cost");
     validatePositiveBudget(budget.maxTokens, "budget.max-tokens");
-    validatePositiveBudget(budget.maxDepth, "budget.max-depth");
+    validateMaxDepth(budget.maxDepth, "budget.max-depth");
     // Parse tools-level
     const rawLevel = cfg["tools-level"] ?? "core";
     if (!["core", "standard", "full"].includes(rawLevel)) {

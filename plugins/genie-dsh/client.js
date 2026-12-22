@@ -106,15 +106,22 @@ function outcomeOf(wish, stopped = false) {
   const end = /[.!?]$/.test(base.full) ? PERMISSION_STOP_SENTENCE : PERMISSION_STOP_SUFFIX;
   return { ...base, full: `${base.full}${end}` };
 }
+var firstLine = (value) => String(value ?? "").split("\n")[0].trim();
 function endedOutcome(wish) {
   const state = wish.state ?? wish.status;
+  const errorReason = firstLine(wish.reason);
   if (state === "failed") {
-    const reason = String(wish.summary ?? "").split("\n")[0].trim();
+    const summary = firstLine(wish.summary);
+    const reason = wish.status === "failed" && summary && errorReason ? `${summary.replace(/[.;]$/, "")}; ${errorReason}` : errorReason || summary;
     return { state: "failed", short: "Failed", full: reason ? `Failed: ${reason}` : "Failed" };
   }
   if (wish.state !== void 0) {
     const words = STATE_WORDS[wish.state] ?? { short: "Ended", full: "Ended" };
-    return { state: wish.state, ...words };
+    return {
+      state: wish.state,
+      ...words,
+      full: errorReason ? `${words.full}: ${errorReason}` : words.full
+    };
   }
   if (state === "stopped") return { state: "stopped", short: "Stopped", full: "Stopped" };
   return { state: "done", short: "Done", full: "Done" };

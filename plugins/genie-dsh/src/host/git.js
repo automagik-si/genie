@@ -262,6 +262,24 @@ export async function fetchWishBranch(repo, dir, branch, g = plainGit) {
     : { ok: false, code: result.code, error: redact(result.stderr) || 'git fetch failed' };
 }
 
+/**
+ * Why the project refused `branch` from the copy at `dir`, whose tip is `tip`, in plain words
+ * with no path. Read from the repositories, since git's messages are translated.
+ */
+export async function fetchRefusal(repo, dir, branch, tip, g = plainGit) {
+  if (tip === null) return "it could not be read in the wish's copy";
+  const trees = await g('fetch-refusal', ['worktree', 'list', '--porcelain'], repo);
+  if (trees.ok && trees.stdout.split('\n').includes(`branch refs/heads/${branch}`))
+    return 'it is checked out elsewhere';
+  const theirs = await commitOf(repo, `refs/heads/${branch}`, g, 'fetch-refusal');
+  if (theirs !== null) {
+    // 1: not an ancestor. 128: the copy does not even have the project's commit.
+    const { code } = await g('fetch-refusal', ['merge-base', '--is-ancestor', theirs, tip], dir);
+    if (code === 1 || code === 128) return "its branch and the project's have diverged";
+  }
+  return 'git refused it';
+}
+
 /** The commit `ref` is on in `dir`, or null. */
 export async function commitOf(dir, ref, g = plainGit, step = 'rev-parse') {
   const result = await g(step, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], dir);
