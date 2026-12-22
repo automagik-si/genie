@@ -815,6 +815,7 @@ const GENIE_RS_VERBS = [
     'Start a task in its own worktree from a freshly fetched base: (<gh-N|gl-N> | --title <t>) --lead <bot id> [--type <t>] (genie-rs start)',
   ],
   ['push', 'push', "Push a task worktree's HEAD to its recorded task branch, and nowhere else (genie-rs push)"],
+  ['export-rebuild', 'export --rebuild', "Rewrite a repository's rows in tasks.jsonl (genie-rs export --rebuild)"],
 ] as const;
 
 /** `GENIE_RS_BIN`, else the installed payload's binary, else a checkout's release build. */
@@ -866,7 +867,7 @@ export function registerV5TaskCommands(v5: Command): void {
       .allowUnknownOption()
       .passThroughOptions()
       .action((args: string[]) => {
-        process.exitCode = runGenieRs([rustVerb, ...args]);
+        process.exitCode = runGenieRs([...rustVerb.split(' '), ...args]);
       });
   }
 

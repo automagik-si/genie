@@ -26,7 +26,7 @@ pub fn push(dir: &Path, genie_home: &Path, branch: Option<&str>) -> Result<Pushe
     let root = project_root(&top)?;
     let store = open_store_at(&root, genie_home)?;
     let created = store.created_in(&top.to_string_lossy())?.ok_or_else(|| {
-        VerbError::Refused(format!("{} is not a task worktree: create one with 'genie-rs start'", top.display()))
+        VerbError::Refused(format!("{} is not a task worktree: create one with 'genie task start'", top.display()))
     })?;
     let recorded = created.branch;
     let base = git_read(&top, &["config", "--worktree", "--get", BASE_KEY])?;
