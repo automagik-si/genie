@@ -228,6 +228,27 @@ function applyModelRefInline(model, ref) {
         subCallModel: modelId,
     };
 }
+const warnedSettings = new Set();
+/**
+ * One stored setting, or undefined when it is absent or invalid. An invalid value
+ * must not refuse every run: it is warned about once, on stderr (stdout carries
+ * MCP, ACP and JSON output), and ignored. The value is never printed.
+ */
+function storedValue(settings, key, check) {
+    const value = settings[key];
+    if (value === undefined || value === null)
+        return undefined;
+    try {
+        return check(key, value);
+    }
+    catch {
+        if (!warnedSettings.has(key)) {
+            warnedSettings.add(key);
+            process.stderr.write(`mikro: ignoring invalid "${key}" in ${getSettingsPath()}; remove it with \`mikro config delete ${key}\`\n`);
+        }
+        return undefined;
+    }
+}
 /**
  * Apply global settings (~/.mikro/settings.json) and optional CLI overrides onto
  * a loaded MikroConfig without mutating the input object.
@@ -242,44 +263,41 @@ export function applyGlobalSettings(config, settings = {}, cliOverrides) {
         gemini: { ...config.gemini },
         cache: { ...config.cache },
     };
-    if (settings["model.provider"] !== undefined && settings["model.provider"] !== null) {
-        next.model.provider = assertNonEmptyString("model.provider", settings["model.provider"]);
-    }
-    if (settings["model.model"] !== undefined && settings["model.model"] !== null) {
-        next.model.model = assertNonEmptyString("model.model", settings["model.model"]);
-    }
-    const canonicalSub = settings["model.sub_call_model"];
-    const legacySub = settings["model.sub-call-model"];
-    if (canonicalSub !== undefined && canonicalSub !== null) {
-        next.model.subCallModel = assertNonEmptyString("model.sub_call_model", canonicalSub);
-    }
-    else if (legacySub !== undefined && legacySub !== null) {
-        next.model.subCallModel = assertNonEmptyString("model.sub-call-model", legacySub);
-    }
-    if (settings["budget.max_cost"] !== undefined && settings["budget.max_cost"] !== null) {
-        next.budget.maxCost = assertPositiveNumber("budget.max_cost", settings["budget.max_cost"]);
-    }
-    if (settings["budget.max_tokens"] !== undefined && settings["budget.max_tokens"] !== null) {
-        next.budget.maxTokens = assertPositiveInt("budget.max_tokens", settings["budget.max_tokens"]);
-    }
-    if (settings["budget.max_depth"] !== undefined && settings["budget.max_depth"] !== null) {
-        next.budget.maxDepth = assertNonNegativeInt("budget.max_depth", settings["budget.max_depth"]);
-    }
-    if (settings["gemini.thinking_level"] !== undefined && settings["gemini.thinking_level"] !== null) {
-        next.gemini.thinkingLevel = assertThinkingLevel("gemini.thinking_level", settings["gemini.thinking_level"]);
-    }
-    if (settings["gemini.google_search"] !== undefined && settings["gemini.google_search"] !== null) {
-        next.gemini.googleSearch = assertBoolean("gemini.google_search", settings["gemini.google_search"]);
-    }
-    if (settings["gemini.code_execution"] !== undefined && settings["gemini.code_execution"] !== null) {
-        next.gemini.codeExecution = assertBoolean("gemini.code_execution", settings["gemini.code_execution"]);
-    }
-    if (settings["tools_level"] !== undefined && settings["tools_level"] !== null) {
-        next.toolsLevel = assertToolsLevel("tools_level", settings["tools_level"]);
-    }
-    if (settings["cache.retention"] !== undefined && settings["cache.retention"] !== null) {
-        next.cache.retention = assertCacheRetention("cache.retention", settings["cache.retention"]);
-    }
+    const provider = storedValue(settings, "model.provider", assertNonEmptyString);
+    if (provider !== undefined)
+        next.model.provider = provider;
+    const model = storedValue(settings, "model.model", assertNonEmptyString);
+    if (model !== undefined)
+        next.model.model = model;
+    // The hyphen spelling was the only one read before, so it wins when both are stored.
+    const subCallModel = storedValue(settings, "model.sub-call-model", assertNonEmptyString) ??
+        storedValue(settings, "model.sub_call_model", assertNonEmptyString);
+    if (subCallModel !== undefined)
+        next.model.subCallModel = subCallModel;
+    const maxCost = storedValue(settings, "budget.max_cost", assertPositiveNumber);
+    if (maxCost !== undefined)
+        next.budget.maxCost = maxCost;
+    const maxTokens = storedValue(settings, "budget.max_tokens", assertPositiveInt);
+    if (maxTokens !== undefined)
+        next.budget.maxTokens = maxTokens;
+    const maxDepth = storedValue(settings, "budget.max_depth", assertNonNegativeInt);
+    if (maxDepth !== undefined)
+        next.budget.maxDepth = maxDepth;
+    const thinking = storedValue(settings, "gemini.thinking_level", assertThinkingLevel);
+    if (thinking !== undefined)
+        next.gemini.thinkingLevel = thinking;
+    const googleSearch = storedValue(settings, "gemini.google_search", assertBoolean);
+    if (googleSearch !== undefined)
+        next.gemini.googleSearch = googleSearch;
+    const codeExecution = storedValue(settings, "gemini.code_execution", assertBoolean);
+    if (codeExecution !== undefined)
+        next.gemini.codeExecution = codeExecution;
+    const toolsLevel = storedValue(settings, "tools_level", assertToolsLevel);
+    if (toolsLevel !== undefined)
+        next.toolsLevel = toolsLevel;
+    const retention = storedValue(settings, "cache.retention", assertCacheRetention);
+    if (retention !== undefined)
+        next.cache.retention = retention;
     if (cliOverrides) {
         if (cliOverrides.model) {
             next.model = applyModelRefInline(next.model, cliOverrides.model);

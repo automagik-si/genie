@@ -670,7 +670,7 @@ mikro batch questions.txt --context ./docs/ --output json
 
 Each question in the file is run sequentially by default (`--parallel 1`), reusing the cached context. The first question pays full cost; subsequent questions benefit from the cache. `--parallel <n>` runs up to `n` questions concurrently.
 
-**Budget bound (`--max-cost` × `--parallel`):** In `mikro batch`, `--max-cost` is checked between items before dispatching the next question. Once cumulative spend reaches or exceeds `--max-cost`, no new items are dispatched, but items already in flight finish running — so in the worst case up to `--parallel` in-flight items may complete after the cap is crossed. Use the default `--parallel 1` for a single-item bound.
+**Budget bound (`--max-cost` × `--parallel`):** In `mikro batch`, `--max-cost` is checked between items before dispatching the next question. Once cumulative spend reaches or exceeds `--max-cost`, no new items are dispatched, but items already in flight finish running — so in the worst case up to `--parallel` in-flight items may complete after the cap is crossed. Use the default `--parallel 1` for a single-item bound. Only the `--max-cost` flag caps a batch: `budget.max-cost` in `mikro.yaml` and `budget.max_cost` in `settings.json` limit each question.
 
 ### Cache warmup and estimation
 
@@ -1043,7 +1043,8 @@ Provider keys can live in the environment or in `~/.mikro/settings.json`, which
 `mikro config set` writes. Priority is **CLI flags > settings.json >
 `.mikro/mikro.yaml` > defaults** — settings.json outranks the project YAML on
 purpose, so `mikro config set model.provider openai` takes effect in a checkout
-that has its own `model:` block.
+that has its own `model:` block. `mikro config set` rejects an invalid value; one
+already stored is ignored with a warning on stderr.
 
 ```bash
 mikro config set GEMINI_API_KEY <key>     # persisted, chmod-restricted

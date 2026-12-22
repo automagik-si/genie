@@ -633,7 +633,8 @@ async function runBatchCommand(opts) {
         verbose: opts.verbose,
         cache: batchCache,
         storageMode: batchStorageMode,
-        maxCost: config.budget.maxCost ?? undefined,
+        // Only the flag caps the batch; yaml and settings budgets limit each question.
+        maxCost: opts.maxCost ?? undefined,
         parallel: opts.parallel,
         batchApi: opts.batchApi,
     });
