@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -202,5 +202,25 @@ describe('where the smoke exercises the row', () => {
     probe.apply(absent.ctx, { toolName: TOOL_NAME, out });
     absent.dispose();
     expect(answer()).toMatchObject({ registered: false, disposed: true });
+  });
+
+  test('the probe waits for the root tool registry a DSH 0.3 Host loads after `tools`', async () => {
+    const root = temporary();
+    const module = join(root, 'probe.mjs');
+    const out = join(root, 'probe.json');
+    writeFileSync(module, probeModule());
+    const probe = await import(module);
+    let reads = 0;
+    const get = () => {
+      if (reads++ === 0) {
+        throw Object.assign(new Error('The selected tool registry is unavailable.'), {
+          name: 'ToolRegistryUnavailableError',
+        });
+      }
+      return {};
+    };
+    probe.apply({ tools: { get }, on: () => {} }, { toolName: TOOL_NAME, out });
+    for (let attempt = 0; attempt < 100 && !existsSync(out); attempt++) await Bun.sleep(10);
+    expect(JSON.parse(readFileSync(out, 'utf8'))).toMatchObject({ registered: true });
   });
 });
