@@ -149,6 +149,7 @@ const reviewResult = (verdict = 'SHIP') => ({
   blocking:
     verdict === 'SHIP' ? [] : [{ claim: 'the test asserts nothing', provenance: 'x:1', whatWouldClose: 'assert' }],
   diffFiles: [...FILES],
+  unchecked: [] as string[],
 });
 
 const publishResult = (checks: Checks, head = HEAD, files = FILES) => ({
@@ -1360,5 +1361,181 @@ describe('explicit offload treatments', () => {
       expect(record.result.ok).toBe(false);
       expect(record.prompts).toEqual({});
     }
+  });
+});
+
+describe('wish.js review inputs and stop point (#3339)', () => {
+  const MERGE_BASE = '1111111111111111111111111111111111111111';
+  const diffPath = (sha: string) => `/repo/.git/worktrees/wish-fixture/wish-review-${sha}.diff`;
+  const gateWithDiff = (sha: string) => ({ ...gateResult(), diffFile: diffPath(sha), diffBase: MERGE_BASE });
+  const unfinished = (verdict: string, unchecked: string[]) => ({
+    ...reviewResult(),
+    verdict,
+    blocking: [],
+    unchecked,
+  });
+  const ITEM = 'criterion: the helper is exported';
+
+  test('the gate writes one diff file per SHA and the review brief starts from it', async () => {
+    const { result, prompts } = await clean(canned('pass', { 'gate:check': gateWithDiff(HEAD) }));
+    expect(result.state).toBe('merge-ready');
+    expect(prompts['gate:check'][0]).toContain(`wish-review-${HEAD}.diff`);
+    const review = prompts['review:diff'][0];
+    expect(review).toContain(`Diff file: ${diffPath(HEAD)}`);
+    expect(review).toContain('first file you read');
+    expect(review).toContain(`Base: ${MERGE_BASE}`);
+    expect(review).toContain(`Head: ${HEAD}`);
+    for (const file of FILES) expect(review).toContain(file);
+    expect(review).toContain(`git diff ${MERGE_BASE} ${HEAD}`);
+    expect(review).not.toContain(`${HEAD}^`);
+    expect(result.report).toContain(`Diff file: ${diffPath(HEAD)}`);
+  });
+
+  test('the diff command the gate is given covers the whole branch and leaves the worktree clean', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wish-diff-'));
+    const env = { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const sh = (command: string) => {
+      const spawned = Bun.spawnSync(['sh', '-ec', command], { cwd: dir, env });
+      expect(spawned.stderr.toString()).not.toContain('fatal');
+      expect(spawned.exitCode).toBe(0);
+      return spawned.stdout.toString().trim();
+    };
+    try {
+      const identity = '-c user.name=t -c user.email=t@example.invalid';
+      sh(`git init -q repo && git -C repo ${identity} commit -q --allow-empty -m base`);
+      sh('git -C repo worktree add -q -b wish/fixture ../wt');
+      const base = sh('git -C wt rev-parse HEAD');
+      for (const name of ['first', 'repair'])
+        sh(`echo ${name} > wt/${name}.txt && git -C wt add . && git -C wt ${identity} commit -qm ${name}`);
+      const head = sh('git -C wt rev-parse HEAD');
+      const worktree = join(dir, 'wt');
+      const data = canned('pass', {
+        'work:executor': { ...(canned()['work:executor'] as object), worktree, head },
+        'publish:pr': publishResult('pass', head),
+      });
+      const { prompts } = await clean(data);
+      const command = /`(git -C [^`]*diff --no-ext-diff[^`]*)`/.exec(prompts['gate:check'][0])?.[1] ?? '';
+      expect(command).toContain(head);
+      sh(command.replace('<merge-base sha>', base));
+      const gitDir = sh('git -C wt rev-parse --absolute-git-dir');
+      const diff = readFileSync(join(gitDir, `wish-review-${head}.diff`), 'utf8');
+      expect(diff).toContain('+first');
+      expect(diff).toContain('+repair');
+      expect(sh('git -C wt status --porcelain')).toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  for (const [name, gate] of [
+    ['none', gateResult()],
+    ['a file named for another SHA', gateWithDiff(REPAIRED)],
+    ['no base id', { ...gateWithDiff(HEAD), diffBase: '' }],
+    ['a file inside the reviewed tree', { ...gateWithDiff(HEAD), diffFile: `/w/wish-review-${HEAD}.diff` }],
+  ] as const) {
+    test(`when the gate returns ${name}, the review runs from git diff and says so`, async () => {
+      const { result, prompts } = await clean(canned('pass', { 'gate:check': gate }));
+      expect(result.state).toBe('merge-ready');
+      const review = prompts['review:diff'][0];
+      expect(review).toContain('No diff file was written');
+      expect(review).toContain(`git merge-base ${HEAD} origin/dev`);
+      expect(review).not.toContain('Diff file: /');
+      expect(result.report).toContain('Diff file: none');
+    });
+  }
+
+  test('a repair gets a fresh diff file', async () => {
+    const data = canned('pass', {
+      'gate:check': gateWithDiff(HEAD),
+      'review:diff': reviewResult('FIX-FIRST'),
+      'repair:fix-1': { status: 'fixed', filesTouched: [FILES[1]], head: REPAIRED },
+      'gate:round-1': gateWithDiff(REPAIRED),
+      'review:round-1': reviewResult(),
+      'publish:pr': publishResult('pass', REPAIRED),
+    });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('merge-ready');
+    expect(prompts['gate:round-1'][0]).toContain(`wish-review-${REPAIRED}.diff`);
+    expect(prompts['review:round-1'][0]).toContain(`Diff file: ${diffPath(REPAIRED)}`);
+    expect(prompts['review:round-1'][0]).not.toContain(diffPath(HEAD));
+  });
+
+  test('the review brief states a 60-call hard stop and forbids waiting', async () => {
+    const { prompts } = await clean(canned());
+    const review = prompts['review:diff'][0];
+    expect(review).toContain('60 tool calls is a hard stop');
+    expect(review).toContain('last call kept for');
+    expect(review).toContain('confirmed blocker ends the search');
+    expect(review).toContain('Never sleep');
+    expect(source.match(/^const REVIEW_TOOL_CALLS = 60$/m)).not.toBeNull();
+  });
+
+  for (const verdict of ['BLOCKED', 'SHIP']) {
+    test(`${verdict} with unchecked items gets one second pass, which spends no repair`, async () => {
+      const data = canned('pass', {
+        'review:diff': unfinished(verdict, [ITEM]),
+        'review:unchecked-0': reviewResult(),
+      });
+      const { result, prompts } = await clean(data);
+      expect(result.state).toBe('merge-ready');
+      expect(prompts['review:unchecked-0']).toHaveLength(1);
+      expect(prompts['review:unchecked-0'][0]).toContain(ITEM);
+      expect(prompts['review:unchecked-0'][0]).toContain('60 tool calls is a hard stop');
+      expect(prompts['repair:fix-1']).toBeUndefined();
+      expect(result.report).toContain('Repairs: 0 of');
+      expect(result.report).toContain('Second pass');
+    });
+  }
+
+  for (const [name, second] of [
+    ['still unchecked (SHIP)', unfinished('SHIP', [ITEM])],
+    ['still unchecked (BLOCKED)', unfinished('BLOCKED', [ITEM])],
+    ['silent', null],
+    ['thrown', new Error('boom')],
+  ] as const) {
+    test(`a second pass that is ${name} never becomes SHIP`, async () => {
+      const data = canned('pass', { 'review:diff': unfinished('SHIP', [ITEM]), 'review:unchecked-0': second });
+      const { result, prompts } = await clean(data);
+      expect({ ok: result.ok, state: result.state }).toEqual({ ok: false, state: 'blocked' });
+      expect(prompts['review:unchecked-0']).toHaveLength(1);
+      expect(prompts['publish:pr']).toBeUndefined();
+      expect(prompts['repair:fix-1']).toBeUndefined();
+      expect(result.report).toContain(ITEM);
+      expect(result.blockedReason).toContain('unchecked');
+      expect((result as unknown as { review: { verdict: string; unchecked: string[] } }).review).toMatchObject({
+        verdict: 'BLOCKED',
+        unchecked: [ITEM],
+      });
+    });
+  }
+
+  test('an answer with no unchecked list is never published', async () => {
+    const { unchecked: _dropped, ...noList } = reviewResult();
+    const record = await runWish(canned('pass', { 'review:diff': noList, 'review:unchecked-0': noList }));
+    expect(record.result.state).toBe('blocked');
+    expect(record.prompts['publish:pr']).toBeUndefined();
+  });
+
+  test('a BLOCKED that names a blocker gets no second pass', async () => {
+    const data = canned('pass', { 'review:diff': { ...reviewResult('BLOCKED'), unchecked: [ITEM] } });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('blocked');
+    expect(prompts['review:unchecked-0']).toBeUndefined();
+  });
+
+  test('a second pass that finds a blocker goes to repair, and the repair review has its own second pass', async () => {
+    const data = canned('pass', {
+      'review:diff': unfinished('BLOCKED', [ITEM]),
+      'review:unchecked-0': reviewResult('FIX-FIRST'),
+      'repair:fix-1': { status: 'fixed', filesTouched: [FILES[1]], head: REPAIRED },
+      'gate:round-1': gateResult(),
+      'review:round-1': unfinished('BLOCKED', [ITEM]),
+      'review:unchecked-1': reviewResult(),
+      'publish:pr': publishResult('pass', REPAIRED),
+    });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('merge-ready');
+    expect(prompts['review:unchecked-1']).toHaveLength(1);
+    expect(result.report).toContain('Repairs: 1 of');
   });
 });
