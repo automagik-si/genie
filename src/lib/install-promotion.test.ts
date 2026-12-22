@@ -998,11 +998,21 @@ describe('installer promotion transaction', () => {
   });
 
   test('a failed admission touches neither a foreign directory at the stage name nor the moved stage', () => {
-    const { bin, name, stage } = failAfterCopy((path) => {
-      renameSync(path, `${path}-moved`);
-      mkdirSync(path, { mode: 0o700 });
-      writeFileSync(join(path, 'foreign'), 'foreign\n');
-    });
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    let kept: ReturnType<typeof failAfterCopy>;
+    let warnings: string;
+    try {
+      kept = failAfterCopy((path) => {
+        renameSync(path, `${path}-moved`);
+        mkdirSync(path, { mode: 0o700 });
+        writeFileSync(join(path, 'foreign'), 'foreign\n');
+      });
+      warnings = warn.mock.calls.join('\n');
+    } finally {
+      warn.mockRestore();
+    }
+    const { bin, name, stage } = kept;
+    expect(warnings).toContain(`left partial install staging at ${stage}: its name no longer refers`);
     expect(readdirSync(bin).sort()).toEqual([name, `${name}-moved`]);
     expect(readFileSync(join(stage, 'foreign'), 'utf8')).toBe('foreign\n');
     expect(readdirSync(`${stage}-moved`).sort()).toEqual([...INSTALL_PAYLOAD_MEMBERS].sort());
