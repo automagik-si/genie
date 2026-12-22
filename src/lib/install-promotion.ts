@@ -2048,13 +2048,21 @@ function assertPromotionRoots(
   return { genieHome, liveRoot, stagingRoot };
 }
 
+/** A recovery refusal names the folder that blocks every later install, and how to get past it. */
+function refusal(problem: string, genieHome: string, transactionPath: string, cause?: unknown): InstallPromotionError {
+  return new InstallPromotionError(
+    `${problem}: ${transactionPath}. Move that folder out of ${genieHome} (do not delete it: it holds what remains of the previous install), then rerun install.sh.`,
+    { transactionPath, cause },
+  );
+}
+
 function pendingTransactionPaths(genieHome: string): string[] {
   const paths: string[] = [];
   for (const name of readdirSync(genieHome).sort()) {
     if (!name.startsWith(TRANSACTION_PREFIX) || name.startsWith(PREPARATION_PREFIX)) continue;
     const id = name.slice(TRANSACTION_PREFIX.length);
     if (!TRANSACTION_ID_PATTERN.test(id)) {
-      throw new InstallPromotionError(`GENIE_HOME contains a malformed pending install transaction: ${name}`);
+      throw refusal('GENIE_HOME contains a malformed pending install transaction', genieHome, join(genieHome, name));
     }
     paths.push(join(genieHome, name));
   }
@@ -2152,15 +2160,17 @@ export function recoverPendingInstallPromotions(options: RecoverInstallPromotion
   }
   const reports: InstallPromotionReport[] = [];
   for (const path of pendingTransactionPaths(genieHome)) {
-    const transaction = loadTransaction(path, genieHome);
+    let transaction: LoadedTransaction;
+    try {
+      transaction = loadTransaction(path, genieHome);
+    } catch (error) {
+      throw refusal(errorMessage(error), genieHome, path, error);
+    }
     try {
       reports.push(recoverOne(transaction, dependencies));
     } catch (error) {
       if (error instanceof InstallPromotionInterruptedError) throw error;
-      throw new InstallPromotionError('pending install transaction could not be recovered safely', {
-        transactionPath: transaction.root,
-        cause: error,
-      });
+      throw refusal('pending install transaction could not be recovered safely', genieHome, path, error);
     }
   }
   return reports;

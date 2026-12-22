@@ -156,12 +156,15 @@ function reboot(host: Host, boot = 1): void {
   writeFileSync(path, `${JSON.stringify(journal)}\n`);
 }
 
-/** Every path under the host with its inode: what a refusal must leave exactly as it found it. */
+/**
+ * Every object under the host with its inode: what a refusal must leave as it found it. The receipt
+ * log is not an object; a refusal on an unrenumbered journal appends to it, as before.
+ */
 function tree(host: Host): string[] {
   const found: string[] = [];
   const visit = (node: string): void => {
     const stat = lstatSync(node);
-    found.push(`${relative(host.home, node)}:${stat.ino}`);
+    if (!node.includes('/receipts/')) found.push(`${relative(host.home, node)}:${stat.ino}`);
     if (stat.isDirectory()) for (const child of readdirSync(node).sort()) visit(join(node, child));
   };
   visit(host.home);
@@ -171,9 +174,12 @@ function tree(host: Host): string[] {
 function expectRefusal(host: Host): void {
   const before = tree(host);
   const [transaction] = pending(host);
-  expect(() => recover(host)).toThrow(join(host.home, transaction as string));
+  expect(() => recover(host)).toThrow(wayOutOf(host, transaction as string));
   expect(tree(host)).toEqual(before);
 }
+
+const wayOutOf = (host: Host, transaction: string) =>
+  `${join(host.home, transaction)}. Move that folder out of ${host.home} (do not delete it: it holds what remains of the previous install), then rerun install.sh.`;
 
 /** Every point of `interrupt` that leaves a journal pending, each followed by a reboot. */
 function sweep(interrupt: (host: Host, n: number, seen: string[]) => boolean) {
@@ -294,6 +300,28 @@ describe('what a renumbered recovery still refuses, moving nothing', () => {
     writeFileSync(join(host.bin, 'genie'), 'foreign');
     expectRefusal(host);
     expect(readFileSync(join(host.bin, 'genie'), 'utf8')).toBe('foreign');
+  });
+
+  test.each<[string, (host: Host) => string]>([
+    [
+      'an unreadable journal',
+      (host) => {
+        writeFileSync(journalPath(host), 'not json');
+        return pending(host)[0] as string;
+      },
+    ],
+    [
+      'a malformed transaction name',
+      (host) => {
+        renameSync(join(host.home, pending(host)[0] as string), join(host.home, '.install-transaction-damaged'));
+        return '.install-transaction-damaged';
+      },
+    ],
+  ])('%s is refused with the same way out', (_case, damage) => {
+    const host = makeHost();
+    stopAfterPublishingGenie(host);
+    const transaction = damage(host);
+    expect(() => recover(host)).toThrow(wayOutOf(host, transaction));
   });
 
   test('a node on another volume than the transaction folder', () => {

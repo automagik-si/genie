@@ -990,7 +990,7 @@ extract_and_link() {
     "$STAGING_DIR/genie" __install-promote \
       --staging-root "$STAGING_DIR" \
       --expected-version "$expected_version"; then
-    die "verified staged promoter could not complete the install transaction; retained artifacts are retryable" 1
+    die "verified staged promoter could not complete the install transaction; read the error above" 1
   fi
   STAGING_DIR=""
   log "canonical link: $LOCAL_BIN/genie → $bin/genie"
