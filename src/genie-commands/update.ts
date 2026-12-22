@@ -2980,7 +2980,7 @@ async function runDelivery(
     diagnosticsCtx.previousBackup = promotion.priorBinaryPath ?? null;
     success(`Genie release generation updated → v${manifest.version}`);
     const { transactionId } = promotion;
-    for (const warning of prunePriorBinaryBackups({ genieHome: GENIE_HOME, transactionId })) log(warning);
+    for (const warning of prunePriorBinaryBackups({ genieHome: GENIE_HOME, transactionId })) console.error(warning);
 
     // Post-swap divergence guard: ~/.genie/bin/genie now holds the new
     // binary, but if $PATH resolves `genie` to a different file (a pre-G5
