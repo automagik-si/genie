@@ -228,6 +228,22 @@ describe('install.sh GENIE_VERSION', () => {
 
     expect(result.status).toBe(0);
     expect(result.stderr.includes('had left alone')).toBe(warns);
+    expect(result.stderr.includes('does not put your copy back')).toBe(warns);
+  });
+
+  test.each([
+    ['6.261019.1', '["claude-code"]', true],
+    ['6.261019.2', '["claude-code"]', false],
+    ['6.261019.1', '[]', false],
+  ])('warns for %s about agents excluded as %s: %j', (version, excluded, warns) => {
+    mkdirSync(genieHome, { recursive: true });
+    const config = JSON.stringify({ skills: { excludeAgents: JSON.parse(excluded) } }, null, 2);
+    writeFileSync(join(genieHome, 'config.json'), config);
+
+    const result = main({ GENIE_VERSION: version });
+
+    expect(result.status).toBe(0);
+    expect(result.stderr.includes('skills.excludeAgents')).toBe(warns);
   });
 
   test.each([
@@ -289,5 +305,17 @@ describe('genie update --rollback', () => {
     expect(output).toContain('install.sh | GENIE_VERSION=X.Y.Z bash');
     expect(output).toContain('5.260901.1 or newer');
     expect(output).not.toContain('--version flow');
+  });
+
+  test('--help does not claim the flag checks a rollback state', () => {
+    const result = spawnSync(process.execPath, [join(REPO_ROOT, 'src/genie.ts'), 'update', '--help'], {
+      encoding: 'utf8',
+      cwd: root,
+      env: env({ PATH: '/usr/bin:/bin' }),
+    });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('--rollback');
+    expect(result.stdout).not.toContain('rollback state');
   });
 });
