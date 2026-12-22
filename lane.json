@@ -3,10 +3,10 @@
   "publisher": "genie",
   "keyId": "genie-2026-10",
   "sequence": 20004,
-  "issuedAt": "2026-12-22T02:41:42Z",
+  "issuedAt": "2026-12-22T03:58:19Z",
   "repository": "https://github.com/automagik-si/genie",
   "version": "0.2.4",
-  "commit": "31421fdecaedacbd8fe183a3a63c868517ef58af",
+  "commit": "782b88303d70f40f803c45d8fef31feed3aa0341",
   "base": "3.3.0",
   "plugins": [
     {
