@@ -124,6 +124,24 @@ function rawRecordField(): string | undefined {
   return raw.herdrMod === undefined ? undefined : JSON.stringify(raw.herdrMod);
 }
 
+/** A home the Herdr app has started in: it writes `herdr.d.ts` there. */
+function makeAppHome(dir: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'herdr.d.ts'), 'declare module "herdr";\n');
+}
+
+/** Run `fn` with $HERDR_APP_HOME set to `value`. */
+function withEnvAppHome(value: string, fn: () => void): void {
+  const saved = process.env.HERDR_APP_HOME;
+  process.env.HERDR_APP_HOME = value;
+  try {
+    fn();
+  } finally {
+    if (saved === undefined) Reflect.deleteProperty(process.env, 'HERDR_APP_HOME');
+    else process.env.HERDR_APP_HOME = saved;
+  }
+}
+
 /** Run `fn` with process.exitCode restored afterwards, returning what it was set to. */
 function capturingExitCode(fn: () => void): number | string | undefined {
   const saved = process.exitCode;
@@ -143,7 +161,7 @@ beforeEach(() => {
   modDir = join(herdrAppHome, 'mods', 'genie-herdr');
   payload = shippedHerdrModRoot(genieHome);
   mkdirSync(genieHome, { recursive: true });
-  mkdirSync(herdrAppHome, { recursive: true });
+  makeAppHome(herdrAppHome);
 });
 
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -316,6 +334,96 @@ describe('T10 hands off — Herdr’s own files and undelivered files', () => {
       if (saved === undefined) Reflect.deleteProperty(process.env, 'HERDR_APP_HOME');
       else process.env.HERDR_APP_HOME = saved;
     }
+  });
+});
+
+describe('only a home the Herdr app wrote receives the mod (#3267)', () => {
+  /** A folder another product made: it exists, the app never started in it. */
+  let otherHome: string;
+  let otherModDir: string;
+
+  beforeEach(() => {
+    otherHome = join(root, 'pack-home');
+    otherModDir = join(otherHome, 'mods', 'genie-herdr');
+    mkdirSync(join(otherHome, 'state'), { recursive: true });
+  });
+
+  /** What an earlier release left: the files in `otherModDir`, claimed by the record. */
+  function writeWrongDelivery(): void {
+    for (const [path, content] of Object.entries(MOD_FILES)) {
+      mkdirSync(dirname(join(otherModDir, path)), { recursive: true });
+      writeFileSync(join(otherModDir, path), content);
+    }
+    const files = Object.fromEntries(Object.entries(MOD_FILES).map(([path, content]) => [path, digest(content)]));
+    writeRecord({ herdrMod: { dir: otherModDir, ref: 'v6.261104.2', files } });
+  }
+
+  test('$HERDR_APP_HOME naming a folder with no Herdr app writes and records nothing', () => {
+    writeRecord();
+    deliver();
+    const lines: string[] = [];
+
+    withEnvAppHome(otherHome, () => {
+      expect(converge({ appHome: null, lines })).toEqual({ status: 'skipped', warnings: [] });
+    });
+
+    expect(lines).toEqual([
+      `herdr-mod: skipped (no Herdr app — ${otherHome} has no herdr.d.ts, which the app writes when it starts)`,
+    ]);
+    expect(readdirSync(otherHome)).toEqual(['state']);
+    expect(rawRecordField()).toBeUndefined();
+  });
+
+  test('an inherited $HERDR_APP_HOME does not move a mod away from the recorded app home', () => {
+    writeRecord();
+    deliver();
+    converge();
+    deliver({ ...MOD_FILES, 'main.js': 'export const view = 2;\n' });
+
+    withEnvAppHome(otherHome, () => expect(converge({ appHome: null }).status).toBe('installed'));
+
+    expect(readFileSync(join(modDir, 'main.js'), 'utf8')).toBe('export const view = 2;\n');
+    expect(readSkillsInstallRecord(genieHome)?.herdrMod?.dir).toBe(modDir);
+    expect(readdirSync(otherHome)).toEqual(['state']);
+  });
+
+  test('an earlier wrong delivery is backed up and retired through the record', () => {
+    writeWrongDelivery();
+    deliver();
+    const lines: string[] = [];
+
+    expect(converge({ appHome: otherHome, lines }).status).toBe('skipped');
+
+    expect(snapshot(otherModDir)).toEqual({});
+    expect(snapshot(join(genieHome, 'state-backups', backupRoots()[0] ?? 'none'))).toEqual(MOD_FILES);
+    expect(rawRecordField()).toBeUndefined();
+    expect(lines.at(-1)).toStartWith('herdr-mod: skipped (no Herdr app');
+  });
+
+  test('a wrongly delivered file changed since stays in place and stays claimed', () => {
+    writeWrongDelivery();
+    writeFileSync(join(otherModDir, 'main.js'), 'owner edit\n');
+    deliver();
+
+    expect(converge({ appHome: otherHome }).status).toBe('skipped');
+
+    expect(snapshot(otherModDir)).toEqual({ 'main.js': 'owner edit\n' });
+    expect(readSkillsInstallRecord(genieHome)?.herdrMod).toEqual({
+      dir: otherModDir,
+      ref: 'v6.261104.2',
+      files: { 'main.js': digest(MOD_FILES['main.js'] as string) },
+    });
+  });
+
+  test('delivering to the real app home retires the wrong copy first', () => {
+    writeWrongDelivery();
+    deliver();
+
+    expect(converge().status).toBe('installed');
+
+    expect(snapshot(otherModDir)).toEqual({});
+    expect(snapshot(modDir)).toEqual(MOD_FILES);
+    expect(readSkillsInstallRecord(genieHome)?.herdrMod?.dir).toBe(modDir);
   });
 });
 
