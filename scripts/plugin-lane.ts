@@ -1,16 +1,20 @@
 #!/usr/bin/env bun
 /**
- * Genie's plugin lane: genie-dsh and the Genie board reach the Automagik desktop app (and any
- * market that reads lanes) without a Genie CLI release or an Automagik one. The shape is
- * Automagik's (automagik-si/automagik plugin-lane/README.md, schemaVersion 1): one signed
- * manifest on the `lane` branch of this repository, each tarball on its own immutable release.
- * Not on a rolling release as Automagik's is: this repository's releases are immutable, so a
- * published one takes no new files.
+ * Genie's plugin lanes: genie-dsh and the Genie board are published without a Genie CLI release
+ * or an Automagik one. The shape is Automagik's (automagik-si/automagik plugin-lane/README.md,
+ * schemaVersion 1): a signed manifest on the `lane` branch of this repository, each tarball on
+ * its own immutable release. Not on a rolling release as Automagik's is: this repository's
+ * releases are immutable, so a published one takes no new files.
  *
- *   https://raw.githubusercontent.com/automagik-si/genie/lane/lane.json
- *   https://raw.githubusercontent.com/automagik-si/genie/lane/lane.json.sig
+ * Each plugin has its own lane, a signed pair of files that names it alone:
  *
- * The signature is ed25519 over the exact bytes of lane.json, detached, base64; the public
+ *   https://raw.githubusercontent.com/automagik-si/genie/lane/lane.json    genie-dsh (+ .sig)
+ *   https://raw.githubusercontent.com/automagik-si/genie/lane/board.json   the board (+ .sig)
+ *
+ * Released Automagik apps refuse a lane.json that names anything but genie-dsh, so lane.json
+ * never gains a second plugin.
+ *
+ * The signature is ed25519 over the exact bytes of the manifest, detached, base64; the public
  * keys are plugin-lane/keys.json, and the private key exists only as the PLUGIN_LANE_KEY
  * Actions secret. .github/workflows/plugin-lane.yml runs each step:
  *
@@ -25,7 +29,7 @@
 // anything, and a package import here would make that job fetch and execute third-party code.
 import { execFileSync } from 'node:child_process';
 import { createHash, createPrivateKey, createPublicKey, sign as signBytes, verify as verifyBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
 export const ROOT = join(import.meta.dir, '..');
@@ -34,13 +38,17 @@ export const PUBLISHER = 'genie';
 export const KEY_ID = 'genie-2026-10';
 export const REPOSITORY = 'https://github.com/automagik-si/genie';
 
-/** One package the lane publishes: where it lives, what npm calls its tarball, its release tag. */
+/** One package and its lane: where it lives, what npm calls its tarball, its release tag. */
 export interface PluginSpec {
   id: PluginId;
   name: string;
   dir: string;
   tarballPrefix: string;
   releasePrefix: string;
+  /** The manifest's name on the lane branch: `<lane>.json` and `<lane>.json.sig`. */
+  lane: 'lane' | 'board';
+  /** Set for a plugin with no Bot team peer: its `base`, and its lane may start on an existing branch. */
+  peerless?: { base: string };
 }
 export type PluginId = 'genie-dsh' | 'genie-dsh-board';
 
@@ -50,6 +58,7 @@ const GENIE_DSH: PluginSpec = {
   dir: join(ROOT, 'plugins', 'genie-dsh'),
   tarballPrefix: 'automagik-genie-dsh-',
   releasePrefix: 'genie-dsh-v',
+  lane: 'lane',
 };
 const GENIE_DSH_BOARD: PluginSpec = {
   id: 'genie-dsh-board',
@@ -57,9 +66,12 @@ const GENIE_DSH_BOARD: PluginSpec = {
   dir: join(ROOT, 'plugins', 'dsh-genie-board'),
   tarballPrefix: 'automagik-genie-dsh-board-',
   releasePrefix: 'genie-dsh-board-v',
+  lane: 'board',
+  // A reader takes a lane only on an app at or past its base: 0.0.0 is every app.
+  peerless: { base: '0.0.0' },
 };
 export const PLUGINS: readonly PluginSpec[] = [GENIE_DSH, GENIE_DSH_BOARD];
-/** The genie-dsh package, the lane's original member. */
+/** The genie-dsh package, lane.json's one member. */
 export const PLUGIN_DIR = GENIE_DSH.dir;
 
 /** A tarball name matches the longest prefix first: the board's starts with genie-dsh's. */
@@ -67,8 +79,6 @@ const BY_LONGEST_PREFIX = [...PLUGINS].sort((a, b) => b.tarballPrefix.length - a
 
 /** What `pack` writes: the tarball npm made, and what describes its bytes. */
 export interface Packed {
-  /** The plugin that produced the tarball; manifest falls back to the package name. */
-  id?: PluginId;
   name: string;
   version: string;
   file: string;
@@ -78,7 +88,7 @@ export interface Packed {
   /** The plugin's own DSH range (package.json engines.dsh). */
   dsh: string;
   /** The lowest Bot team release the plugin runs on (its @automagik/bots-dsh peer range). */
-  base?: string;
+  base: string;
 }
 
 export interface Lane {
@@ -134,9 +144,9 @@ function pluginOf(id: string): PluginSpec {
   return spec;
 }
 
-function specOf(packed: Packed): PluginSpec {
-  const spec = PLUGINS.find((plugin) => plugin.id === packed.id || plugin.name === packed.name);
-  if (!spec) throw new Error(`lane: ${packed.name} is not one of the lane's plugins`);
+function specOf(name: string): PluginSpec {
+  const spec = PLUGINS.find((plugin) => plugin.name === name);
+  if (!spec) throw new Error(`lane: ${name} is not one of the lane's plugins`);
   return spec;
 }
 
@@ -156,7 +166,6 @@ export function describe(file: string, plugin?: PluginId): Packed {
   const bytes = readFileSync(file);
   const peer = pkg.peerDependencies?.['@automagik/bots-dsh'];
   return {
-    id: spec.id,
     name: pkg.name,
     version,
     file: name,
@@ -164,7 +173,7 @@ export function describe(file: string, plugin?: PluginId): Packed {
     sha256: createHash('sha256').update(bytes).digest('hex'),
     size: bytes.length,
     dsh: pkg.engines.dsh,
-    base: peer === undefined ? undefined : baseOf(peer),
+    base: peer === undefined && spec.peerless ? spec.peerless.base : baseOf(peer),
   };
 }
 
@@ -180,23 +189,24 @@ export function pack(dir: string, plugin: PluginId = 'genie-dsh'): Packed {
   return packed;
 }
 
-/** The lane already on the lane branch: both files must be there, and the signature must verify. */
-export function readPreviousLane(dir: string, keys: LaneKey[] = laneKeys()): Lane {
-  const laneFile = join(dir, 'lane.json');
-  const signatureFile = join(dir, 'lane.json.sig');
-  let bytes: Buffer;
-  try {
-    bytes = readFileSync(laneFile);
-  } catch {
-    throw new Error(`lane: the lane branch has no readable lane.json in ${dir}`);
-  }
-  let signature: string;
-  try {
-    signature = readFileSync(signatureFile, 'utf8');
-  } catch {
-    throw new Error(`lane: the lane branch has no readable lane.json.sig in ${dir}`);
-  }
-  return verifyLane(bytes, signature, keys);
+/**
+ * The lane `name` already has on the lane branch: both files must be there, and the signature
+ * must verify. Only a peerless plugin may find neither, which is its first publish.
+ */
+export function readPreviousLane(dir: string, name: string, keys: LaneKey[] = laneKeys()): Lane | undefined {
+  const spec = specOf(name);
+  const file = `${spec.lane}.json`;
+  const held = readdirSync(dir);
+  if (spec.peerless && !held.includes(file) && !held.includes(`${file}.sig`)) return undefined;
+  const read = (entry: string) => {
+    try {
+      return readFileSync(join(dir, entry));
+    } catch {
+      throw new Error(`lane: the lane branch has no readable ${entry} in ${dir}`);
+    }
+  };
+  const bytes = read(file);
+  return verifyLane(bytes, read(`${file}.sig`).toString('utf8'), keys);
 }
 
 function laneKeys(): LaneKey[] {
@@ -219,160 +229,56 @@ export function verifyLane(bytes: Buffer, signature: string, keys: LaneKey[]): L
   return lane;
 }
 
-type LanePlugin = Lane['plugins'][number];
-
-function laneEntry(packed: Packed, spec: PluginSpec): LanePlugin {
-  return {
-    name: packed.name,
-    version: packed.version,
-    url: `${REPOSITORY}/releases/download/${spec.releasePrefix}${packed.version}/${packed.file}`,
-    integrity: packed.integrity,
-    sha256: packed.sha256,
-    size: packed.size,
-    engines: { dsh: packed.dsh },
-  };
-}
-
-/** A lane's plugins as one order-free key, so a re-sign is recognised only on identical tarballs. */
-function entriesKey(plugins: LanePlugin[]): string {
-  return plugins
-    .map((plugin) =>
-      [plugin.name, plugin.version, plugin.url, plugin.integrity, plugin.sha256, plugin.size, plugin.engines.dsh].join(
-        '\u0000',
-      ),
-    )
-    .sort()
-    .join('\n');
-}
-
-/** SemVer 2.0.0: three numbers, an optional prerelease, and build metadata that orders nothing. */
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-
-/** SemVer precedence of two identifiers: numbers by value and below words, words by ASCII. */
-function compareIdentifiers(left: string, right: string): number {
-  const [a, b] = [/^\d+$/.test(left), /^\d+$/.test(right)];
-  if (a !== b) return a ? -1 : 1;
-  const [x, y] = a ? [BigInt(left), BigInt(right)] : [left, right];
-  return x < y ? -1 : x > y ? 1 : 0;
-}
-
-/** Below zero when `left` precedes `right`. A string that is not a version is refused. */
-function compareVersions(left: string, right: string): number {
-  const [a, b] = [left, right].map((version) => {
-    const match = SEMVER.exec(version);
-    if (!match) throw new Error(`lane: not a version: ${version}`);
-    return { core: match.slice(1, 4), pre: match[4]?.split('.') ?? [] };
-  }) as [{ core: string[]; pre: string[] }, { core: string[]; pre: string[] }];
-  for (let i = 0; i < 3; i++) {
-    const order = compareIdentifiers(a.core[i] as string, b.core[i] as string);
-    if (order) return order;
-  }
-  // A release follows its own prereleases.
-  if (!a.pre.length || !b.pre.length) return b.pre.length - a.pre.length;
-  for (let i = 0; i < Math.min(a.pre.length, b.pre.length); i++) {
-    const order = compareIdentifiers(a.pre[i] as string, b.pre[i] as string);
-    if (order) return order;
-  }
-  return a.pre.length - b.pre.length;
-}
-
 /**
- * Refuse a lane that would take a consumer back. The lane's own version moves on any change, so
- * its sequence cannot tell an upgrade from a run of an older checkout: each published plugin must
- * still be there, no older, and unchanged under an unchanged version.
+ * Refuse a lane that would take a consumer back: it must still name the published plugin, no
+ * older, and unchanged under an unchanged version. The sequence is the plugin's version.
  */
-function refuseRollback(published: LanePlugin[], proposed: LanePlugin[]): void {
-  const contents = (plugin: LanePlugin) =>
-    JSON.stringify([plugin.integrity, plugin.sha256, plugin.size, plugin.engines.dsh]);
-  for (const was of published) {
-    const next = proposed.find((plugin) => plugin.name === was.name);
-    if (!next) throw new Error(`lane: this lane drops ${was.name}, which is published`);
-    const order = compareVersions(next.version, was.version);
-    if (order < 0) throw new Error(`lane: ${was.name} ${next.version} is older than the published ${was.version}`);
-    if (order === 0 && contents(next) !== contents(was)) {
-      throw new Error(`lane: ${was.name} ${was.version} is already published with other contents; bump its version`);
-    }
+function refuseRollback(published: Lane, next: Lane): void {
+  const contents = ({ integrity, sha256, size, engines }: Lane['plugins'][number]) =>
+    JSON.stringify([integrity, sha256, size, engines.dsh]);
+  const [entry] = next.plugins as [Lane['plugins'][number]];
+  const other = published.plugins.find((plugin) => plugin.name !== entry.name);
+  if (other) throw new Error(`lane: this lane drops ${other.name}, which is published`);
+  const [was] = published.plugins;
+  if (next.sequence < published.sequence) {
+    throw new Error(`lane: ${entry.name} ${entry.version} is older than the published ${published.version}`);
+  }
+  if (next.sequence === published.sequence && was && contents(entry) !== contents(was)) {
+    throw new Error(`lane: ${was.name} ${was.version} is already published with other contents; bump its version`);
   }
 }
 
-/** The highest Bot team floor the named plugins declare, so the lane is taken on any app at or past it. */
-function highestBase(bases: string[]): string | undefined {
-  const parsed = bases.map((base) => {
-    const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(base);
-    if (!match) throw new Error(`lane: not a base version: ${base}`);
-    return { base, order: [Number(match[1]), Number(match[2]), Number(match[3])] as const };
-  });
-  parsed.sort(
-    (left, right) => left.order[0] - right.order[0] || left.order[1] - right.order[1] || left.order[2] - right.order[2],
-  );
-  return parsed[parsed.length - 1]?.base;
-}
-
-/**
- * The lane's own version line. A lane that names one plugin takes that plugin's version, as the
- * genie-dsh-only lane always did. A lane that names both packages cannot borrow either version:
- * the two axes are independent, so a change to the lower one would keep the version. It starts
- * at 1.0.0 and moves one patch on every publish whose entries changed, rolling the minor over at
- * the 4-digit patch ceiling sequenceOf accepts. A re-sign of identical entries keeps the version.
- */
-function nextLaneVersion(previous: Lane | undefined, identical: boolean): string {
-  if (!previous) return '1.0.0';
-  if (identical) return previous.version;
-  if (Number(previous.version.split('.')[0]) === 0) return '1.0.0';
-  const match = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/.exec(previous.version);
-  if (!match) throw new Error(`lane: ${previous.version} is not a lane version`);
-  const [major, minor, patch] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  if (patch < 9999) return `${major}.${minor}.${patch + 1}`;
-  if (minor < 9999) return `${major}.${minor + 1}.0`;
-  if (major < 9999) return `${major + 1}.0.0`;
-  throw new Error('lane: the lane version line is exhausted');
-}
-
-/** lane.json for the packed plugins, ordered by the lane the branch already published. */
-export function manifest(packed: Packed | Packed[], { commit, issuedAt, previous }: ManifestOptions): Lane {
+/** The manifest of one packed plugin's lane, ordered after the one the branch already published. */
+export function manifest(packed: Packed, { commit, issuedAt, previous }: ManifestOptions): Lane {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`not a commit: ${commit}`);
-  if (
-    previous &&
-    (typeof previous.version !== 'string' || !Number.isInteger(previous.sequence) || !Array.isArray(previous.plugins))
-  ) {
+  if (previous && (!Number.isInteger(previous.sequence) || !Array.isArray(previous.plugins))) {
     throw new Error('lane: the previous lane is not a lane');
   }
-  const planned = (Array.isArray(packed) ? packed : [packed]).map((one) => {
-    const spec = specOf(one);
-    return { spec, base: one.base, entry: laneEntry(one, spec) };
-  });
-  if (planned.length === 0) throw new Error('lane: the lane names no plugin');
-  if (new Set(planned.map(({ spec }) => spec.id)).size !== planned.length) {
-    throw new Error('lane: a plugin is named twice');
-  }
-  // Registry order, so the signed bytes never depend on the caller's order.
-  planned.sort((left, right) => PLUGINS.indexOf(left.spec) - PLUGINS.indexOf(right.spec));
-
-  const entries = planned.map(({ entry }) => entry);
-  if (previous) refuseRollback(previous.plugins, entries);
-  const identical = previous ? entriesKey(previous.plugins) === entriesKey(entries) : false;
-  const version = planned.length === 1 ? entries[0].version : nextLaneVersion(previous, identical);
-  const base =
-    planned.length === 1 ? planned[0].base : highestBase(planned.flatMap(({ base: floor }) => (floor ? [floor] : [])));
-  if (!base) throw new Error('lane: the lane needs a @automagik/bots-dsh base');
-
-  const sequence = sequenceOf(version);
-  if (previous && (sequence < previous.sequence || (sequence === previous.sequence && !identical))) {
-    throw new Error(`lane: sequence ${sequence} would not move forward from ${previous.sequence}`);
-  }
-  return {
+  const spec = specOf(packed.name);
+  const lane: Lane = {
     schemaVersion: SCHEMA_VERSION,
     publisher: PUBLISHER,
     keyId: KEY_ID,
-    sequence,
+    sequence: sequenceOf(packed.version),
     issuedAt,
     repository: REPOSITORY,
-    version,
+    version: packed.version,
     commit,
-    base,
-    plugins: entries,
+    base: packed.base,
+    plugins: [
+      {
+        name: packed.name,
+        version: packed.version,
+        url: `${REPOSITORY}/releases/download/${spec.releasePrefix}${packed.version}/${packed.file}`,
+        integrity: packed.integrity,
+        sha256: packed.sha256,
+        size: packed.size,
+        engines: { dsh: packed.dsh },
+      },
+    ],
   };
+  if (previous) refuseRollback(previous, lane);
+  return lane;
 }
 
 if (import.meta.main) {
@@ -385,9 +291,9 @@ if (import.meta.main) {
     out(JSON.stringify(describe(args[0] as string), null, 2));
   } else if (command === 'manifest' && (args.length === 3 || args.length === 4)) {
     const [file, commit, issuedAt, laneDir] = args as [string, string, string, string | undefined];
-    // The lane branch's own lane, verified here before its version, sequence or entries are read.
-    const previous = laneDir ? readPreviousLane(laneDir) : undefined;
-    const packed = JSON.parse(readFileSync(file, 'utf8')) as Packed | Packed[];
+    const packed = JSON.parse(readFileSync(file, 'utf8')) as Packed;
+    // The plugin's own lane on the branch, verified here before its sequence or entry is read.
+    const previous = laneDir ? readPreviousLane(laneDir, packed.name) : undefined;
     out(JSON.stringify(manifest(packed, { commit, issuedAt, previous }), null, 2));
   } else if (command === 'sign' && args.length === 1) {
     const key = process.env.PLUGIN_LANE_KEY;

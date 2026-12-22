@@ -70,7 +70,7 @@ The full incident narratives are path-scoped for Claude Code in `.claude/rules/*
 
 ## Release contract
 
-Release tarballs contain the binary, the `plugins/dsh-genie-board` and `plugins/dsh-workflow-loader` DSH payloads, an empty `plugins/genie/` compat directory, `skills/`, `templates/`, and `VERSION`. Staging stamps the immutable candidate into `VERSION`, every plugin package, and the DSH package compatibility floor; the DSH Host bundle is built with the same candidate. Source/linked Host builds use the checkout root version. Stable is the default channel; dev requires explicit selection. Build and verify every supported release tarball before promotion.
+Release tarballs contain the binary, the `plugins/dsh-genie-board` and `plugins/dsh-workflow-loader` DSH payloads, an empty `plugins/genie/` compat directory, `skills/`, `templates/`, and `VERSION`. Staging stamps the immutable candidate into `VERSION`, every plugin package, and the DSH package compatibility floor; the DSH Host bundle is built with the same candidate. Source, git and plugin-lane builds of the board Host enforce the `minimumGenieVersion` its `package.json` declares. Stable is the default channel; dev requires explicit selection. Build and verify every supported release tarball before promotion.
 
 ## Runtime-specific notes
 

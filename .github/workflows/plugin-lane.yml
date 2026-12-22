@@ -1,16 +1,17 @@
-# Genie's plugin lane (scripts/plugin-lane.ts, plugin-lane/README.md): a change to a plugin that
+# Genie's plugin lanes (scripts/plugin-lane.ts, plugin-lane/README.md): a change to a plugin that
 # lands on dev is released on its own, with no Genie CLI release and no Automagik one. Each
 # tarball goes on an immutable `<plugin>-v<version>` release, never the Latest one, and its tag
-# does not match the `v*` CLI tags the release chain watches. The signed lane.json and
-# lane.json.sig are the only files of the `lane` branch, a new commit on it each time: this
-# repository's releases are immutable, so a rolling release cannot take new files.
-# A version already released keeps its tarball: a re-run only signs the lane again, after proving
-# the plugin tree has not changed under that version.
+# does not match the `v*` CLI tags the release chain watches. Each plugin has its own signed pair
+# on the `lane` branch (genie-dsh: lane.json, the board: board.json), a new commit on every
+# publish: this repository's releases are immutable, so a rolling release cannot take new files.
+# A version already released keeps its tarball and only has its lane signed again. For the board
+# that happens only while plugins/dsh-genie-board has not moved since the release.
 #
 # Two jobs, because packing runs the board's prepare build (esbuild) while publishing holds
 # contents: write and the signing key. `pack` installs and builds with a read-only token and no
 # secret; `publish` installs nothing, builds nothing and runs only scripts/plugin-lane.ts, whose
-# imports are all node builtins.
+# imports are all node builtins. Each job has one leg per plugin, so one plugin's failure does
+# not hold the other back.
 name: genie plugin lane
 
 on:
@@ -34,7 +35,13 @@ concurrency:
 
 jobs:
   pack:
-    name: Pack the plugin tarballs
+    name: Pack ${{ matrix.plugin }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - plugin: genie-dsh
+          - plugin: genie-dsh-board
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -53,17 +60,18 @@ jobs:
       - name: Install
         run: bun install --frozen-lockfile --ignore-scripts
 
-      - name: Pack both packages
+      - name: Pack
+        env:
+          PLUGIN: ${{ matrix.plugin }}
         run: |
           mkdir -p dist
-          bun scripts/plugin-lane.ts pack dist genie-dsh > dist/genie-dsh.json
-          bun scripts/plugin-lane.ts pack dist genie-dsh-board > dist/dsh-genie-board.json
-          cat dist/genie-dsh.json dist/dsh-genie-board.json
+          bun scripts/plugin-lane.ts pack dist "$PLUGIN" > dist/packed.json
+          cat dist/packed.json
 
-      - name: Upload the tarballs and their packed JSON
+      - name: Upload the tarball and its packed JSON
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: plugin-lane
+          name: plugin-lane-${{ matrix.plugin }}
           path: |
             dist/*.tgz
             dist/*.json
@@ -71,8 +79,25 @@ jobs:
           retention-days: 1
 
   publish:
-    name: Publish the lane
+    name: Publish ${{ matrix.plugin }}
     needs: pack
+    # A lane is signed from dev alone. !cancelled(): a plugin that failed to pack fails its own
+    # leg at the download, and the other one is still published.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/dev' }}
+    strategy:
+      fail-fast: false
+      # One leg at a time: both push to the lane branch.
+      max-parallel: 1
+      matrix:
+        include:
+          - plugin: genie-dsh
+            dir: plugins/genie-dsh
+            lane: lane
+            notes: genie-dsh for the Automagik Bot team, served through the plugin lane.
+          - plugin: genie-dsh-board
+            dir: plugins/dsh-genie-board
+            lane: board
+            notes: The Genie board for DSH Web, served through the plugin lane.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -90,25 +115,26 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - name: Download the packed tarballs
+      - name: Download the packed tarball
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: plugin-lane
+          name: plugin-lane-${{ matrix.plugin }}
           path: dist
 
-      - name: Versions
-        id: versions
+      - name: Version
+        id: version
+        env:
+          DIR: ${{ matrix.dir }}
+          PLUGIN: ${{ matrix.plugin }}
         run: |
-          dsh="$(jq -r .version plugins/genie-dsh/package.json)"
-          board="$(jq -r .version plugins/dsh-genie-board/package.json)"
-          echo "dsh=${dsh}" >> "$GITHUB_OUTPUT"
-          echo "dsh_tag=genie-dsh-v${dsh}" >> "$GITHUB_OUTPUT"
-          echo "board=${board}" >> "$GITHUB_OUTPUT"
-          echo "board_tag=genie-dsh-board-v${board}" >> "$GITHUB_OUTPUT"
+          version="$(jq -r .version "${DIR}/package.json")"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${PLUGIN}-v${version}" >> "$GITHUB_OUTPUT"
 
-      # The lane branch first: its lane is the only trusted ordering input, and only once its
-      # signature verifies against plugin-lane/keys.json. A branch that lost its lane fails here
-      # instead of minting a version that could repeat one a profile already marked bad.
+      # The lane branch first: the plugin's lane there is the only trusted ordering input, and
+      # only once its signature verifies against plugin-lane/keys.json. A branch that lost
+      # lane.json fails the manifest instead of minting a version that could repeat one a profile
+      # already marked bad; the board has no board.json there until its first publish.
       - name: Lane branch
         id: lane
         run: |
@@ -127,98 +153,83 @@ jobs:
             exit 1
           fi
 
-      - name: Tarballs (released once per version)
+      - name: Tarball (released once per version)
         env:
-          DSH: ${{ steps.versions.outputs.dsh }}
-          DSH_TAG: ${{ steps.versions.outputs.dsh_tag }}
-          BOARD: ${{ steps.versions.outputs.board }}
-          BOARD_TAG: ${{ steps.versions.outputs.board_tag }}
+          PLUGIN: ${{ matrix.plugin }}
+          DIR: ${{ matrix.dir }}
+          NOTES: ${{ matrix.notes }}
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
           PREVIOUS: ${{ steps.lane.outputs.previous }}
         run: |
-          # The pack job packed these bytes unaided; describe_checked proves the file is the one
-          # its packed JSON declared (integrity and sha256) before it is released.
-          describe_checked() {
-            local json="$1" tarball="$2" described field
-            described="$(bun scripts/plugin-lane.ts describe "$tarball")"
+          file="automagik-${PLUGIN}-${VERSION}.tgz"
+          release=''
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # The board's version is bumped with the board. A released version is reused only
+            # while its folder has not moved since the release's target commit: the bundle also
+            # carries files from outside that folder, so comparing bytes could fail with the
+            # board unchanged, and a board change without its own bump would otherwise be
+            # re-signed silently.
+            if [ "$PLUGIN" = genie-dsh-board ]; then
+              target="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)"
+              if ! git diff --quiet "$target" HEAD -- "$DIR"; then
+                echo "::error ::plugin-lane.board_bump_required ${DIR} changed since ${TAG} (${target}); bump ${DIR}/package.json version"
+                exit 1
+              fi
+            fi
+            mkdir -p dist/released
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$file" --dir dist/released
+            bun scripts/plugin-lane.ts describe "dist/released/${file}" > dist/packed.json
+          else
+            # The pack job packed these bytes unaided; prove the file is the one its packed JSON
+            # declared (integrity and sha256) before it is released.
+            described="$(bun scripts/plugin-lane.ts describe "dist/${file}")"
             for field in integrity sha256; do
-              if [ "$(printf '%s' "$described" | jq -r ".${field}")" != "$(jq -r ".${field}" "$json")" ]; then
-                echo "::error ::plugin-lane.artifact_mismatch ${tarball} does not match ${json} on ${field}"
+              if [ "$(printf '%s' "$described" | jq -r ".${field}")" != "$(jq -r ".${field}" dist/packed.json)" ]; then
+                echo "::error ::plugin-lane.artifact_mismatch dist/${file} does not match dist/packed.json on ${field}"
                 exit 1
               fi
             done
-            printf '%s\n' "$described" > "$json"
-          }
-          mkdir -p dist/released
-          release_dsh='' release_board=''
-
-          if gh release view "$DSH_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release download "$DSH_TAG" --repo "$GITHUB_REPOSITORY" \
-              --pattern "automagik-genie-dsh-${DSH}.tgz" --dir dist/released
-            bun scripts/plugin-lane.ts describe "dist/released/automagik-genie-dsh-${DSH}.tgz" > dist/genie-dsh.json
-          else
-            describe_checked dist/genie-dsh.json "dist/automagik-genie-dsh-${DSH}.tgz"
-            release_dsh=1
+            printf '%s\n' "$described" > dist/packed.json
+            release=1
           fi
-
-          # The board's version is bumped with the board, the genie-dsh convention. A released
-          # version is reused only while plugins/dsh-genie-board has not moved since its target
-          # commit: the bundle also carries files from outside that folder, so comparing bytes
-          # could fail with the board unchanged, and a board change without its own bump would
-          # otherwise be re-signed silently.
-          if gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            target="$(gh release view "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)"
-            if ! git diff --quiet "$target" HEAD -- plugins/dsh-genie-board; then
-              echo "::error ::plugin-lane.board_bump_required plugins/dsh-genie-board changed since ${BOARD_TAG} (${target}); bump plugins/dsh-genie-board/package.json version"
-              exit 1
-            fi
-            gh release download "$BOARD_TAG" --repo "$GITHUB_REPOSITORY" \
-              --pattern "automagik-genie-dsh-board-${BOARD}.tgz" --dir dist/released
-            bun scripts/plugin-lane.ts describe "dist/released/automagik-genie-dsh-board-${BOARD}.tgz" > dist/dsh-genie-board.json
-          else
-            describe_checked dist/dsh-genie-board.json "dist/automagik-genie-dsh-board-${BOARD}.tgz"
-            release_board=1
-          fi
-
-          jq -s . dist/genie-dsh.json dist/dsh-genie-board.json > dist/packed.json
           cat dist/packed.json
 
           # Releases are immutable, so none is created for a lane that would be refused.
           args=(dist/packed.json "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
           if [ -n "${PREVIOUS}" ]; then args+=("${PREVIOUS}"); fi
           bun scripts/plugin-lane.ts manifest "${args[@]}" >/dev/null
-          if [ -n "$release_dsh" ]; then
-            gh release create "$DSH_TAG" "dist/automagik-genie-dsh-${DSH}.tgz" \
+          if [ -n "$release" ]; then
+            gh release create "$TAG" "dist/${file}" \
               --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-              --title "genie-dsh ${DSH}" \
-              --notes "genie-dsh ${DSH} for the Automagik Bot team, served through the plugin lane."
-          fi
-          if [ -n "$release_board" ]; then
-            gh release create "$BOARD_TAG" "dist/automagik-genie-dsh-board-${BOARD}.tgz" \
-              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-              --title "genie-dsh-board ${BOARD}" \
-              --notes "The Genie board for DSH Web, served through the plugin lane."
+              --title "${PLUGIN} ${VERSION}" \
+              --notes "$NOTES"
           fi
 
       - name: Sign the lane
         env:
           PLUGIN_LANE_KEY: ${{ secrets.PLUGIN_LANE_KEY }}
+          LANE: ${{ matrix.lane }}
           PREVIOUS: ${{ steps.lane.outputs.previous }}
         run: |
-          # The previous lane is passed as its branch checkout: manifest verifies lane.json
-          # against lane.json.sig before it reads the version, sequence or entries.
+          # The previous lane is passed as its branch checkout: manifest verifies the plugin's
+          # pair there before it reads its sequence or entry.
           args=(dist/packed.json "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)")
           if [ -n "${PREVIOUS}" ]; then args+=("${PREVIOUS}"); fi
-          bun scripts/plugin-lane.ts manifest "${args[@]}" > dist/lane.json
-          bun scripts/plugin-lane.ts sign dist/lane.json > dist/lane.json.sig
-          bun scripts/plugin-lane.ts verify dist/lane.json dist/lane.json.sig
+          bun scripts/plugin-lane.ts manifest "${args[@]}" > "dist/${LANE}.json"
+          bun scripts/plugin-lane.ts sign "dist/${LANE}.json" > "dist/${LANE}.json.sig"
+          bun scripts/plugin-lane.ts verify "dist/${LANE}.json" "dist/${LANE}.json.sig"
 
       - name: Publish the lane
+        env:
+          PLUGIN: ${{ matrix.plugin }}
+          LANE: ${{ matrix.lane }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          version="$(jq -r .version dist/lane.json)"
-          cp dist/lane.json dist/lane.json.sig lane/
+          cp "dist/${LANE}.json" "dist/${LANE}.json.sig" lane/
           cd lane
-          git add lane.json lane.json.sig
+          git add "${LANE}.json" "${LANE}.json.sig"
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -q -m "lane: genie plugins ${version}"
+            commit -q -m "lane: ${PLUGIN} ${VERSION}"
           git push -q "$remote" HEAD:refs/heads/lane
