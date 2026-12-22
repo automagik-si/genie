@@ -2222,6 +2222,17 @@ interface ArchivedBinaryGeneration {
   prior: PhysicalPathIdentity | null;
 }
 
+/**
+ * Whether two identities record the same file, for ordering backups only. Unlike the transaction's
+ * own equality it ignores `device`, which a reboot can change (macOS renumbers volumes), and
+ * `digest`, which hashes the device number.
+ */
+function sameRecordedFile(left: PhysicalPathIdentity | null, right: PhysicalPathIdentity | null): boolean {
+  if (left === null || right === null) return false;
+  const fields = ['kind', 'inode', 'mode', 'uid', 'gid', 'links', 'size', 'modifiedNanoseconds'] as const;
+  return fields.every((field) => left[field] === right[field]);
+}
+
 /** The `genie` member of every readable committed journal. Unreadable entries are simply absent. */
 function archivedBinaryGenerations(genieHome: string): ArchivedBinaryGeneration[] {
   const historyRoot = join(genieHome, HISTORY_DIRECTORY);
@@ -2261,7 +2272,7 @@ function newestPriorBackups(genieHome: string, transactionId: string, present: S
   while (keep.size < RETAINED_PRIOR_BACKUPS) {
     const displaced: PhysicalPathIdentity | null = current.prior;
     const earlier: ArchivedBinaryGeneration[] = generations.filter((generation) =>
-      physicalPathIdentitiesEqual(generation.incoming, displaced),
+      sameRecordedFile(generation.incoming, displaced),
     );
     const next: ArchivedBinaryGeneration | undefined = earlier[0];
     if (earlier.length !== 1 || next === undefined || visited.has(next.id)) return null;
@@ -2324,7 +2335,7 @@ export function prunePriorBinaryBackups(options: PrunePriorBinaryBackupsOptions)
 
 /**
  * {@link prunePriorBinaryBackups} for a process that did not run the promotion. The transaction is
- * the one whose journal published the live binary, by exact identity, and which no later journal
+ * the one whose journal published the live binary, by its recorded identity, and which no later journal
  * displaced; without exactly that proof nothing is removed. Never throws.
  */
 export function prunePriorBinaryBackupsForLiveBinary(options: { genieHome: string }): string[] {
@@ -2332,9 +2343,9 @@ export function prunePriorBinaryBackupsForLiveBinary(options: { genieHome: strin
     const genieHome = resolve(options.genieHome);
     const live = inspectPhysicalPath(join(genieHome, 'bin', 'genie'));
     const generations = archivedBinaryGenerations(genieHome);
-    const published = generations.filter((generation) => physicalPathIdentitiesEqual(generation.incoming, live));
+    const published = generations.filter((generation) => sameRecordedFile(generation.incoming, live));
     const [current] = published;
-    const displaced = generations.some((generation) => physicalPathIdentitiesEqual(generation.prior, live));
+    const displaced = generations.some((generation) => sameRecordedFile(generation.prior, live));
     if (published.length !== 1 || current === undefined || displaced) return [];
     return prunePriorBinaryBackups({ genieHome, transactionId: current.id });
   } catch (error) {

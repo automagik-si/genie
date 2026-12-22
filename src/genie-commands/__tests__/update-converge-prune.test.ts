@@ -10,6 +10,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -102,6 +103,18 @@ function pile() {
   return host;
 }
 
+/** A reboot can renumber the volume: each journal then records another `device`, and so another digest. */
+function renumberVolume(home: string, id: string, boot: number): void {
+  const path = join(home, '.install-history', `${id}.committed`, 'journal.json');
+  const journal = JSON.parse(readFileSync(path, 'utf8'));
+  for (const member of journal.members) {
+    for (const identity of [member.incoming, member.prior]) {
+      if (identity) Object.assign(identity, { device: String(1000 + boot), digest: String(boot).repeat(64) });
+    }
+  }
+  writeFileSync(path, `${JSON.stringify(journal)}\n`);
+}
+
 describe('post-delivery convergence prunes prior binary backups', () => {
   test('cuts the pile to two, and a second run changes and says nothing more', () => {
     const host = pile();
@@ -113,6 +126,14 @@ describe('post-delivery convergence prunes prior binary backups', () => {
 
     const second = host.converge();
     expect(second).toEqual(first);
+    expect(host.listed()).toEqual([backup(3), backup(2)].sort());
+  }, 90_000);
+
+  test('still finds the live binary after the volume was renumbered', () => {
+    const host = pile();
+    for (let step = 0; step < 4; step++) renumberVolume(host.home, IDS[step] as string, step + 1);
+
+    expect(host.converge().status).toBe(0);
     expect(host.listed()).toEqual([backup(3), backup(2)].sort());
   }, 90_000);
 

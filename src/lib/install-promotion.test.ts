@@ -1200,6 +1200,18 @@ describe('admission leaves the runtime cwd where the caller had it (Bun 1.3 and 
   });
 });
 
+/** A reboot can renumber the volume: each journal then records another `device`, and so another digest. */
+function renumberVolume(home: string, id: string, boot: number): void {
+  const path = join(home, '.install-history', `${id}.committed`, 'journal.json');
+  const journal = JSON.parse(readFileSync(path, 'utf8'));
+  for (const member of journal.members) {
+    for (const identity of [member.incoming, member.prior]) {
+      if (identity) Object.assign(identity, { device: String(1000 + boot), digest: String(boot).repeat(64) });
+    }
+  }
+  writeFileSync(path, `${JSON.stringify(journal)}\n`);
+}
+
 describe('prior binary backup retention', () => {
   // Lexical order of the ids runs AGAINST install order, and so do the binary mtimes: neither a
   // name sort nor a time sort can pass these tests by accident.
@@ -1245,6 +1257,14 @@ describe('prior binary backup retention', () => {
       install(fixture, step);
       expect(prune(fixture, step)).toEqual([]);
     }
+    expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
+  });
+
+  test('a volume renumbered between installs does not break the install order', () => {
+    const fixture = fourInstalls();
+    for (let step = 0; step < 4; step++) renumberVolume(fixture.home, IDS[step] as string, step + 1);
+
+    expect(prune(fixture, 3)).toEqual([]);
     expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
   });
 
