@@ -22,9 +22,29 @@ A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — ge
 ### Update, rollback, and uninstall
 
 Run `genie doctor` after installation or update before resuming lifecycle mutations.
-`genie update --rollback` rolls nothing back: it refuses and tells you to reinstall an explicit signed version; follow
-that guidance, then run `genie doctor`. A failed update or rollback leaves the
-prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
+`genie update --rollback` changes nothing: automatic rollback is retired, and the command prints the installer line
+that installs a release you choose. Run it with the version you want, then run `genie doctor`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | GENIE_VERSION=X.Y.Z bash
+```
+
+`X.Y.Z` is a release number without the leading `v`, 5.260901.1 or newer. It passes the same signature, provenance
+and platform checks as the latest one. Nothing is migrated when you go back, and the installer warns about what the
+chosen version cannot read or will change:
+
+- below 5.260915.9, it installs skills for every agent it supports, creating their folders and replacing same-named
+  skill folders (a later current release removes the folders genie created);
+- below 6.261019.1, it replaces skill folders a newer genie had left alone. A later release does not put your copy back:
+  find it under `<GENIE_HOME>/state-backups`;
+- below 6.261019.2, it ignores `skills.excludeAgents` in `config.json`;
+- below 5.260920.1, it cannot open a task database that a newer genie has used;
+- below 6.261111.2, `genie update` cannot reach current releases, so run the installer again without `GENIE_VERSION`;
+- below 6.261104.3 (Herdr mod) or 5.260919.1 (workflows), installed files stay on disk but `genie uninstall` no longer
+  removes them.
+
+A failed update or rollback leaves the prior configuration unchanged.
+`genie uninstall` removes only ownership-proven Genie artifacts and registrations.
 It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
 It deletes the rest of `~/.genie`, including `config.json`, the metrics ledger (`metrics/events.jsonl`) and the task
 export (`tasks.jsonl`); `state-backups/` stays. Each repository's `.genie/` folder, with its wishes and task database,
@@ -114,8 +134,8 @@ place under the new name with no duplicates; for a project install, run the same
 The legacy Genie MCP server is retired, and v6 removed the `genie mcp` stub that stood in for it — the verb no longer
 parses. Use the standalone `genie task` and `genie board` commands instead. `genie init` removes only marker-owned or
 exact Genie-owned historical project registrations and preserves unrelated or unproven user configuration
-byte-for-byte. Rollback to a pre-A7 signed release remains the migration escape hatch for a host that still needs the
-verb to answer at all.
+byte-for-byte. Going back to an older release does not bring the server back: the releases the installer still accepts
+have at most the retired stub.
 
 ### Orca integration retired
 
