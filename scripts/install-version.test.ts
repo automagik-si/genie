@@ -175,6 +175,15 @@ describe('install.sh GENIE_VERSION', () => {
     expect(readdirSync(home)).toEqual([]);
   });
 
+  test.each(['7.270101.1', '10.270101.1'])('refuses %s: only genie upgrade goes to the next major', (value) => {
+    const result = install({ GENIE_VERSION: value });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('genie upgrade');
+    expect(requested()).toEqual([]);
+    expect(readdirSync(home)).toEqual([]);
+  });
+
   test('an empty value means unset', () => {
     install({ GENIE_VERSION: '' });
 

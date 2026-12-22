@@ -884,6 +884,8 @@ verify_with_cosign() {
 # The oldest release this installer can finish: every earlier one can answer
 # `genie install` with a Codex activation outcome that nothing here handles.
 MIN_CHOSEN_VERSION="5.260901.1"
+# Only `genie upgrade` goes to the next major.
+MAX_CHOSEN_MAJOR=6
 
 # GENIE_VERSION becomes part of a URL and of file names, so it is held to digits
 # and two dots before anything else reads it.
@@ -894,6 +896,9 @@ require_installable_version() {
     die "GENIE_VERSION must be X.Y.Z, digits only and no leading v (for example 6.261108.1); got: $(printf '%q' "$version")" 1
   if version_is_newer "$MIN_CHOSEN_VERSION" "$version"; then
     die "GENIE_VERSION=${version} is too old for this installer; choose ${MIN_CHOSEN_VERSION} or newer" 1
+  fi
+  if [[ "${version%%.*}" -gt "$MAX_CHOSEN_MAJOR" ]]; then
+    die "GENIE_VERSION=${version} is a newer major version, which this installer does not install; install Genie ${MAX_CHOSEN_MAJOR}, then run: genie upgrade" 1
   fi
 }
 

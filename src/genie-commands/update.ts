@@ -2556,6 +2556,22 @@ function recoverPendingUpdateStateOrThrow(recover?: () => void): void {
   }
 }
 
+/**
+ * True, after saying so, when the installed Genie is of a later major than this
+ * binary: a stale copy, or an update that waited while `genie upgrade` finished.
+ * It stops before the channel, the delivery and the convergence, because any of
+ * them would put this major's files over the newer one's.
+ */
+function reportNewerMajorInstalled(installedVersion: string): boolean {
+  const installed = parseGenieVersion(installedVersion)?.core[0];
+  const own = parseGenieVersion(VERSION)?.core[0];
+  if (installed === undefined || own === undefined || installed <= own) return false;
+  log(
+    `Genie ${installed} (v${normalizeVersion(installedVersion)}) is installed, and this command is Genie ${own}. Nothing was changed; run ${contractPath(join(GENIE_BIN, 'genie'))} instead.`,
+  );
+  return true;
+}
+
 export async function updateCommand(
   options: UpdateCommandOptions = {},
   dependencies: UpdateCommandDependencies = {},
@@ -2579,6 +2595,7 @@ export async function updateCommand(
   // install/setup/uninstall in another process.
   const manifest = await (dependencies.fetchManifest ?? fetchLatestManifest)(channel, { onNote: log });
   const plannedInstalledVersion = (dependencies.readInstalledVersion ?? resolveInstalledVersion)();
+  if (reportNewerMajorInstalled(plannedInstalledVersion)) return;
   const platform = (dependencies.resolvePlatform ?? resolveUpdatePlatformOrExit)();
   const latestVersion = announceUpdatePlanOrExit(channel, platform, plannedInstalledVersion, manifest?.version ?? null);
   printOut();
@@ -2595,6 +2612,8 @@ export async function updateCommand(
       // acquiring the lock, before the first mutation owned by this plan.
       recoverPendingUpdateStateOrThrow(dependencies.recoverPendingState);
       const installedVersion = (dependencies.readInstalledVersion ?? resolveInstalledVersion)();
+
+      if (reportNewerMajorInstalled(installedVersion)) return;
 
       // Channel persistence is now inside the mutation lease and follows local
       // state revalidation; the prompt itself never owns the lease.

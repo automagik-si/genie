@@ -163,8 +163,7 @@ describe('updateCommand publication boundary', () => {
   }
 
   test('a verified candidate is promoted and its binding is proven against the delivered payload', () => {
-    // Same major as the candidate: `genie update` never crosses one.
-    const { output, installed } = publish(`${VERSION.split('.')[0]}.1.1`, VERSION, 'update', 'main');
+    const { output, installed } = publish('1.1.1', VERSION, 'update', 'main');
     // The durable delivery record left with the Codex activation store; what the
     // promotion boundary still owns is the evidence→binary binding, so a
     // verified candidate promotes cleanly and nothing reports an incomplete
@@ -179,6 +178,13 @@ describe('updateCommand publication boundary', () => {
     expect(output).not.toContain('delivery binding incomplete');
     expect(code).toBe(0);
     expect(installed).toContain('7.261222.1');
+  }, 25_000);
+
+  test('genie update from a 6 binary leaves an installed 7 alone', () => {
+    const { code, output, installed } = publish('7.1.1', '7.261222.1', 'update', 'v7');
+    expect(code).toBe(0);
+    expect(output).toContain('Nothing was changed');
+    expect(installed).toContain('7.1.1');
   }, 25_000);
 
   test('genie upgrade installs nothing when the evidence names another branch', () => {

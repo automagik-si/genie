@@ -11,6 +11,8 @@ interface Scenario {
   verb: 'update' | 'upgrade';
   options: Record<string, boolean>;
   installed: string;
+  /** What another process left installed by the time this one holds the lease. */
+  installedUnderLease?: string;
   events: string;
   /** update: what the selected channel manifest names. */
   latest?: string;
@@ -19,6 +21,8 @@ interface Scenario {
   api?: { status: number; body: string } | null;
   /** A terminal is attached, and this is what gets typed into it. */
   terminal?: boolean;
+  /** Real terminal detection over a stdin and stdout that both claim to be one. */
+  tty?: boolean;
   answer?: string;
   deliveryError?: string;
 }
@@ -26,10 +30,14 @@ interface Scenario {
 const scenario = JSON.parse(process.env.GENIE_TEST_SCENARIO ?? '') as Scenario;
 const record = (event: string) => appendFileSync(scenario.events, `${event}\n`);
 
+let leased = false;
 const shared = {
-  readInstalledVersion: () => scenario.installed,
+  readInstalledVersion: () => (leased && scenario.installedUnderLease) || scenario.installed,
   resolvePlatform: () => 'linux-x64-glibc',
-  recoverPendingState: () => record('recovery'),
+  recoverPendingState: () => {
+    leased = true;
+    record('recovery');
+  },
   requireCanonicalInstall: () => record('canonical'),
   deliverSelectedManifest: async (manifest: LatestManifest) => {
     record(`delivery ${manifest.version}`);
@@ -42,11 +50,12 @@ const shared = {
   },
 };
 
+if (scenario.tty || (scenario.verb === 'update' && scenario.terminal)) {
+  Object.defineProperty(process.stdin, 'isTTY', { value: true });
+  Object.defineProperty(process.stdout, 'isTTY', { value: true });
+}
+
 if (scenario.verb === 'update') {
-  if (scenario.terminal) {
-    Object.defineProperty(process.stdin, 'isTTY', { value: true });
-    Object.defineProperty(process.stdout, 'isTTY', { value: true });
-  }
   await updateCommand(scenario.options, {
     ...shared,
     fetchManifest: async (channel) => ({

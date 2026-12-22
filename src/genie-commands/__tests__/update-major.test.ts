@@ -38,8 +38,8 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function run(scenario: Record<string, unknown>, env: Record<string, string> = {}) {
-  const proc = Bun.spawnSync([process.execPath, RUNNER], {
+function run(scenario: Record<string, unknown>, env: Record<string, string> = {}, args: string[] = []) {
+  const proc = Bun.spawnSync([process.execPath, RUNNER, ...args], {
     cwd: ROOT,
     env: {
       PATH: process.env.PATH ?? '',
@@ -109,6 +109,36 @@ describe('genie update never crosses a major', () => {
     },
   );
 
+  test.each([{}, { stable: true }, { dev: true }])(
+    'a host upgraded to 7 while this update waited is left alone, flags %j',
+    (options) => {
+      // With a consent and nothing on PATH, a 6 convergence over 7's skills would report its failure here.
+      writeFileSync(
+        join(genieHome, '.integration-consent.json'),
+        `${JSON.stringify({ schemaVersion: 3, selection: 'codex', state: 'committed', revision: 1 })}\n`,
+      );
+      const result = run(
+        { verb: 'update', latest: '6.261222.1', options: { yes: true, ...options }, installedUnderLease: NEXT },
+        { PATH: join(root, 'empty') },
+      );
+
+      expect(result.code).toBe(0);
+      expect(result.output).toContain('Nothing was changed');
+      expect(result.output).not.toContain('DOWNGRADE');
+      expect(result.output).not.toMatch(/skills|workflows/i);
+      expect(delivered(result.events)).toEqual([]);
+      expect(readFileSync(join(genieHome, 'config.json'), 'utf8')).toBe(CONFIG);
+    },
+  );
+
+  test('a stale 6 binary beside an installed 7 stops before it asks', () => {
+    const result = run({ verb: 'update', latest: '6.261222.1', options: { stable: true }, installed: NEXT });
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain('Nothing was changed');
+    expect(result.events).not.toContain('recovery');
+  });
+
   test('6 -> 6 proceeds', () => {
     const result = run({ verb: 'update', latest: '6.261222.1' });
 
@@ -131,8 +161,8 @@ function manifest(version: string): string {
 const found = (version = NEXT) => ({ status: 200, body: manifest(version) });
 const missing = { status: 404, body: '404: Not Found' };
 
-function upgrade(scenario: Record<string, unknown> = {}, env: Record<string, string> = {}) {
-  const result = run({ verb: 'upgrade', raw: found(), api: found(), ...scenario }, env);
+function upgrade(scenario: Record<string, unknown> = {}, env: Record<string, string> = {}, args: string[] = []) {
+  const result = run({ verb: 'upgrade', raw: found(), api: found(), ...scenario }, env, args);
   expect(readFileSync(join(genieHome, 'config.json'), 'utf8')).toBe(CONFIG);
   return result;
 }
@@ -148,6 +178,25 @@ describe('genie upgrade', () => {
     expect(delivered(result.events)).toEqual([`delivery ${NEXT}`]);
     expect(result.events).toContain('finalize');
     expect(result.output).toContain('no supported way back');
+  });
+
+  test.each([
+    ['CI', { CI: '1' }, []],
+    ['--no-interactive', {}, ['--no-interactive']],
+  ] as Array<[string, Record<string, string>, string[]]>)('refuses at a terminal under %s', (_name, env, args) => {
+    const result = upgrade({ tty: true }, env, args);
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('No terminal to confirm at');
+    expect(delivered(result.events)).toEqual([]);
+  });
+
+  test('a host another process upgraded meanwhile is not delivered to again', () => {
+    const result = upgrade({ options: { yes: true }, installedUnderLease: NEXT });
+
+    expect(result.code).toBe(0);
+    expect(result.output).toContain('already on Genie 7');
+    expect(delivered(result.events)).toEqual([]);
   });
 
   test.each(['', 'n', 'nope'])('declines on %p, which is the default', (answer) => {

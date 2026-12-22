@@ -152,7 +152,7 @@ A refused update still records the selected channel in `config.json`.
 
 While those manifests name a v7 stable, no v6 release can be published on either channel: `release-publish.yml` refuses a version older than the committed stable. Manifest reconciliation also never moves a channel back.
 
-Publishing v7 under a different manifest path avoids all of the above: v6 reads only `.well-known/v2/latest.json` and `dev.json` on `main`, so v6 hosts stay on v6. A v6 hotfix then still needs `main` to publish it: `release-publish.yml@refs/heads/main` has to keep producing schema-v1 releases with `sourceBranch` `main` for stable. v6 also tells users to run `install.sh` from `main`, so that file has to keep installing from these two manifests.
+Publishing v7 under a different manifest path avoids all of the above: `genie update` in v6 reads only `.well-known/v2/latest.json` and `dev.json` on `main`, so v6 hosts stay on v6 until someone runs `genie upgrade`. A v6 hotfix then still needs `main` to publish it: `release-publish.yml@refs/heads/main` has to keep producing schema-v1 releases with `sourceBranch` `main` for stable. v6 also tells users to run `install.sh` from `main`, so that file has to keep installing from these two manifests.
 
 ### Verify a release locally
 
@@ -246,11 +246,18 @@ One-liner for operators without the repo cloned (checks the two published copies
   manifests. There is no dev address.
 - **Version.** Major 7, in the `MAJOR.YYMMDD.N` form.
 - **Branch label.** The signed `sourceBranch` of the stable delivery evidence is `v7` or `main`. `v7` is accepted only
-  while `genie upgrade` delivers a 7.x stable; `genie update`, `install.sh` and the local verification path refuse it.
+  while `genie upgrade` delivers a 7.x stable; `genie update` and the local verification path refuse it. `install.sh`
+  reads no branch label: it installs from the `v2` manifests, and refuses a `GENIE_VERSION` above major 6.
 - **Signer.** Unchanged: `release-publish.yml@refs/heads/main`, the same OIDC issuer and repository ids. A workflow
   running from the `v7` branch is refused.
+- **Signature format.** The bundle verifies against the trust root embedded in v6, and its transparency-log entry has a
+  non-zero integrated time.
+- **Manifest.** The exact v2 fields and platform list, for as long as v6 hosts may upgrade. A platform v6 does not know
+  makes every v6 host refuse, so announce it at another address.
 - **Tarball.** The same top-level members as a v6 tarball, including the `plugins/genie/` directory.
-- **Convergence.** The new binary accepts `update --post-delivery-converge`.
+- **Version output.** `genie --version` prints the version as its first `N.N.N`, within 30 seconds.
+- **Convergence.** The new binary accepts `update --post-delivery-converge`, borrowing the lifecycle lease its parent
+  names in `GENIE_LIFECYCLE_LEASE_PATH` and `GENIE_LIFECYCLE_LEASE_OWNER`. Taking its own lease finds the parent's.
 
 Everything else is checked as for any release.
 
