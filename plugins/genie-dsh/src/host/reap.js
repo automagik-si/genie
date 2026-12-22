@@ -112,6 +112,40 @@ function activityTracker(rt) {
   return { observe, tracked, live, forget: (id) => events.delete(id) };
 }
 
+/** What a person can do about one kept copy, by the reason the sweep gave. */
+function advice(reason) {
+  const [kind, detail] = [reason.split(':')[0], reason.slice(reason.indexOf(':') + 1)];
+  switch (kind) {
+    case 'working':
+    case 'recent':
+      return 'a session is using it or used it in the last 30 minutes; it is reclaimed once quiet';
+    case 'activity-unknown':
+      return 'Genie could not tell whether a session still runs there; it is retried';
+    case 'dirty':
+      return 'commit or discard its uncommitted changes';
+    case 'stash':
+      return 'apply or drop its stash';
+    case 'unpublished':
+      return `bring ${detail} into the project, or delete it in the copy if it is not needed`;
+    case 'unarchived':
+      return `${detail} could not be kept under refs/genie/archive in the project (one there differs)`;
+    case 'base-not-in-project':
+      return "the project no longer has the wish's base commit; fetch it back into the project";
+    case 'unverifiable':
+      return 'the project cannot prove it holds every object of the wish (shallow, grafted, linked or missing)';
+    case 'unsupported':
+      return detail === 'worktrees'
+        ? 'it has linked worktrees; bring their work home, then remove them (git worktree list in the copy)'
+        : `Genie does not reclaim a copy with ${detail}; check it by hand`;
+    case 'config':
+      return `its .git/config has a setting Genie does not trust (${detail}); check it by hand`;
+    case 'locked':
+      return `a git lock (${detail}) is held; a git command may still run there`;
+    default:
+      return 'check it by hand';
+  }
+}
+
 function describe(folder, reason) {
   return { project: basename(dirname(folder)), slug: basename(folder), folder, reasons: [reason] };
 }
@@ -274,13 +308,11 @@ export function createReaper(rt, { workspace, history, claims, retry }) {
 
   function refuse({ count, kept }) {
     if (count < LIVE_COPIES_MAX) return null;
-    const first = kept
-      .slice(0, 5)
-      .map(({ slug, reasons }) => `${slug} (${reasons.join(', ')})`)
-      .join(', ');
+    const line = ({ slug, folder, reasons }) =>
+      `- ${slug} (${reasons.join(', ')}) at ${folder}: ${reasons.map(advice).join('; ')}`;
     const limit = `Genie keeps at most ${LIVE_COPIES_MAX} wish copies and ${count} are on disk`;
-    const why = `kept because their work is not safe to remove yet: ${first}. The full list is in ${file}`;
-    return `The wish did not start: ${limit}, ${why}. ${REFUSAL_ADVICE}`;
+    const why = `each kept because removing it now could lose work:\n${kept.map(line).join('\n')}`;
+    return `The wish did not start: ${limit}, ${why}\nThe same list is in ${file}. ${REFUSAL_ADVICE}`;
   }
 
   return { file, scan, blocked, observe: activity.observe, refuse };

@@ -46,7 +46,7 @@ export const GENIE_PROJECT = 'genie';
 export const WISHES_KEPT = 30;
 // A tool's text result, drawn as the team's own tools draw theirs (bots-dsh src/host/tools.js).
 // Shown for a record of an older release, whose only text is git's own, paths included.
-const OLD_REASON = 'the work could not be brought back into the project';
+const OLD_REASON = 'git refused to bring back one of its branches';
 const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] };
 
 const GENIE_RULES = [
@@ -658,11 +658,15 @@ export function install(rt) {
     // `errors` becomes `reason`, shown in the team view, so it holds no path; git's words go to the log.
     const errors = [];
     const raw = [];
-    const refused = async (name, tip, error) => {
-      // Nothing is lost when the project's branch already holds the tip.
+    const refused = async (name, tip, error, dropped = false) => {
+      // Nothing is lost when the project's branch already holds the tip, but a wish that only
+      // dropped commits did change the branch, and that change did not come back.
       const held = ['merge-base', '--is-ancestor', tip, `refs/heads/${name}`];
-      if (tip !== null && (await g('fetch-held', held, repo)).ok) return;
-      errors.push(`${name}: not brought back, ${await fetchRefusal(repo, folder, name, tip, g)}`);
+      if (!dropped && tip !== null && (await g('fetch-held', held, repo)).ok) return;
+      const why = dropped
+        ? 'the wish dropped commits the project still has'
+        : await fetchRefusal(repo, folder, name, tip, g);
+      errors.push(`${name}: not brought back, ${why}`);
       raw.push(`${name}: ${error}`);
     };
     const head = await commitOf(folder, `refs/heads/${branch}`, g, 'wish-head');
@@ -687,7 +691,7 @@ export function install(rt) {
       if (back.ok) continue;
       given[name].fetchError = back.error;
       // A branch the wish never changed loses nothing when the project keeps its own.
-      if (start === undefined || tip === null || moved) await refused(name, tip, back.error);
+      if (start === undefined || tip === null || moved) await refused(name, tip, back.error, moved && count === 0);
     }
     if (ahead !== null && ahead > 0) {
       const back = await fetchWishBranch(repo, folder, branch, g);
