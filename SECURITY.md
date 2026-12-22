@@ -132,7 +132,7 @@ A fourth in-repo witness — [`.github/cosign.pub`](./.github/cosign.pub) — ca
 
 ### What a v6 host accepts (read before publishing v7)
 
-These rules are compiled into installed v6 binaries. A later v6 release cannot change them on a host that has not installed it. A v7 release on the `.well-known/v2/` manifests reaches v6 hosts through a plain `genie update`: there is no major-version gate, `-y`, `GENIE_UPDATE_YES` and a missing terminal all accept it, and only an interactive `n` declines. A stable release also advances `dev.json`, so dev-channel hosts move too.
+These rules are compiled into installed v6 binaries. A later v6 release cannot change them on a host that has not installed it. A v7 release on the `.well-known/v2/` manifests reaches v6 hosts whose release predates `genie upgrade` through a plain `genie update`: they have no major-version gate, `-y`, `GENIE_UPDATE_YES` and a missing terminal all accept it, and only an interactive `n` declines. A stable release also advances `dev.json`, so dev-channel hosts move too.
 
 A v7 release on those manifests must pass every check:
 

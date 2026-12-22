@@ -330,7 +330,7 @@ export function decideDowngrade(args: {
   installedVersion: string;
   latestVersion: string | null | undefined;
   explicitChannel: boolean;
-  /** This binary's version: the major a malformed install may be repaired with. */
+  /** This binary's version: `update` never installs a major above it. */
   ownVersion?: string;
 }): DowngradeDecision {
   if (!args.latestVersion) return { kind: 'upgrade' };
@@ -340,12 +340,14 @@ export function decideDowngrade(args: {
   }
   const held: DowngradeDecision = { kind: 'hold-major', installed: args.installedVersion, latest: args.latestVersion };
   const installed = parseGenieVersion(args.installedVersion);
+  const ownMajor = parseGenieVersion(args.ownVersion ?? VERSION)?.core[0] ?? 0n;
   if (installed === null) {
     // A repair stays on this binary's own major.
-    if (latest.core[0] !== parseGenieVersion(args.ownVersion ?? VERSION)?.core[0]) return held;
+    if (latest.core[0] !== ownMajor) return held;
     return { kind: 'invalid-version', field: 'installed', value: args.installedVersion };
   }
-  if (latest.core[0] > installed.core[0]) return held;
+  // Older than this binary's own major is an ordinary catch-up, not a move to a new one.
+  if (latest.core[0] > installed.core[0] && latest.core[0] > ownMajor) return held;
   const cmp = compareVersions(args.installedVersion, args.latestVersion);
   if (cmp === 0) return { kind: 'current' };
   if (cmp < 0) return { kind: 'upgrade' };

@@ -68,6 +68,14 @@ describe('decideDowngrade across majors', () => {
     });
   });
 
+  test('an install older than this binary’s major catches up to it, and no further', () => {
+    const decide = (latestVersion: string) =>
+      decideDowngrade({ installedVersion: '5.260915.5', latestVersion, explicitChannel: false, ownVersion: INSTALLED })
+        .kind;
+    expect(decide('6.261222.1')).toBe('upgrade');
+    expect(decide(NEXT)).toBe('hold-major');
+  });
+
   test('a malformed installed version repairs within this binary’s major and never outside it', () => {
     const decide = (latestVersion: string) =>
       decideDowngrade({ installedVersion: 'broken', latestVersion, explicitChannel: false, ownVersion: INSTALLED })
