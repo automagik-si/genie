@@ -3464,7 +3464,7 @@ async function runRollback(): Promise<DeferredUpdateTerminal | null> {
   // names the supported recovery instead of silently doing nothing.
   return new DeferredUpdateTerminal(
     1,
-    'Rollback refused: automatic rollback was retired with the Codex plugin lifecycle. Reinstall an explicit signed version instead (see the release notes for the install.sh --version flow).',
+    `Rollback refused: automatic rollback was retired with the Codex plugin lifecycle. Install the version you want instead (5.260901.1 or newer): curl -fsSL ${RAW_BASE_URL}/${RELEASES_SLUG}/main/install.sh | GENIE_VERSION=X.Y.Z bash`,
     undefined,
     true,
   );

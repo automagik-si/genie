@@ -24,9 +24,26 @@ it on the next config write.
 ### Update, rollback, and uninstall
 
 Run `genie doctor` after installation or update before resuming lifecycle mutations.
-`genie update --rollback` checks the retained rollback state and prints signed-version reinstall guidance when a safe
-in-place rollback is unavailable; follow that guidance, then run `genie doctor`. A failed update or rollback leaves the
-prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
+`genie update --rollback` changes nothing: automatic rollback is retired, and the command prints the installer line
+that installs a release you choose. Run it with the version you want, then run `genie doctor`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | GENIE_VERSION=X.Y.Z bash
+```
+
+`X.Y.Z` is a release number without the leading `v`, 5.260901.1 or newer. It passes the same signature, provenance
+and platform checks as the latest one. Nothing is migrated when you go back, and the installer warns about what the
+chosen version cannot read or will change:
+
+- below 5.260915.9, it installs skills for every agent it supports and creates their folders (a later current release
+  removes the ones genie created);
+- below 6.261019.1, it replaces skill folders a newer genie had left alone, keeping a backup;
+- below 5.260920.1, it cannot open a task database that a newer genie has used;
+- below 6.261111.2, `genie update` cannot reach current releases, so run the installer again without `GENIE_VERSION`;
+- below 6.261104.3 (Herdr mod) or 5.260919.1 (workflows), installed files stay on disk but `genie uninstall` no longer
+  removes them.
+
+A failed update or rollback leaves the prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
 Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
 backup/recovery output before removing any retained files manually.
 
