@@ -1618,7 +1618,7 @@ describe('wish.js review inputs and stop point (#3339)', () => {
     });
   }
 
-  for (const severity of ['critical', 'high', '']) {
+  for (const severity of ['critical', 'high']) {
     test(`a finding of severity "${severity}" counts as blocking: no second pass`, async () => {
       const first = { ...unfinished('BLOCKED', [ITEM]), findings: [finding(severity, 'broken')] };
       const record = await runWish(canned('pass', { 'review:diff': first, 'review:unchecked-0': reviewResult() }));
@@ -1627,4 +1627,68 @@ describe('wish.js review inputs and stop point (#3339)', () => {
       expect(reviewed(record.result).findings[0]?.severity).toBe('blocking');
     });
   }
+
+  const repairing = (first: Canned, extra: Canned = {}): Canned => ({
+    'review:diff': first,
+    'repair:fix-1': { status: 'fixed', filesTouched: [FILES[1]], head: REPAIRED },
+    'gate:round-1': gateResult(),
+    'review:round-1': reviewResult(),
+    'publish:pr': publishResult('pass', REPAIRED),
+    ...extra,
+  });
+  const contradictions = [
+    ['a blocking entry', { blocking: [{ claim: 'THE-PROBLEM', provenance: 'x:1', whatWouldClose: 'fix it' }] }],
+    ...['blocking', 'major', 'critical'].map(
+      (severity) => [`a ${severity} finding only`, { findings: [finding(severity, 'THE-PROBLEM')] }] as const,
+    ),
+  ] as const;
+
+  for (const [name, extra] of contradictions) {
+    test(`a SHIP carrying ${name} is FIX-FIRST and the fixer gets the problem`, async () => {
+      const first = { ...reviewResult(), ...extra };
+      const run = await runWish(canned('pass', repairing(first)));
+      expect(run.prompts['repair:fix-1']?.[0]).toContain('THE-PROBLEM');
+      expect(run.result.state).toBe('merge-ready');
+      expect(run.result.report).toContain('Repairs: 1 of');
+    });
+
+    test(`a SHIP carrying ${name} is never published with no repair left`, async () => {
+      const { result, prompts } = await runWish(canned('pass', { 'review:diff': { ...reviewResult(), ...extra } }), {
+        repairBudget: 0,
+      });
+      expect(result.state).toBe('missed');
+      expect(prompts['publish:pr']).toBeUndefined();
+      expect(reviewed(result).verdict).toBe('FIX-FIRST');
+    });
+  }
+
+  test('a second-pass SHIP carrying a major finding goes to repair with it', async () => {
+    const data = canned(
+      'pass',
+      repairing(unfinished('BLOCKED', [ITEM]), {
+        'review:unchecked-0': { ...reviewResult(), findings: [finding('major', 'THE-PROBLEM')] },
+      }),
+    );
+    const { result, prompts } = await clean(data);
+    expect(prompts['repair:fix-1']?.[0]).toContain('THE-PROBLEM');
+    expect(result.state).toBe('merge-ready');
+  });
+
+  for (const severity of ['minor', 'note', '', undefined]) {
+    test(`a SHIP with a finding of severity ${JSON.stringify(severity) ?? 'absent'} publishes`, async () => {
+      const label = severity === undefined ? {} : { severity };
+      const only = { criterion: 'c', claim: 'small', provenance: 'x:1', ...label };
+      const run = await runWish(canned('pass', { 'review:diff': { ...reviewResult(), findings: [only] } }));
+      expect(run.result.state).toBe('merge-ready');
+      expect(run.prompts['repair:fix-1']).toBeUndefined();
+      expect(reviewed(run.result).findings[0]?.severity).toBe(severity || 'note');
+    });
+  }
+
+  test('every severity a review brief names is one the schema accepts', async () => {
+    const { prompts } = await clean(canned());
+    const named = [...prompts['review:diff'][0].matchAll(/severity (\w+)/g)].map((m) => m[1] as string);
+    expect(named.length).toBeGreaterThan(0);
+    for (const severity of named) expect(['blocking', 'major', 'minor', 'note']).toContain(severity);
+  });
 });
