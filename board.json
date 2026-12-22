@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "publisher": "genie",
+  "keyId": "genie-2026-10",
+  "sequence": 10000,
+  "issuedAt": "2026-12-22T04:38:46Z",
+  "repository": "https://github.com/automagik-si/genie",
+  "version": "0.1.0",
+  "commit": "aae1740f8ac356f94c8541d9dd5b452c9d581c8c",
+  "base": "0.0.0",
+  "plugins": [
+    {
+      "name": "@automagik/genie-dsh-board",
+      "version": "0.1.0",
+      "url": "https://github.com/automagik-si/genie/releases/download/genie-dsh-board-v0.1.0/automagik-genie-dsh-board-0.1.0.tgz",
+      "integrity": "sha512-kYrGU/RcuGelb6Al5Ua48dwxwZQn3LMqBPSDuT0jef/EKnAQ7f6A/R2egbPSKLY/RzCaseOl8wa81AK4l8sPjQ==",
+      "sha256": "f4ff4358d41be053640d0ff290dec2899eae3e833ef422f3fcc33a8cdc346733",
+      "size": 57427,
+      "engines": {
+        "dsh": ">=0.1.2-rc.1 <0.4.0-0"
+      }
+    }
+  ]
+}
