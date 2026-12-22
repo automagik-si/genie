@@ -774,7 +774,7 @@ test('T6/F5: failed fetchWishBranch on wish branch sets state=failed, preserves 
   const wish = await settled(team, 'diverged');
   assert.equal(wish.state, 'failed');
   assert.equal(typeof wish.error, 'string');
-  assert.match(wish.error, /wish\/diverged/);
+  assert.equal(wish.error, 'wish/diverged: not brought back, it has new commits in the project');
   assert.equal(gitIn(repo, 'rev-parse', 'wish/diverged'), repoTipBefore);
 
   const viewWish = team.record.views[0]().genie.wishes[0];
@@ -806,10 +806,86 @@ test('T6/F5: failed fetchWishBranch on scoped given branch sets state=failed and
   const wish = await settled(team, 'scoped-fail');
   assert.equal(wish.state, 'failed');
   assert.equal(typeof wish.error, 'string');
-  assert.match(wish.error, /wish\/earlier/);
+  assert.equal(wish.error, 'wish/earlier: not brought back, it has new commits in the project');
   assert.equal(gitIn(repo, 'rev-parse', 'wish/earlier'), repoTipBefore);
 
   const viewWish = team.record.views[0]().genie.wishes[0];
   assert.equal(viewWish.state, 'failed');
   assert.match(viewWish.error ?? '', /wish\/earlier/);
+});
+
+// A given branch the wish never changed: a refused fetch-back loses nothing.
+for (const [name, block] of [
+  [
+    'checked out in a linked worktree',
+    (repo) => gitIn(repo, 'worktree', 'add', '-q', `${repo}-linked`, 'wish/earlier'),
+  ],
+  [
+    'moved on in the project',
+    (repo) => {
+      gitIn(repo, 'switch', '-q', 'wish/earlier');
+      commit(repo, 'project moved', 'project.txt');
+      gitIn(repo, 'switch', '-q', 'dev');
+    },
+  ],
+]) {
+  test(`T6/F5: a refused fetch-back of an unchanged given branch ${name} does not fail the wish`, async () => {
+    const { repo } = scopedRepo();
+    const team = genieIn(repo);
+    const { rt, tools, turnEnd } = compose(team);
+    await rt.genieReady;
+    await grant(tools, 'g', { title: 'Untouched', wish: 'w', branches: ['wish/earlier'] });
+    commit(wishFolder(repo, 'untouched'), 'own work', 'own.txt');
+    block(repo);
+
+    turnEnd('session-1');
+    const wish = await settled(team, 'untouched');
+    assert.equal(wish.state, 'local-only');
+    assert.equal(wish.error, undefined);
+    const given = wish.evidence.given['wish/earlier'];
+    assert.equal(given.moved, false);
+    assert.notEqual(given.fetch, 0);
+    assert.equal(typeof given.fetchError, 'string', 'the refusal stays in the evidence');
+  });
+}
+
+test('T6/F5: a changed given branch that is checked out elsewhere fails the wish and says so without a path', async () => {
+  const { repo } = scopedRepo();
+  const team = genieIn(repo);
+  const { rt, tools, turnEnd } = compose(team);
+  await rt.genieReady;
+  await grant(tools, 'g', { title: 'Held', wish: 'w', branches: ['wish/earlier'] });
+  const folder = wishFolder(repo, 'held');
+  gitIn(folder, 'switch', '-q', 'wish/earlier');
+  commit(folder, 'wish repair', 'repair.txt');
+  gitIn(folder, 'switch', '-q', 'wish/held');
+  gitIn(repo, 'worktree', 'add', '-q', `${repo}-linked`, 'wish/earlier');
+
+  turnEnd('session-1');
+  const wish = await settled(team, 'held');
+  assert.equal(wish.state, 'failed');
+  assert.equal(wish.error, 'wish/earlier: not brought back, it is checked out elsewhere');
+  assert.match(wish.evidence.given['wish/earlier'].fetchError, /refs\/heads\/wish\/earlier/);
+});
+
+test('T6/F5: a failed task keeps its own reason ahead of a refused fetch-back', () => {
+  const wish = { state: 'failed', summary: 'Tests broke.', error: 'wish/x: not brought back' };
+  assert.equal(outcomeOf({ ...wish, status: 'failed' }).full, 'Failed: Tests broke; wish/x: not brought back');
+  assert.equal(outcomeOf({ ...wish, status: 'done' }).full, 'Failed: wish/x: not brought back');
+});
+
+test('T6/F5: a wish branch that cannot be read in its copy fails the wish without showing a path', async () => {
+  const repo = localRepo('app', 'main');
+  const team = genieIn(repo);
+  const { rt, tools, turnEnd } = compose(team);
+  await rt.genieReady;
+  await grant(tools, 'g', { title: 'Gone', wish: 'w' });
+  const folder = wishFolder(repo, 'gone');
+  gitIn(folder, 'switch', '-q', '--detach');
+  gitIn(folder, 'branch', '-q', '-D', 'wish/gone');
+
+  turnEnd('session-1');
+  const wish = await settled(team, 'gone');
+  assert.equal(wish.state, 'failed');
+  assert.equal(wish.error, "wish/gone could not be read in the wish's copy");
 });
