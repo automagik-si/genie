@@ -18,7 +18,7 @@ Resolve `B` once per group from `genie config get budgets.maxEscalationsPerGroup
 1. Diagnose the failure before choosing a repair. An `overdesigned-plan` returns to planning without consuming a fix attempt.
 2. Dispatch the fixer with the gap evidence, criteria, owned files, validation, and remaining budget.
 3. Run the relevant checks and independent `review` after each repair; record the evidence and attempt count.
-4. SHIP returns to the caller. FIX-FIRST may repeat up to `B` loops only with a changed approach or new evidence. At the cap, on unchanged failure, or on BLOCKED, take the diagnostic route below. A BLOCKED that only means the review budget ran out goes first to a second pass over the `unchecked` list or to supplying the missing evidence, spending no fix attempt.
+4. SHIP returns to the caller. FIX-FIRST may repeat up to `B` loops only with a changed approach or new evidence. At the cap, on unchanged failure, or on BLOCKED, take the diagnostic route below. A BLOCKED that only means the review budget ran out goes once to a second pass over the `unchecked` list or to supplying the missing evidence, spending no fix attempt; if it is still BLOCKED, take the diagnostic route.
 
 ## Escalation Diagnosis
 

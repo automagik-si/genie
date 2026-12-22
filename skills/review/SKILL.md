@@ -19,7 +19,7 @@ Use current code and command output. Reuse current attributable results that cov
 
 ## Stop point
 
-The budget is a hard stop, one tool invocation counting as one call. Implementation, PR, and diff reviews budget 60 tool calls unless the brief sets another; design, plan, and repository-quality reviews have a budget only when the brief sets one. A confirmed blocker ends the search early: the changed lines, or the whole document, still get one full pass. Return what is confirmed plus an `unchecked` list of the criteria, files, and checks not covered. An unchecked item that could block rules out SHIP: return BLOCKED, or FIX-FIRST when a blocker is already confirmed. Run a needed check once, in the foreground, with a time bound; one that cannot finish that way goes in `unchecked`. Never sleep or poll, and never background a check: the review can end before its result arrives.
+The budget is a hard stop, one tool invocation counting as one call, with the last call kept for writing the verdict file. Implementation, PR, and diff reviews budget 60 tool calls unless the brief sets another; design, plan, and repository-quality reviews have a budget only when the brief sets one. A confirmed blocker ends the search early: the changed lines, or the whole document, still get one full pass. Return what is confirmed plus an `unchecked` list of the criteria, files, and checks not covered. An unchecked item that could block rules out SHIP: return BLOCKED, or FIX-FIRST when a blocker is already confirmed. Run a needed check once, in the foreground, with a time bound; one that cannot finish that way goes in `unchecked`. Never sleep or poll, and never background a check: the review can end before its result arrives.
 
 ## Blind criteria first
 
@@ -79,9 +79,9 @@ Return target SHA/path, criteria covered, commands/results, verdict, findings, t
 
 ## Caller
 
-Brief the reviewer with the criteria, the verdict path or a return, and any budget. Write the diff to a file once per reviewed SHA, outside the reviewed tree, so a repair gets a fresh one; name its path, the base and head ids, and the touched files. Provide any snapshot and own its setup and cleanup. Ask for high reasoning effort, not the maximum, raised for a change marked critical. Where the host takes a tool list for a role, give the reviewer no tool that modifies existing files.
+Dispatch the assessment as two calls, criteria first and scoring second; use one only where the runtime cannot do two. Brief the reviewer with the criteria, the verdict path or a return, and any budget. Write the diff to a file once per reviewed SHA, outside the reviewed tree, so a repair gets a fresh one; name its path, the base and head ids, and the touched files. Provide any snapshot and own its setup and cleanup. Ask for high reasoning effort, not the maximum, raised for a change marked critical. Where the host takes a tool list for a role, give the reviewer no tool that modifies existing files.
 
-When a verdict is BLOCKED only because its budget ran out, send one second pass over the `unchecked` list or supply the missing evidence before it records BLOCKED on a wish or a card. Append plan/execution/PR evidence under the wish’s `## Review Results`; at the same moment the coordinator relays a one-line pointer with `genie task comment <task-id> --worker orchestrator -- 'review: SHIP|FIX-FIRST|BLOCKED — <gap count or summary>'`. The card comment is the pointer; WISH.md keeps the evidence, and its status follows:
+When a verdict is BLOCKED only because its budget ran out, the caller sends one second pass over the `unchecked` list or supplies the missing evidence before recording BLOCKED on a wish or a card. For every verdict, append plan/execution/PR evidence under the wish’s `## Review Results`; at the same moment the coordinator relays a one-line pointer with `genie task comment <task-id> --worker orchestrator -- 'review: SHIP|FIX-FIRST|BLOCKED — <gap count or summary>'`. The card comment is the pointer; WISH.md keeps the evidence, and its status follows:
 
 - Plan SHIP → APPROVED; FIX-FIRST → FIX-FIRST; BLOCKED → BLOCKED.
 - Implementation/PR review leaves the wish IN_PROGRESS.

@@ -193,7 +193,7 @@ Publisher returns `{pushed, reusedExistingPr, prUrl, prNumber, prBase, prHead, p
 | Any admission route other than proceed | `refused`; caller chooses named next skill. |
 | Complete admitted contract | Work → Gate → Review. A red but structurally valid gate still goes to Review before bounded Repair. |
 | Work adoption/scope/install/oracle prerequisite blocked; Gate dead hooks/no command; Review BLOCKED for another cause | `blocked`, no push. |
-| Review BLOCKED only because its budget ran out, `unchecked` non-empty | One second Review of the same SHA over `unchecked`, or supply the missing evidence, before recording; spends no repair round. Still BLOCKED → `blocked`, no push. |
+| Review BLOCKED only because its budget ran out, `unchecked` non-empty | One second Review of the same SHA over `unchecked`, with any missing evidence supplied, before recording; it receives the first result and returns the combined findings, `unchecked` and verdict, so a result with every item cleared can reach `SHIP`. Spends no repair round. Still BLOCKED → `blocked`, no push. |
 | Stage throws, or Work onward unavailable/empty/malformed output | `missed` with stage and evidence; no subsequent dispatch. Preserve all work and any PR; inspect remote before retry if Publish might have written. |
 | Work onward stale artifact identity: Gate/Review differs from dispatched SHA/current HEAD, or an author/fixer's returned commit differs from actual new HEAD | `missed`; report stage and expected/observed SHA, preserve artifacts, dispatch/publish nothing further. No implicit replacement Gate/Review or extra repair attempt. |
 | Green Gate + SHIP for exact same SHA | Publish → Read-back. |
