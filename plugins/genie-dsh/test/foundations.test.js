@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { outcomeOf } from '../src/client/wishes.js';
+import { endedWishesOf, outcomeOf } from '../src/client/wishes.js';
 import {
   baseFromFetchHead,
   fetchBase,
@@ -869,9 +869,16 @@ test('T6/F5: a changed given branch that is checked out elsewhere fails the wish
 });
 
 test('T6/F5: a failed task keeps its own reason ahead of a refused fetch-back', () => {
-  const wish = { state: 'failed', summary: 'Tests broke.', error: 'wish/x: not brought back' };
-  assert.equal(outcomeOf({ ...wish, status: 'failed' }).full, 'Failed: Tests broke; wish/x: not brought back');
-  assert.equal(outcomeOf({ ...wish, status: 'done' }).full, 'Failed: wish/x: not brought back');
+  // The row as the sidebar builds it: the task's status and summary come from the team's record.
+  const full = (status) => {
+    const roster = {
+      tasks: { s: { status, summary: 'Tests broke.' } },
+      genie: { wishes: [{ botId: 'g', sessionId: 's', state: 'failed', error: 'wish/x: not brought back' }] },
+    };
+    return outcomeOf(endedWishesOf(roster, 'g')[0]).full;
+  };
+  assert.equal(full('failed'), 'Failed: Tests broke; wish/x: not brought back');
+  assert.equal(full('done'), 'Failed: wish/x: not brought back');
 });
 
 test('T6/F5: a wish branch that cannot be read in its copy fails the wish without showing a path', async () => {
@@ -888,4 +895,19 @@ test('T6/F5: a wish branch that cannot be read in its copy fails the wish withou
   const wish = await settled(team, 'gone');
   assert.equal(wish.state, 'failed');
   assert.equal(wish.error, "wish/gone could not be read in the wish's copy");
+});
+
+test('T6/F5: a fetch-back that succeeds on the second settle leaves no refusal in the evidence', async () => {
+  const { repo } = await workingWish();
+  gitIn(repo, 'worktree', 'add', '-q', '-b', 'wish/work', `${repo}-held`);
+  const lost = restart(repo, { tasks: {}, resumesDone: resumed() });
+  await lost.rt.genieReconciled;
+  assert.equal(typeof savedWishes(lost.team)[0].evidence.fetchError, 'string');
+
+  gitIn(repo, 'worktree', 'remove', `${repo}-held`);
+  gitIn(repo, 'branch', '-q', '-D', 'wish/work');
+  lost.turnEnd('session-1');
+  const wish = await until(() => savedWishes(lost.team).find((w) => w.state !== 'lost'), 'lost to settle');
+  assert.equal(wish.state, 'local-only');
+  assert.equal(wish.evidence.fetchError, undefined);
 });
