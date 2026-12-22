@@ -27,6 +27,7 @@ Run `genie doctor` after installation or update before resuming lifecycle mutati
 `genie update --rollback` checks the retained rollback state and prints signed-version reinstall guidance when a safe
 in-place rollback is unavailable; follow that guidance, then run `genie doctor`. A failed update or rollback leaves the
 prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
+It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
 Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
 backup/recovery output before removing any retained files manually.
 

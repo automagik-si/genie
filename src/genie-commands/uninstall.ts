@@ -1622,14 +1622,34 @@ function isNodeErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === code;
 }
 
+/** ONE wording for the kept worktrees folder. */
+export function preservedWorktreesDetail(path: string): string {
+  return `kept ${path}: it may hold uncommitted or unpushed work, which genie does not inspect; check it, then delete it yourself`;
+}
+
 /**
- * The only GENIE_HOME child uninstall preserves. The lifecycle lease this
+ * Whether `<GENIE_HOME>/worktrees` must survive: anything but an empty physical
+ * directory (`genie launch` materialized worktrees there). Proving a worktree
+ * holds nothing unsaved (ignored files, detached heads, standalone clones) is
+ * not attempted, and what cannot be listed is kept.
+ */
+function keepsWorktrees(genieDir: string): boolean {
+  const path = join(genieDir, 'worktrees');
+  try {
+    return !lstatSync(path).isDirectory() || readdirSync(path).length > 0;
+  } catch (error) {
+    return !isNodeErrorCode(error, 'ENOENT');
+  }
+}
+
+/**
+ * The only GENIE_HOME children uninstall preserves. The lifecycle lease this
  * command holds is a SIBLING of GENIE_HOME, so no live lock file is inside the
  * tree being removed; the historical in-home mutation lock left with the engine
  * that created it and is now ordinary residue the removal clears.
  */
-function preservedGenieDirEntry(name: string): boolean {
-  return name === 'state-backups';
+function preservedGenieDirEntry(genieDir: string, name: string): boolean {
+  return name === 'state-backups' || (name === 'worktrees' && keepsWorktrees(genieDir));
 }
 
 export interface GenieHomeRemovalOptions {
@@ -1760,12 +1780,12 @@ function captureGenieRemovalEntries(
 ): GenieRemovalEntrySnapshot[] {
   if (assertExpectedGenieRoot(genieDir, expectedIdentity) !== 'present') return [];
   const names = readdirSync(genieDir)
-    .filter((name) => !preservedGenieDirEntry(name))
+    .filter((name) => !preservedGenieDirEntry(genieDir, name))
     .sort();
   const entries = names.map((name) => ({ name, snapshot: captureGenieRemovalSnapshot(join(genieDir, name)) }));
   if (assertExpectedGenieRoot(genieDir, expectedIdentity) !== 'present') return [];
   const afterNames = readdirSync(genieDir)
-    .filter((name) => !preservedGenieDirEntry(name))
+    .filter((name) => !preservedGenieDirEntry(genieDir, name))
     .sort();
   if (!sameStringList(names, afterNames)) {
     throw new Error('Genie install root changed while its exact removal commitment was captured');
@@ -1892,7 +1912,7 @@ function removeGenieDirPreservingStateBackups(
     if (removeOneCommittedGenieEntry(genieDir, expectedIdentity, entry, options) === 'root-absent') return;
   }
   if (assertExpectedGenieRoot(genieDir, expectedIdentity) === 'absent') return;
-  const unexpected = readdirSync(genieDir).filter((name) => !preservedGenieDirEntry(name));
+  const unexpected = readdirSync(genieDir).filter((name) => !preservedGenieDirEntry(genieDir, name));
   if (unexpected.length > 0) {
     throw new Error(`new Genie install state appeared during removal and was preserved: ${unexpected.join(', ')}`);
   }
@@ -1960,12 +1980,12 @@ export function sweepUninstallResidue(genieDir: string): UninstallResidueSweep {
   return sweep;
 }
 
-/** A durable-backups/active-lock-only root is recovery state, not an installed Genie tree. */
+/** A root holding only preserved entries is recovery state, not an installed Genie tree. */
 export function hasRemovableGenieInstallState(genieDir: string): boolean {
   try {
     const stat = lstatSync(genieDir);
     if (!stat.isDirectory() || stat.isSymbolicLink()) return true;
-    return readdirSync(genieDir).some((name) => !preservedGenieDirEntry(name));
+    return readdirSync(genieDir).some((name) => !preservedGenieDirEntry(genieDir, name));
   } catch (error) {
     if (isNodeErrorCode(error, 'ENOENT')) return false;
     return true;
@@ -1986,7 +2006,7 @@ function removeGenieHomeMember(
   const member = uninstallBatchMemberId('home', resolve(genieDir));
   if (progress.isCompleted(member) || progress.isPreserved(member)) return null;
   progress.begin(member);
-  const failure = tryRemoveStep('Removing genie directory...', 'Install state removed (state backups preserved)', () =>
+  const failure = tryRemoveStep('Removing genie directory...', 'Install state removed (preserved entries kept)', () =>
     removeGenieDirPreservingStateBackups(genieDir, expectedIdentity, expectedRemovalDigest, options),
   );
   if (failure === null) progress.complete(member);
@@ -2625,6 +2645,9 @@ function reportUninstallResult(execution: UninstallPlan, result: UninstallResult
     return;
   }
   reportUninstallResidue(result.residue);
+  if (keepsWorktrees(genieDir)) {
+    printOut(`  \x1b[33m~\x1b[0m ${preservedWorktreesDetail(contractPath(join(genieDir, 'worktrees')))}`);
+  }
   printOut('\x1b[32m+\x1b[0m Genie CLI uninstalled.');
   printOut();
   printOut('\x1b[2mNote: If you installed via npm/bun, also run:\x1b[0m');
@@ -2816,6 +2839,8 @@ export async function uninstallCommand(
   if (rulesStatus === 'user-modified')
     printOut(`  \x1b[33m~\x1b[0m KEPT unproven orchestration rules (${contractPath(rulesPath)})`);
   if (hasGenieDir) printOut(`  \x1b[31m-\x1b[0m Genie directory (${contractPath(genieDir)})`);
+  if (keepsWorktrees(genieDir))
+    printOut(`  \x1b[33m~\x1b[0m KEPT worktrees folder (${contractPath(join(genieDir, 'worktrees'))})`);
   reportHerdrModPreview(genieDir);
   if (existingSymlinks.length > 0)
     printOut(`  \x1b[31m-\x1b[0m Symlinks from ~/.local/bin: ${existingSymlinks.join(', ')}`);

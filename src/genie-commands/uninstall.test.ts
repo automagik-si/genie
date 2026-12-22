@@ -54,6 +54,7 @@ import {
   preservedHerdrModFileDetail,
   preservedSkillDirDetail,
   preservedWorkflowFileDetail,
+  preservedWorktreesDetail,
   readUninstallBatchDecision,
   recordUninstallBatchDecision,
   removeProvenV4Rules,
@@ -2466,5 +2467,108 @@ describe('herdr mod channel removal inside the fresh uninstall plan', () => {
     } finally {
       errSpy.mockRestore();
     }
+  });
+});
+
+// `<GENIE_HOME>/worktrees` can hold the only copy of someone's work, so a
+// non-empty one is kept whole. Real repositories, so the survivor is usable.
+describe('genie uninstall keeps a non-empty worktrees folder', () => {
+  const ENV_KEYS = ['HOME', 'GENIE_HOME', 'CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'HERMES_HOME'] as const;
+  let root: string;
+  let genieHome: string;
+  let repo: string;
+  let worktrees: string;
+  let priorEnv: Record<string, string | undefined>;
+  let output: string[];
+  let logSpy: ReturnType<typeof spyOn>;
+  const savedExitCode = process.exitCode;
+
+  function git(cwd: string, ...args: string[]): string {
+    const identity = ['-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false'];
+    // A git hook exports GIT_DIR and friends; they must not redirect these repositories.
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')));
+    const run = Bun.spawnSync(['git', ...identity, ...args], { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+    if (run.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${run.stderr.toString()}`);
+    return run.stdout.toString().trim();
+  }
+
+  const uninstall = () =>
+    uninstallCommand({}, { canPrompt: () => true, confirm: (async () => true) as unknown as UninstallDeps['confirm'] });
+  const printed = (text: string): boolean => output.join('\n').includes(text);
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'genie-uninstall-trees-'));
+    priorEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
+    for (const key of ENV_KEYS) process.env[key] = join(root, key.toLowerCase());
+    genieHome = process.env.GENIE_HOME as string;
+    worktrees = join(genieHome, 'worktrees');
+    repo = join(root, 'repo');
+    mkdirSync(join(genieHome, 'plugins', 'genie'), { recursive: true });
+    writeFileSync(join(genieHome, 'plugins', 'genie', 'payload.txt'), 'delivered\n', 'utf8');
+    mkdirSync(repo, { recursive: true });
+    git(repo, 'init', '-q', '-b', 'main');
+    git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+    output = [];
+    process.exitCode = 0;
+    logSpy = spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => {
+      output.push(String(chunk));
+      return true;
+    }) as never);
+  });
+
+  afterEach(() => {
+    logSpy.mockRestore();
+    process.exitCode = savedExitCode ?? 0;
+    for (const key of ENV_KEYS) {
+      const value = priorEnv[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  test('uncommitted and unmerged work survives, the rest of the home goes, and the path is named', async () => {
+    const tree = join(worktrees, 'repo', 'wish-1');
+    git(repo, 'worktree', 'add', '-q', '-b', 'wish/one', tree);
+    git(tree, 'commit', '-q', '--allow-empty', '-m', 'only here');
+    writeFileSync(join(tree, 'draft.txt'), 'not committed\n', 'utf8');
+
+    await uninstall();
+
+    expect(process.exitCode).toBe(0);
+    expect(readFileSync(join(tree, 'draft.txt'), 'utf8')).toBe('not committed\n');
+    expect(git(tree, 'status', '--porcelain')).toBe('?? draft.txt');
+    expect(git(tree, 'log', '-1', '--format=%s')).toBe('only here');
+    expect(readdirSync(genieHome)).toEqual(['worktrees']);
+    // Once in the preview, once with the reason in the report.
+    expect(printed(`KEPT worktrees folder (${worktrees})`)).toBe(true);
+    expect(printed(preservedWorktreesDetail(worktrees))).toBe(true);
+    expect(printed('Genie CLI uninstalled.')).toBe(true);
+
+    output.length = 0;
+    await uninstall();
+    expect(printed('Nothing to uninstall.')).toBe(true);
+    expect(existsSync(join(tree, 'draft.txt'))).toBe(true);
+  });
+
+  test('a symlinked worktrees entry is kept, so the way to the work is not lost', async () => {
+    const elsewhere = join(root, 'elsewhere');
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, worktrees);
+
+    await uninstall();
+
+    expect(lstatSync(worktrees).isSymbolicLink()).toBe(true);
+    expect(printed(preservedWorktreesDetail(worktrees))).toBe(true);
+  });
+
+  test('an empty worktrees folder is removed with the home and nothing is said about it', async () => {
+    mkdirSync(worktrees);
+
+    await uninstall();
+
+    expect(process.exitCode).toBe(0);
+    expect(existsSync(genieHome)).toBe(false);
+    expect(printed('worktrees')).toBe(false);
   });
 });
