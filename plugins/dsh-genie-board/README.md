@@ -226,9 +226,10 @@ version on that dsh version, `dsh plugin allow-version`. Hosts before
 README still says the opposite through 0.2.2-rc.2 ("Current installers and
 loaders do not enforce `dsh.manifestVersion` or `engines.dsh`", README.md:96);
 the code above is what runs. Under that include-prerelease rule `<0.3.0` would
-admit every 0.3.0 prerelease, so the ceiling is spelled `<0.3.0-0`, the same as
-the other two Genie DSH plugins: an untested 0.3.0 Host refuses all three
-together (`plugins/dsh-engines.test.ts`).
+admit every 0.3.0 prerelease, so the ceiling is spelled `<0.3.0-0`. Each Genie
+DSH plugin moves its ceiling on its own (`plugins/dsh-engines.test.ts`). This one
+stays below 0.3: 0.3.0-rc.4 removed `connection.requestRejection`, which the
+routes call to authenticate a request.
 
 **Node floor: 22.12.** A git install has no `dist/` (it is not committed), so the
 package builds itself in its `prepare` script, `node build.mjs`, under the host's
