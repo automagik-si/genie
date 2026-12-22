@@ -84,6 +84,10 @@ afterEach(() => {
 });
 
 describe('genie init', () => {
+  // Measured timeout (#3239): 0.17 s quiet; 1.23-3.30 s on passing darwin CI runs; 5.06 s, killed at
+  // Bun's 5 s default, and 6.0 s on slow ones. 3x the slowest run, rounded up to 5 s. The cost is
+  // start-up, not the work: two git processes and one CLI launch. As the file's first test it took
+  // 1.40 s on a runner where the next init tests took 0.08-0.26 s.
   test('fresh repo: scaffolds INDEX.md and appends all ignore rules', () => {
     initGitRepo(dir);
     const { code, stdout, stderr } = runInit(dir);
@@ -108,7 +112,7 @@ describe('genie init', () => {
     expect(stdout).toContain('$genie:review');
     expect(stdout.indexOf('$genie:review')).toBeLessThan(stdout.indexOf('$genie:work'));
     expect(stdout).toContain('genie board');
-  });
+  }, 20_000);
 
   test('legacy launch kickoff prompts under .genie/launch/ stay ignored (residue protection)', () => {
     initGitRepo(dir);

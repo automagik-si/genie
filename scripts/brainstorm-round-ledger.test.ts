@@ -324,6 +324,9 @@ describe('the packed transport: payload bytes never meet a model that re-seriali
   // The measured failure: 9 rounds of 4 questions grew apply's state from 1.9 KB to 14.3 KB, because every
   // Settled entry kept its question. Nothing the owner or the lead wrote may set the state's size once
   // answered; only the number of entries does.
+  // Measured timeout (#3239): 1.17 s quiet; 1.55-2.40 s on passing darwin CI runs; 5.9 s on a slow one,
+  // past Bun's 5 s default. 3x the slowest run, rounded up to 5 s. The cost is process launches: 40 node
+  // runs, nine rounds of ask and apply for each of the two payload sizes the test compares.
   test('apply state after nine rounds does not grow with question or answer length', () => {
     const stateAfterNineRounds = (pad: number) => {
       const draft = newDraft();
@@ -358,7 +361,7 @@ describe('the packed transport: payload bytes never meet a model that re-seriali
     // The prose is in the DRAFT, which is where it belongs.
     expect(blockOf(long.draft).settled[0].question.length).toBeGreaterThan(2000);
     expect(blockOf(long.draft).settled[0].answer.length).toBeGreaterThan(2000);
-  });
+  }, 20_000);
 
   test('the state keeps a settled review-findings question, which the workflow lists back to the lead', () => {
     const findings = 'The design review returned FIX-FIRST. Open findings: HIGH-1 (HIGH) a claim. How should it go on?';
