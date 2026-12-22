@@ -164,6 +164,8 @@ interface InstallStagingAtApi {
   openDirectory: (parentFd: number, name: string) => number;
   mkdir: (parentFd: number, name: string, mode: number) => number;
   removeDirectory: (parentFd: number, name: string) => number;
+  /** Removes one non-directory entry; a symlink is removed, never followed. */
+  unlink: (parentFd: number, name: string) => number;
 }
 
 interface JournalMember {
@@ -345,6 +347,7 @@ function openInstallStagingAtApi(path: string): InstallStagingAtApi | null {
         ),
       mkdir: (parentFd, name, mode) => libc.symbols.mkdirat(parentFd, cString(name), mode),
       removeDirectory: (parentFd, name) => libc.symbols.unlinkat(parentFd, cString(name), AT_REMOVEDIR),
+      unlink: (parentFd, name) => libc.symbols.unlinkat(parentFd, cString(name), 0),
     };
   } catch {
     return null;
@@ -437,7 +440,7 @@ function assertHeldInstallDirectoryVisible(fd: number, path: string, label: stri
   }
 }
 
-function removeExactHeldInstallStagingChild(liveFd: number, stagingName: string, directoryFd: number): boolean {
+function isHeldInstallStagingChild(liveFd: number, stagingName: string, directoryFd: number): boolean {
   let visibleFd: number;
   try {
     visibleFd = openOwnedInstallChildDirectory(liveFd, stagingName, 'install staging directory', 0o700);
@@ -445,17 +448,71 @@ function removeExactHeldInstallStagingChild(liveFd: number, stagingName: string,
     return false;
   }
   try {
-    if (
-      !installDirectoryObjectsEqual(fstatSync(directoryFd, { bigint: true }), fstatSync(visibleFd, { bigint: true }))
-    ) {
-      return false;
-    }
+    return installDirectoryObjectsEqual(
+      fstatSync(directoryFd, { bigint: true }),
+      fstatSync(visibleFd, { bigint: true }),
+    );
   } finally {
     closeSync(visibleFd);
   }
+}
+
+function removeExactHeldInstallStagingChild(liveFd: number, stagingName: string, directoryFd: number): boolean {
+  if (!isHeldInstallStagingChild(liveFd, stagingName, directoryFd)) return false;
   const removed = installStagingAtApi().removeDirectory(liveFd, stagingName) === 0;
   if (removed) fsyncSync(liveFd);
   return removed;
+}
+
+/**
+ * Empty a held directory through descriptor-relative calls only. An entry is entered solely when it
+ * opens as a no-follow directory; anything else, symlinks included, is unlinked by name. Must run
+ * inside runInHeldDirectory: listing moves the kernel cwd and the caller's has to be restored.
+ */
+function removeHeldContents(directoryFd: number, device: bigint): void {
+  const api = installStagingAtApi();
+  if (api.changeDirectory(directoryFd) !== 0)
+    throw new InstallPromotionError('could not list a held staging directory');
+  for (const name of readdirSync('.')) {
+    const childFd = api.openDirectory(directoryFd, name);
+    if (childFd < 0) {
+      if (api.unlink(directoryFd, name) !== 0) throw new InstallPromotionError(`could not remove staged ${name}`);
+      continue;
+    }
+    try {
+      const stat = fstatSync(childFd, { bigint: true });
+      if (stat.dev !== device || stat.uid !== currentUid()) {
+        throw new InstallPromotionError(`staged directory ${name} is foreign or on another device`);
+      }
+      // A copied directory keeps its source mode, which may deny its owner the unlinks below.
+      fchmodSync(childFd, 0o700);
+      removeHeldContents(childFd, device);
+      if (api.removeDirectory(directoryFd, name) !== 0) {
+        throw new InstallPromotionError(`could not remove staged directory ${name}`);
+      }
+    } finally {
+      closeSync(childFd);
+    }
+  }
+}
+
+/**
+ * Remove the partial stage of a failed admission, before any transaction can name it. Never throws,
+ * so the admission error stays the one the caller sees; a stage left behind is reported on stderr.
+ */
+function discardPartialInstallStaging(guard: HeldInstallStagingDirectory): void {
+  let reason = 'its name no longer refers to the directory this process created';
+  try {
+    if (isHeldInstallStagingChild(guard.liveFd, guard.stagingName, guard.directoryFd)) {
+      const { dev } = fstatSync(guard.directoryFd, { bigint: true });
+      runInHeldDirectory(guard.directoryFd, () => removeHeldContents(guard.directoryFd, dev));
+      if (removeExactHeldInstallStagingChild(guard.liveFd, guard.stagingName, guard.directoryFd)) return;
+      reason = 'the emptied directory could not be removed';
+    }
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error);
+  }
+  console.warn(`Warning: left partial install staging at ${guard.stagingRoot}: ${reason}`);
 }
 
 /** Reopen the canonical chain no-follow and require it to name the exact three held directory objects. */
@@ -718,11 +775,8 @@ export function verifyAdmittedInstallStagingPayload(guardValue: InstallStagingDi
   }
 }
 
-function copyPayloadIntoHeldStaging(
-  externalStagingRoot: string,
-  guard: InstallStagingDirectoryGuard,
-  afterPayloadMemberCopied?: (member: InstallPayloadMember) => void,
-): void {
+/** Run `operation` with the kernel cwd bound to a held staging directory, then restore the caller's. */
+function runInHeldDirectory(directoryFd: number, operation: () => void): void {
   const cwdFd = openSync('.', constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   let entered = false;
   let operationError: unknown;
@@ -730,34 +784,11 @@ function copyPayloadIntoHeldStaging(
   let resyncError: unknown;
   let resyncFailed = false;
   try {
-    if (installStagingAtApi().changeDirectory(guard.directoryFd) !== 0) {
-      throw new InstallPromotionError('could not bind payload copy to the held install staging directory');
+    if (installStagingAtApi().changeDirectory(directoryFd) !== 0) {
+      throw new InstallPromotionError('could not bind to the held install staging directory');
     }
     entered = true;
-    for (const name of INSTALL_PAYLOAD_MEMBERS) {
-      // A byte copy, never an in-kernel clone of the payload tar just extracted (#3323). The relative
-      // destination resolves against the kernel cwd, the held stage.
-      copyTreeBytes(join(externalStagingRoot, name), name);
-      afterPayloadMemberCopied?.(name);
-    }
-    const binaryFd = openSync('genie', constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const binaryStat = fstatSync(binaryFd, { bigint: true });
-      if (
-        !binaryStat.isFile() ||
-        binaryStat.isSymbolicLink() ||
-        binaryStat.uid !== currentUid() ||
-        binaryStat.nlink !== 1n
-      ) {
-        throw new InstallPromotionError('admitted Genie binary is not an owned physical file');
-      }
-      fchmodSync(binaryFd, 0o755);
-      fsyncSync(binaryFd);
-    } finally {
-      closeSync(binaryFd);
-    }
-    for (const name of INSTALL_PAYLOAD_MEMBERS) fsyncRelativePhysicalTree(name);
-    fsyncSync(guard.directoryFd);
+    operation();
   } catch (error) {
     operationError = error;
   } finally {
@@ -799,6 +830,39 @@ function copyPayloadIntoHeldStaging(
     });
   }
   if (operationError !== undefined) throw operationError;
+}
+
+function copyPayloadIntoHeldStaging(
+  externalStagingRoot: string,
+  guard: InstallStagingDirectoryGuard,
+  afterPayloadMemberCopied?: (member: InstallPayloadMember) => void,
+): void {
+  runInHeldDirectory(guard.directoryFd, () => {
+    for (const name of INSTALL_PAYLOAD_MEMBERS) {
+      // A byte copy, never an in-kernel clone of the payload tar just extracted (#3323). The relative
+      // destination resolves against the kernel cwd, the held stage.
+      copyTreeBytes(join(externalStagingRoot, name), name);
+      afterPayloadMemberCopied?.(name);
+    }
+    const binaryFd = openSync('genie', constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const binaryStat = fstatSync(binaryFd, { bigint: true });
+      if (
+        !binaryStat.isFile() ||
+        binaryStat.isSymbolicLink() ||
+        binaryStat.uid !== currentUid() ||
+        binaryStat.nlink !== 1n
+      ) {
+        throw new InstallPromotionError('admitted Genie binary is not an owned physical file');
+      }
+      fchmodSync(binaryFd, 0o755);
+      fsyncSync(binaryFd);
+    } finally {
+      closeSync(binaryFd);
+    }
+    for (const name of INSTALL_PAYLOAD_MEMBERS) fsyncRelativePhysicalTree(name);
+    fsyncSync(guard.directoryFd);
+  });
 }
 
 /**
@@ -875,7 +939,7 @@ export function admitExternalInstallStaging(options: AdmitExternalInstallStaging
     verifyInstallStagingDirectory(guard);
     return guard;
   } catch (error) {
-    removeInstallStagingDirectory(guard);
+    discardPartialInstallStaging(guard as HeldInstallStagingDirectory);
     closeInstallStagingDirectory(guard);
     throw error;
   }

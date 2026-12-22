@@ -15,7 +15,7 @@
 
 import { Database } from 'bun:sqlite';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { DEAD_GENIE_OTEL_EXPORTER, getCodexConfigPath } from '../lib/codex-config.js';
@@ -1445,6 +1445,35 @@ function safeSizeOf(path: string): number {
 }
 
 /**
+ * A killed install or update leaves its `.install-staging-*` directory in GENIE_HOME/bin, where no
+ * later run removes it. Report only: a pending install transaction may still need one.
+ */
+export function checkInstallStaging(genieHome: string = resolveGlobalGenieHome()): CheckResult[] {
+  const name = 'install staging';
+  const bin = join(genieHome, 'bin');
+  let stages: string[] = [];
+  try {
+    stages = readdirSync(bin)
+      .filter((entry) => entry.startsWith('.install-staging-'))
+      .sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return [{ name, status: 'warn', detail: `cannot read ${bin}: ${(error as Error).message}` }];
+    }
+  }
+  if (stages.length === 0) return [{ name, status: 'pass', detail: 'none left over' }];
+  return [
+    {
+      name,
+      status: 'warn',
+      detail: `${stages.length} leftover director${stages.length === 1 ? 'y' : 'ies'} in ${bin}: ${stages.join(', ')}`,
+      suggestion:
+        'Delete by hand once no install or update is running. If GENIE_HOME holds a .install-transaction-* directory, run `genie update` first.',
+    },
+  ];
+}
+
+/**
  * Detect v4 daemon-era residue (genie home + ~/.claude rules/caches). Pure
  * read — doctor without --fix must mutate nothing. Exported for tests with an
  * injectable home pair.
@@ -1959,6 +1988,7 @@ export async function doctorCommand(
     ...checkGit(root),
     ...checkDatabase(databaseRoot),
     ...checkGlobalDbContamination(),
+    ...checkInstallStaging(),
     ...checkSkills(root),
     ...checkSkillsChannel(),
     ...checkWorkflowsChannel(),
