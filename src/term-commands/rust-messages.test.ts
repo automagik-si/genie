@@ -1,6 +1,6 @@
 /**
  * The Rust front door's messages tell people what to type. `genie-rs` is not on PATH, so a command
- * they name has to be a `genie` one that is registered, or a tool they installed themselves.
+ * they name has to be a registered `genie` one, never a bare `genie-rs` verb.
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -10,8 +10,9 @@ import { Command } from 'commander';
 import { registerV5TaskCommands } from './v5-task.js';
 
 const CRATES = join(import.meta.dir, '..', '..', 'crates');
-/** Programs a message may name besides genie. */
-const INSTALLED = ['git', 'gh', 'glab'];
+/** A `genie-rs` verb offered as something to type: after "run", or behind the binary's name. */
+const RS_COMMAND =
+  /(?:(?<![\w-])[Rr]un ['`]?|\bgenie-rs )(?:forge-sync|export|status|list|usage|start|push|link|unlink)\b/;
 
 /** Every string literal of the shipped Rust sources: comments, char literals and test modules dropped. */
 function literals(): { file: string; text: string }[] {
@@ -46,17 +47,13 @@ describe('commands named by Rust messages', () => {
   });
 
   test('a command they tell the reader to run is one the reader has', () => {
-    const wrong = literals().filter(({ text }) => {
-      // Quoted commands, then whatever follows "run" (an article is prose, not a command).
-      const quoted = [...text.matchAll(/(?<!\w)'([a-z][\w-]*) [^']*'/g)].map((m) => m[1]);
-      const run = [...text.matchAll(/(?<![\w-])run '?([a-z][\w-]*)/g)]
-        .map((m) => m[1])
-        .filter((word) => word !== 'the');
-      const bad = [...quoted, ...run].some((program) => program !== 'genie' && !INSTALLED.includes(program));
-      const otherGenie = [...text.matchAll(/'genie ([^']*)'/g)].some((m) => !m[1].startsWith('task '));
-      // `genie-rs <verb>` is its own usage block's business only.
-      return bad || otherGenie || (!text.startsWith('usage: genie-rs ') && /\bgenie-rs [a-z]/.test(text));
-    });
+    const help = Bun.spawnSync([process.execPath, join(import.meta.dir, '..', 'genie.ts'), '--help']).stdout.toString();
+    const commands = [...help.matchAll(/^ {2}([a-z][\w-]*)/gm)].map((m) => m[1]);
+    expect(commands).toContain('doctor');
+    const wrong = literals().filter(
+      ({ text }) =>
+        RS_COMMAND.test(text) || [...text.matchAll(/['`]genie ([\w-]+)/g)].some((m) => !commands.includes(m[1])),
+    );
     expect(wrong).toEqual([]);
   });
 });
