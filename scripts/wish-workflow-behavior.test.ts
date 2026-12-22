@@ -1481,6 +1481,7 @@ describe('wish.js review inputs and stop point (#3339)', () => {
       expect(prompts['review:unchecked-0']).toHaveLength(1);
       expect(prompts['review:unchecked-0'][0]).toContain(ITEM);
       expect(prompts['review:unchecked-0'][0]).toContain('60 tool calls is a hard stop');
+      expect(prompts['review:unchecked-0'][0]).not.toContain('genie mikro call review-prep');
       expect(prompts['repair:fix-1']).toBeUndefined();
       expect(result.report).toContain('Repairs: 0 of');
       expect(result.report).toContain('Second pass');

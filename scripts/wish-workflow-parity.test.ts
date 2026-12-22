@@ -175,9 +175,9 @@ describe('wish.js guards that must not drift', () => {
     );
   });
 
-  test('exactly nine routed model options, split per stage, no model literal, and no required/advisory check split', () => {
-    // Nine agent() calls, nine model options routed through TIERS (design D1/D2): 1 worker (scout),
-    // 5 reasoner (judge, executor, review:diff, repair:fix, review:round), 2 gate (gate:check,
+  test('exactly ten routed model options, split per stage, no model literal, and no required/advisory check split', () => {
+    // Ten agent() calls, ten model options routed through TIERS (design D1/D2): 1 worker (scout),
+    // 6 reasoner (judge, executor, review:diff, repair:fix, review:round, review:unchecked), 2 gate (gate:check,
     // gate:round-N) and 1 publish, the two mechanical stages reading their own key first.
     const count = (option: string): number => script.split(option).length - 1;
     const OPTIONS = {
@@ -187,7 +187,7 @@ describe('wish.js guards that must not drift', () => {
       publish: "model: PUBLISH_MODEL || modelFor('worker')",
     };
     expect(count(OPTIONS.worker)).toBe(1);
-    expect(count(OPTIONS.reasoner)).toBe(5);
+    expect(count(OPTIONS.reasoner)).toBe(6);
     expect(count(OPTIONS.gate)).toBe(2);
     expect(count(OPTIONS.publish)).toBe(1);
     expect(script).not.toContain('? { model:');
@@ -212,7 +212,7 @@ describe('wish.js guards that must not drift', () => {
       .split(/\bagent\(/)
       .slice(1)
       .filter((chunk) => /\blabel: ['`]/.test(chunk));
-    expect(calls).toHaveLength(9);
+    expect(calls).toHaveLength(10);
     for (const call of calls) {
       const label = /\blabel: ['`]([a-z]+:[a-z]+)/.exec(call)?.[1] ?? '';
       const stage = label.split(':')[0];
