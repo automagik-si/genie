@@ -26,7 +26,7 @@ permissions:
 jobs:
   secrets-scan:
     name: Secrets Scan (GitGuardian)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
 
@@ -51,7 +51,7 @@ jobs:
   # that class fails here instead of in a release.
   action-pins:
     name: Action Pin Resolvability
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
@@ -70,8 +70,8 @@ jobs:
   # sharding, because the test harness no longer boots a database.
   unit:
     name: Unit (build + typecheck + lint + dead-code + test) — bun ${{ matrix.bun }}
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     # Both supported Bun lines, every entry required: the Quality Gate below
     # needs this job, and a matrix job's result is `success` only when every
     # entry succeeded (fail-fast off, so one red line never hides the other).
@@ -170,8 +170,8 @@ jobs:
   # id, GNU-only `tar --transform` and `cp --no-preserve=mode`. The build +
   # typecheck + test triad is what is genuinely platform-dependent; lint, knip
   # and the inventory/complexity gates read the same bytes on either OS and stay
-  # on the linux runner (which is also the only place `blacksmith` runners
-  # exist). macOS runners are slower and un-cached, hence the wider timeout.
+  # on the linux runner. macOS runners are slower and un-cached, hence the wider
+  # timeout.
   unit-darwin:
     name: Unit (darwin — build + typecheck + test) — bun ${{ matrix.bun }}
     runs-on: macos-latest
@@ -235,7 +235,7 @@ jobs:
   # Postgres. V5_E2E_BUILD=1 forces a fresh bundle before the assertions run.
   e2e:
     name: E2E (v5 lifecycle)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
@@ -337,7 +337,7 @@ jobs:
   # required check is the repository owner's decision.
   node-floor:
     name: DSH plugin prepare on Node 22.12.0
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
@@ -376,7 +376,7 @@ jobs:
   quality-gate:
     name: Quality Gate (typecheck + lint + test)
     needs: [unit, unit-darwin, e2e]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     if: always()
     timeout-minutes: 2
 
