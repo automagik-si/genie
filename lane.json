@@ -2,20 +2,20 @@
   "schemaVersion": 1,
   "publisher": "genie",
   "keyId": "genie-2026-10",
-  "sequence": 20004,
-  "issuedAt": "2026-12-22T03:58:19Z",
+  "sequence": 20005,
+  "issuedAt": "2026-12-22T04:38:21Z",
   "repository": "https://github.com/automagik-si/genie",
-  "version": "0.2.4",
-  "commit": "782b88303d70f40f803c45d8fef31feed3aa0341",
+  "version": "0.2.5",
+  "commit": "aae1740f8ac356f94c8541d9dd5b452c9d581c8c",
   "base": "3.3.0",
   "plugins": [
     {
       "name": "@automagik/genie-dsh",
-      "version": "0.2.4",
-      "url": "https://github.com/automagik-si/genie/releases/download/genie-dsh-v0.2.4/automagik-genie-dsh-0.2.4.tgz",
-      "integrity": "sha512-ie3c94iVfJnsSBipVtfnM4uuC6IMNj2PWzCEaCXb3iG26dmioehdRiiUwX54Oa9BmND2aT12MbgVzdnARYpHjQ==",
-      "sha256": "24c3d2598c260ba62d4eed5afd5c4efcfb6c5d6ae7d9a92d6ec6b7bbdfe29037",
-      "size": 47091,
+      "version": "0.2.5",
+      "url": "https://github.com/automagik-si/genie/releases/download/genie-dsh-v0.2.5/automagik-genie-dsh-0.2.5.tgz",
+      "integrity": "sha512-ALyjxFdQz9navt9n2kJKDDavfUDHJ+YwMWyinrq4C1lKAUhK8g8Iojm7otkk0JIqH7epf6ZsvkLn527ROfloqA==",
+      "sha256": "18d1c1a5f5bdc857712c637314e0370ea700c2375fe4630c810b61269cfada59",
+      "size": 47698,
       "engines": {
         "dsh": ">=0.3.0-rc.1 <0.4.0-0"
       }
