@@ -415,3 +415,29 @@ describe('Bun pin set', () => {
     expect(pins.filter((pin) => !pin.endsWith(`=${ARTIFACT_PIN}`))).toEqual([]);
   });
 });
+
+describe('workflow runners', () => {
+  // A paused third-party runner account failed every Linux job before its first step, versioning
+  // included. This repository is public, so GitHub-hosted runners cover it without that dependency.
+  test('every job runs on a GitHub-hosted runner', () => {
+    const hosted = /^(ubuntu|macos)-(latest|\d+(\.\d+)?)(-arm)?$/;
+    const foreign: string[] = [];
+    for (const file of readdirSync(WORKFLOWS).filter((name) => /\.ya?ml$/.test(name))) {
+      const workflow = parseWorkflow(join(WORKFLOWS, file));
+      for (const id of Object.keys(jobs(workflow))) {
+        const definition = job(workflow, id);
+        const label = definition['runs-on'];
+        // A job that calls a reusable workflow has no runner of its own.
+        if (label === undefined && typeof definition.uses === 'string') continue;
+        const key = /^\$\{\{ matrix\.([\w-]+) \}\}$/.exec(String(label))?.[1];
+        const matrix = isRecord(definition.strategy) ? definition.strategy.matrix : undefined;
+        const include = isRecord(matrix) && Array.isArray(matrix.include) ? matrix.include : [];
+        const labels = key ? include.map((entry) => (isRecord(entry) ? entry[key] : undefined)) : [label];
+        if (labels.length === 0 || !labels.every((value) => typeof value === 'string' && hosted.test(value))) {
+          foreign.push(`${file} ${id}: ${labels.join(', ') || String(label)}`);
+        }
+      }
+    }
+    expect(foreign).toEqual([]);
+  });
+});
