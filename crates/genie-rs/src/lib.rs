@@ -44,6 +44,8 @@ pub const USAGE: &str = "usage: genie-rs <verb> [options]
   unlink <id> (--pr <url> | --branch <b>) [--project <path>] [--json]
   push [<task branch>] [--project <worktree>]     push HEAD to the task worktree's recorded branch
 
+from the genie CLI: genie task forge-sync | v7-status | v7-list | start | push | export-rebuild
+
 exit: 0 ok, 1 failed, 2 refused (nothing changed)";
 
 struct Failure {

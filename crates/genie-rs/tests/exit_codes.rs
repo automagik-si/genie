@@ -738,7 +738,7 @@ fn link_usage_project_isolation_and_export_failures_have_the_promised_codes() {
     fs::create_dir(b.home.join("tasks.jsonl")).unwrap();
     let failed = b.run(&["link", "gh-45", "--branch", "fix/export-fails"]);
     assert_eq!(code(&failed), 1);
-    assert!(stderr(&failed).contains("committed") && stderr(&failed).contains("export --rebuild"));
+    assert!(stderr(&failed).contains("committed") && stderr(&failed).contains("genie task export-rebuild"));
 }
 
 #[test]
