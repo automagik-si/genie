@@ -601,6 +601,51 @@ for (const [label, setup] of [
   });
 }
 
+test('files left where a nested repository was recorded keep the copy, though git calls it clean', async () => {
+  const h = open();
+  const entry = await granted(h);
+  const { folder } = entry;
+  const web = join(folder, 'web');
+  const commitAll = (message) => {
+    gitIn(folder, 'add', '-A');
+    gitIn(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', message);
+  };
+  gitIn(folder, 'init', '-q', 'web');
+  commit(web, 'nested work');
+  commitAll('add web');
+  // The usual repair of an embedded repository: git still ignores everything under the gitlink.
+  rmSync(join(web, '.git'), { recursive: true });
+  writeFileSync(join(web, 'page.txt'), 'never committed anywhere');
+  gitIn(folder, 'add', '-A');
+  await end(h, entry, 'local-only');
+  assert.equal(gitIn(folder, 'status', '--porcelain'), '', 'git itself reports a clean copy');
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), ['unsupported:gitlink-files']);
+  assert.ok(existsSync(join(web, 'page.txt')));
+  rmSync(web, { recursive: true });
+  mkdirSync(web);
+  await sweep(h);
+  assert.equal(existsSync(folder), false, 'an empty gitlink folder holds nothing');
+});
+
+test('the format version Git LFS writes into the copy does not keep it; another version does', async () => {
+  const { h, folder } = await ended();
+  gitIn(folder, 'config', 'lfs.repositoryformatversion', '1');
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), ['config:lfs.repositoryformatversion']);
+  gitIn(folder, 'config', 'lfs.repositoryformatversion', '0');
+  await sweep(h);
+  assert.equal(existsSync(folder), false);
+});
+
+test('a DSH answer that never comes keeps the copy and does not hold the sweep', async () => {
+  const h = open(dir, {}, { sessionActivity: () => new Promise(() => {}) });
+  const entry = await granted(h);
+  await end(h, entry);
+  await sweep(h);
+  assert.deepEqual(reasons(h, entry.folder), ['activity-unknown']);
+});
+
 test('a Git LFS object the project lacks keeps the copy; once the project holds it, the copy goes', async () => {
   const { h, folder } = await ended();
   const oid = 'c880'.padEnd(64, '0');

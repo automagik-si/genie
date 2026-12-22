@@ -97,8 +97,9 @@ next idle deadline. It removes a copy only when:
 - The copy is an owned, standalone checkout in the wishes root, and the local Git config
   passes a key and value allowlist. Linked worktrees, submodules and an operation stopped
   half way (a rebase, `am`, merge, cherry-pick, revert or bisect) keep the copy. So does any
-  other Git repository inside it, tracked or ignored, because its commits are not the copy's,
-  and any Git LFS object in the copy's `.git/lfs/objects` that the project's store lacks. A stray
+  other Git checkout inside it, tracked or ignored, because its commits are not the copy's; any
+  file in a folder the copy records as another repository, because Git never saves it; and any
+  Git LFS object in the copy's `.git/lfs/objects` that the project's store lacks. A stray
   `remote.<url>.promisor` or `.partialclonefilter` key, left by a `blob:none` fetch from a URL
   that is not a remote of the copy, is tolerated only when no object of the wish's own commits
   (its tips since its base) is missing from the copy, read with lazy fetch off.
@@ -125,7 +126,7 @@ next idle deadline. It removes a copy only when:
   is missing; one missing object keeps the copy as `unverifiable`.
 
 **Ignored files are deleted with the copy and are not saved anywhere**: build output, but also a
-`.env` or a report written to an ignored folder. A file hidden by the copy's own
+`.env`, a report or a bare repository in an ignored folder. A file hidden by the copy's own
 `.git/info/exclude` counts as ignored too. Not covered: commits reachable only from the copy's
 reflog are not wish work, and a process started outside DSH's jobs that still runs in the copy
 does not keep it. A wish whose task could

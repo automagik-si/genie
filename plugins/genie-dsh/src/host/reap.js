@@ -7,6 +7,7 @@ import { IDLE_MS, configOf, copyVerdict, inspectTree, inspectionGit, stillSameCo
 import { awaitsEnd } from './wishes.js';
 
 const LIVE_COPIES_MAX = 8;
+const ACTIVITY_WAIT_MS = 5_000;
 const MAX_RETRY_MS = 6 * 60 * 60_000;
 const REFUSAL_ADVICE = 'Commit or bring back that work, or delete a copy you do not need, then ask again.';
 const trackedEvents = new Set(['turn/start', 'turn/end', 'approval/asked', 'approval/decided']);
@@ -111,12 +112,20 @@ function activityTracker(rt) {
 
   /** What DSH would refuse to archive the session for: a job it left running, a subagent, a schedule. */
   async function background(copy, now) {
+    let timer;
+    // A provider that never answers must not hold the sweep, and with it every new wish.
+    const late = new Promise((resolve) => {
+      timer = setTimeout(resolve, ACTIVITY_WAIT_MS);
+    });
     try {
-      const active = await ctx.waterfall('workspace/session-activity', { sessionId: copy.sessionId }, async () => []);
+      const asked = ctx.waterfall('workspace/session-activity', { sessionId: copy.sessionId }, async () => []);
+      const active = await Promise.race([asked, late]);
       if (!Array.isArray(active)) return { keep: 'activity-unknown' };
       return active.length > 0 ? { keep: 'background', deadline: now + IDLE_MS } : {};
     } catch {
       return { keep: 'activity-unknown' };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -150,7 +159,10 @@ function advice(reason) {
       return 'the project cannot prove it holds every object of the wish (shallow, grafted, linked or missing)';
     case 'unsupported':
       if (detail === 'nested-repository') {
-        return 'another git repository sits inside it; push or move that one, then delete it from the copy';
+        return 'another git repository sits inside it; push or move that whole folder out of the copy, files included';
+      }
+      if (detail === 'gitlink-files') {
+        return 'git does not track the files in a folder recorded as another repository; move that folder out of the copy';
       }
       return detail === 'worktrees'
         ? 'it has linked worktrees; bring their work home, then remove them (git worktree list in the copy)'

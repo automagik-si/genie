@@ -51,6 +51,8 @@ function allowedConfig(key, value, repo) {
   switch (key) {
     case 'core.repositoryformatversion':
       return value === '0' || value === '1';
+    case 'lfs.repositoryformatversion': // Git LFS writes it by itself; lfsOnlyInCopy checks its objects.
+      return value === '0';
     case 'core.bare':
       return value === 'false';
     case 'core.filemode':
@@ -201,10 +203,28 @@ async function lfsOnlyInCopy(project, gitDir) {
   return false;
 }
 
-async function clean(git) {
+/**
+ * Git shows nothing about files under a path recorded as a gitlink once that folder has no `.git`
+ * of its own: status stays clean and `git add` skips them. Only an empty folder there is safe.
+ */
+function gitlinkFiles(folder, listing) {
+  return listing
+    .split('\0')
+    .filter((line) => line.startsWith('160000 '))
+    .some((line) => {
+      const path = join(folder, line.slice(line.indexOf('\t') + 1));
+      const stat = lstat(path);
+      return stat !== undefined && !(stat.isDirectory() && readdirSync(path).length === 0);
+    });
+}
+
+async function clean(git, folder) {
   const flags = await git(['ls-files', '-v', '-z']);
   if (!flags.ok) return 'unreadable';
   if (flags.stdout.split('\0').some((line) => /^[a-zS] /.test(line))) return 'unsupported:index-flags';
+  const staged = await git(['ls-files', '-s', '-z']);
+  if (!staged.ok) return 'unreadable';
+  if (gitlinkFiles(folder, staged.stdout)) return 'unsupported:gitlink-files';
   const status = await git(['status', '--porcelain=v1', '--untracked-files=all', '--ignore-submodules=none']);
   if (!status.ok) return 'unreadable';
   return status.stdout ? 'dirty' : null;
@@ -400,7 +420,7 @@ export async function copyVerdict({ copy, root, home, now, git, activity }) {
     if (tree.keep) return tree;
     const deadline = Math.max(live.deadline ?? 0, tree.newest + IDLE_MS);
     if (now < deadline) return { keep: 'recent', deadline };
-    const status = await clean(inspect);
+    const status = await clean(inspect, folder);
     if (status) return { keep: status };
     const project = (args) => git(args, repo);
     if (await lfsOnlyInCopy(project, checked.gitDir)) return { keep: 'lfs' };
