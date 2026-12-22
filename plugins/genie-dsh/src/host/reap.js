@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { copyLedger, readHistory } from './copy-state.js';
 import { canonicalPath, lstat, within } from './paths.js';
-import { IDLE_MS, configOf, copyVerdict, inspectionGit, stillSameCopy } from './reap-gates.js';
+import { IDLE_MS, configOf, copyVerdict, inspectTree, inspectionGit, stillSameCopy } from './reap-gates.js';
 import { awaitsEnd } from './wishes.js';
 
 const LIVE_COPIES_MAX = 8;
+const ACTIVITY_WAIT_MS = 5_000;
 const MAX_RETRY_MS = 6 * 60 * 60_000;
 const REFUSAL_ADVICE = 'Commit or bring back that work, or delete a copy you do not need, then ask again.';
 const trackedEvents = new Set(['turn/start', 'turn/end', 'approval/asked', 'approval/decided']);
@@ -109,7 +110,70 @@ function activityTracker(rt) {
     }
   }
 
-  return { observe, tracked, live, forget: (id) => events.delete(id) };
+  /** What DSH would refuse to archive the session for: a job it left running, a subagent, a schedule. */
+  async function background(copy, now) {
+    let timer;
+    // A provider that never answers must not hold the sweep, and with it every new wish.
+    const late = new Promise((resolve) => {
+      timer = setTimeout(resolve, ACTIVITY_WAIT_MS);
+    });
+    try {
+      const asked = ctx.waterfall('workspace/session-activity', { sessionId: copy.sessionId }, async () => []);
+      const active = await Promise.race([asked, late]);
+      if (!Array.isArray(active)) return { keep: 'activity-unknown' };
+      return active.length > 0 ? { keep: 'background', deadline: now + IDLE_MS } : {};
+    } catch {
+      return { keep: 'activity-unknown' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { observe, tracked, live, background, forget: (id) => events.delete(id) };
+}
+
+/** What a person can do about one kept copy, by the reason the sweep gave. */
+function advice(reason) {
+  const [kind, detail] = [reason.split(':')[0], reason.slice(reason.indexOf(':') + 1)];
+  switch (kind) {
+    case 'working':
+    case 'recent':
+      return 'a session is using it or used it in the last 30 minutes; it is reclaimed once quiet';
+    case 'activity-unknown':
+      return 'Genie could not tell whether a session still runs there; it is retried';
+    case 'background':
+      return 'its session still has work running (a job, a subagent or a schedule); stop it, and the copy is reclaimed';
+    case 'lfs':
+      return 'it holds Git LFS files the project lacks; copy its .git/lfs/objects into the project';
+    case 'dirty':
+      return 'commit or discard its uncommitted changes';
+    case 'stash':
+      return 'apply or drop its stash';
+    case 'unpublished':
+      return `bring ${detail} into the project, or delete it in the copy if it is not needed`;
+    case 'unarchived':
+      return `${detail} could not be kept under refs/genie/archive in the project (one there differs)`;
+    case 'base-not-in-project':
+      return "the project no longer has the wish's base commit; fetch it back into the project";
+    case 'unverifiable':
+      return 'the project cannot prove it holds every object of the wish (shallow, grafted, linked or missing)';
+    case 'unsupported':
+      if (detail === 'nested-repository') {
+        return 'another git repository sits inside it; push or move that whole folder out of the copy, files included';
+      }
+      if (detail === 'gitlink-files') {
+        return 'git does not track the files in a folder recorded as another repository; move that folder out of the copy';
+      }
+      return detail === 'worktrees'
+        ? 'it has linked worktrees; bring their work home, then remove them (git worktree list in the copy)'
+        : `Genie does not reclaim a copy with ${detail}; check it by hand`;
+    case 'config':
+      return `its .git/config has a setting Genie does not trust (${detail}); check it by hand`;
+    case 'locked':
+      return `a git lock (${detail}) is held; a git command may still run there`;
+    default:
+      return 'check it by hand';
+  }
 }
 
 function describe(folder, reason) {
@@ -123,6 +187,14 @@ function removeFolder(folder) {
     return undefined;
   } catch (error) {
     return error.message;
+  }
+}
+
+function touchedSince(folder, { gitDir, stamp }) {
+  try {
+    return inspectTree(folder, gitDir).stamp !== stamp;
+  } catch {
+    return true; // A path vanished during the walk: something still writes there.
   }
 }
 
@@ -164,6 +236,8 @@ export function createReaper(rt, { workspace, history, claims, retry }) {
     if (first.keep || blocked()) return first;
     const final = await verdict();
     if (final.keep || blocked()) return final;
+    const background = await activity.background(copy, now);
+    if (background.keep || blocked()) return background;
     // The synchronous registry check, tracked-event recheck and inode comparison share the
     // same host turn as rmSync. If a future registry is async, finish its await first.
     const live = activity.live(copy, now);
@@ -183,6 +257,8 @@ export function createReaper(rt, { workspace, history, claims, retry }) {
     } catch {
       return holdChangedCopy(copy, first, final, kept, now);
     }
+    // The checks above can take minutes; anything written since the last walk is unsaved work.
+    if (touchedSince(copy.folder, final)) return { keep: 'recent', deadline: now + IDLE_MS };
     const id = ledger.intent(removalDetails(copy, final), final.stat);
     const error = removeFolder(copy.folder);
     const stat = error === undefined ? final.stat : survivingInode(copy.folder, final.stat);
@@ -274,13 +350,11 @@ export function createReaper(rt, { workspace, history, claims, retry }) {
 
   function refuse({ count, kept }) {
     if (count < LIVE_COPIES_MAX) return null;
-    const first = kept
-      .slice(0, 5)
-      .map(({ slug, reasons }) => `${slug} (${reasons.join(', ')})`)
-      .join(', ');
+    const line = ({ slug, folder, reasons }) =>
+      `- ${slug} (${reasons.join(', ')}) at ${folder}: ${reasons.map(advice).join('; ')}`;
     const limit = `Genie keeps at most ${LIVE_COPIES_MAX} wish copies and ${count} are on disk`;
-    const why = `kept because their work is not safe to remove yet: ${first}. The full list is in ${file}`;
-    return `The wish did not start: ${limit}, ${why}. ${REFUSAL_ADVICE}`;
+    const why = `each kept because removing it now could lose work:\n${kept.map(line).join('\n')}`;
+    return `The wish did not start: ${limit}, ${why}\nThe same list is in ${file}. ${REFUSAL_ADVICE}`;
   }
 
   return { file, scan, blocked, observe: activity.observe, refuse };

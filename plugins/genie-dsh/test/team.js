@@ -130,7 +130,7 @@ export function fakeTeam(
 }
 
 /** The plugin on `team`, with the DSH context it registers on. */
-export function compose(team, { agents = () => [] } = {}) {
+export function compose(team, { agents = () => [], sessionActivity = async () => [] } = {}) {
   const tools = new Map();
   const listeners = [];
   const disposers = [];
@@ -139,6 +139,10 @@ export function compose(team, { agents = () => [] } = {}) {
       agents: agents === null ? undefined : { list: agents },
       effect: (run) => disposers.push(run()),
       on: (name, listener) => listeners.push([name, listener]),
+      waterfall: (name, request) => {
+        if (name !== 'workspace/session-activity') throw new Error(`unexpected waterfall ${name}`);
+        return sessionActivity(request);
+      },
       tools: { register: (tool) => tools.set(tool.name, tool) },
     },
     'ctx',

@@ -868,6 +868,27 @@ test('T6/F5: a changed given branch that is checked out elsewhere fails the wish
   assert.match(wish.evidence.given['wish/earlier'].fetchError, /refs\/heads\/wish\/earlier/);
 });
 
+test('T6/F5: a wish that only drops commits from a given branch fails and says so', async () => {
+  const { repo } = scopedRepo();
+  gitIn(repo, 'switch', '-q', 'wish/earlier');
+  const projectTip = commit(repo, 'to drop', 'drop.txt');
+  gitIn(repo, 'switch', '-q', 'dev');
+  const team = genieIn(repo);
+  const { rt, tools, turnEnd } = compose(team);
+  await rt.genieReady;
+  await grant(tools, 'g', { title: 'Rewind', wish: 'w', branches: ['wish/earlier'] });
+  const folder = wishFolder(repo, 'rewind');
+  gitIn(folder, 'switch', '-q', 'wish/earlier');
+  gitIn(folder, 'reset', '-q', '--hard', 'HEAD~1');
+  gitIn(folder, 'switch', '-q', 'wish/rewind');
+
+  turnEnd('session-1');
+  const wish = await settled(team, 'rewind');
+  assert.equal(wish.state, 'failed');
+  assert.equal(wish.reason, 'wish/earlier: not brought back, the wish dropped commits the project still has');
+  assert.equal(gitIn(repo, 'rev-parse', 'wish/earlier'), projectTip);
+});
+
 test('T6/F5: a failed task keeps its own reason ahead of a refused fetch-back', () => {
   // The row as the sidebar builds it: the task's status and summary come from the team's record.
   const full = (status) => {
@@ -925,7 +946,7 @@ test('T6/F5: a record from an older release shows a generic reason in the view, 
   const again = restart(repo);
   await again.rt.genieReady;
   const [viewWish] = again.team.record.views[0]().genie.wishes;
-  assert.equal(viewWish.reason, 'the work could not be brought back into the project');
+  assert.equal(viewWish.reason, 'git refused to bring back one of its branches');
   assert.equal(viewWish.error, undefined);
   assert.ok(!JSON.stringify(viewWish).includes(repo));
 });
