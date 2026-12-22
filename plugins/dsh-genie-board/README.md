@@ -193,8 +193,9 @@ Verified Host: `@deepseek-ai/dsh@0.3.0-rc.4` (npm dist-tags `latest` and `next`)
 on 2026-12-21, both halves, under Node 24. The smoke under *Validation* passed
 against it and against `0.2.2-rc.2`, pinned with `DSH_BIN`: install, list,
 restart, health, the authentication refusals, load, create, move, disable-by-id
-and disable-manager. Both panels also rendered on each in a headless Chrome: the
-board showed a created card and Workflows listed a catalog entry.
+and disable-manager. Both panels also rendered on each in a headless Chrome,
+driven by a throwaway script that is not in this repository: the board showed a
+created card and Workflows listed a catalog entry.
 
 The earlier proof was narrower than it read. On 2026-09-28 the smoke passed
 against `0.2.0-rc.1` and `0.1.7-rc.2`, but the smoke probes Host routes only,
@@ -392,9 +393,11 @@ grep -oE 'exports\.(Button|Tag|StateDot|Icon(Refresh|Plus|Search)Outline(Regular
   | sed 's/exports\.//; s/=$//' | sort
 ```
 
-Below 0.3 they are one frozen object in the Host's web bundle instead:
+Below 0.3 they are one frozen object in the Host's web bundle instead. Install
+that Host into its own prefix first:
 
 ```sh
+npm install --prefix /tmp/dsh-0.2.2-rc.2 --ignore-scripts @deepseek-ai/dsh@0.2.2-rc.2
 F=$(ls /tmp/dsh-0.2.2-rc.2/node_modules/@deepseek-ai/dsh-web-frontend/dist/assets/index-*.js)
 grep -oE 'Object\.freeze\(Object\.defineProperty\(\{__proto__:null,[^}]*\}' "$F" \
   | grep 'StateDot:' | tr ',{' '\n\n' \

@@ -209,7 +209,7 @@ async function assertManagerDisabled(
 }
 
 /** The real cookie with one signature character changed: right name, bad credential. */
-export function tamperedCookie(cookie: string): string {
+function tamperedCookie(cookie: string): string {
   const at = cookie.length - 5;
   return `${cookie.slice(0, at)}${cookie[at] === 'A' ? 'B' : 'A'}${cookie.slice(at + 1)}`;
 }
