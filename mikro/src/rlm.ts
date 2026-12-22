@@ -1336,9 +1336,11 @@ export async function rlmLoop(
     // The root failure packet has already been merged once. Preserve the
     // cumulative run observations, including earlier root and IPC calls, at
     // this terminal transition rather than exposing only the failed packet.
-    const terminalError = err instanceof LLMCompletionError
-      ? new RLMRunError(err.message, actualIterations, budget.getState().budgetHit,
-          usage.llmCalls > 0 ? usage : undefined, { cause: err })
+    // Any error after a paid call carries it too (a REPL crash is a plain
+    // Error): callers enforcing a cost cap only see what the error holds.
+    const terminalError = err instanceof LLMCompletionError || (usage.llmCalls > 0 && !(err instanceof RLMRunError))
+      ? new RLMRunError(err instanceof Error ? err.message : String(err), actualIterations,
+          budget.getState().budgetHit, usage.llmCalls > 0 ? usage : undefined, { cause: err })
       : err;
     clearTimeout(timeoutHandle);
     removeCallerAbort?.();
