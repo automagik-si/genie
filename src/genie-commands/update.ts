@@ -2893,6 +2893,15 @@ export class DeliveryPublicationError extends Error {
   }
 }
 
+/** Best-effort: a cleanup problem must never replace the error that failed the update. */
+function discardFailedDeliveryRoot(externalRoot: string): void {
+  try {
+    rmSync(externalRoot, { recursive: true, force: true });
+  } catch (error) {
+    log(`Could not remove the update temp folder ${externalRoot}: ${errMsg(error)}`);
+  }
+}
+
 async function runDelivery(
   manifest: LatestManifest,
   platform: string,
@@ -2900,67 +2909,67 @@ async function runDelivery(
   dependencies: UpdateCommandDependencies = {},
 ): Promise<AuxiliaryTreeOutcome[]> {
   const externalRoot = createPrivateUpdateTempRoot();
-  const extractedRoot = join(externalRoot, 'release-payload');
-  mkdirSync(extractedRoot, { mode: 0o700 });
-  chmodSync(extractedRoot, 0o700);
-  assertPrivateUpdateTempRoot(extractedRoot);
   let admitted: InstallStagingDirectoryGuard | null = null;
   let promotionComplete = false;
-  log('Downloading signed tarball from GitHub Releases...');
-  const downloaded = await (dependencies.downloadDeliveryAssets ?? downloadAndVerifyDeliveryAssets)(
-    manifest,
-    platform,
-    externalRoot,
-    { evidenceVerification: dependencies.evidenceVerification },
-  );
-  const { tarballPath } = downloaded;
-  const artifactSha256 = hashFileSha256(tarballPath);
-  if (artifactSha256 === null) throw new Error('verified tarball became unreadable before delivery');
-  diagnosticsCtx.tarballPath = tarballPath;
-  diagnosticsCtx.attestationVerified = true;
-  success(`Verified signed tarball for ${tarballPath.split('/').pop()}`);
-
-  log('Extracting exact release payload...');
-  await extractTarball(tarballPath, extractedRoot);
-  // tar restores the archived root "./" entry's recorded mode (0755 on every
-  // published tarball) onto extractedRoot, clobbering the 0700 it was created
-  // with. admitExternalInstallStaging -> verifyPayloadLayout asserts the
-  // staging root is *exactly* 0700, so relock the private extraction sandbox
-  // before admission. This normalizes only our own staging root.
-  chmodSync(extractedRoot, 0o700);
-  assertPrivateUpdateTempRoot(extractedRoot);
-  const candidate = proveExtractedDeliveryCandidate(extractedRoot);
-  if (candidate.version !== normalizeVersion(manifest.version)) {
-    throw new Error(
-      `candidate version ${candidate.version} differs from selected ${normalizeVersion(manifest.version)}`,
-    );
-  }
-  verifyDownloadedDeliveryEvidence(
-    {
-      descriptorBytes: downloaded.descriptorBytes,
-      bundleBytes: downloaded.bundleBytes,
-      manifestBytes: manifest.manifestBytes,
-      targetVersion: candidate.version,
-      channel: manifest.channel as DeliveryEvidenceChannel,
-      platformId: platform as DeliveryEvidencePlatformId,
-      platformTriple: `${process.platform}-${process.arch}`,
-      releaseTag: `v${normalizeVersion(manifest.version)}`,
-      releaseName: `genie-${normalizeVersion(manifest.version)}-${platform}.tar.gz`,
-      artifactSha256,
-      installedBinarySha256: candidate.binarySha256,
-      canonicalPayloadSha256: candidate.pluginTreeSha256,
-    },
-    dependencies.evidenceVerification,
-  );
-
-  log('Promoting verified release generation...');
-  recoverPendingInstallPromotions({ genieHome: GENIE_HOME });
-  admitted = admitExternalInstallStaging({
-    genieHome: GENIE_HOME,
-    externalStagingRoot: extractedRoot,
-    expectedVersion: manifest.version,
-  });
   try {
+    const extractedRoot = join(externalRoot, 'release-payload');
+    mkdirSync(extractedRoot, { mode: 0o700 });
+    chmodSync(extractedRoot, 0o700);
+    assertPrivateUpdateTempRoot(extractedRoot);
+    log('Downloading signed tarball from GitHub Releases...');
+    const downloaded = await (dependencies.downloadDeliveryAssets ?? downloadAndVerifyDeliveryAssets)(
+      manifest,
+      platform,
+      externalRoot,
+      { evidenceVerification: dependencies.evidenceVerification },
+    );
+    const { tarballPath } = downloaded;
+    const artifactSha256 = hashFileSha256(tarballPath);
+    if (artifactSha256 === null) throw new Error('verified tarball became unreadable before delivery');
+    diagnosticsCtx.tarballPath = tarballPath;
+    diagnosticsCtx.attestationVerified = true;
+    success(`Verified signed tarball for ${tarballPath.split('/').pop()}`);
+
+    log('Extracting exact release payload...');
+    await extractTarball(tarballPath, extractedRoot);
+    // tar restores the archived root "./" entry's recorded mode (0755 on every
+    // published tarball) onto extractedRoot, clobbering the 0700 it was created
+    // with. admitExternalInstallStaging -> verifyPayloadLayout asserts the
+    // staging root is *exactly* 0700, so relock the private extraction sandbox
+    // before admission. This normalizes only our own staging root.
+    chmodSync(extractedRoot, 0o700);
+    assertPrivateUpdateTempRoot(extractedRoot);
+    const candidate = proveExtractedDeliveryCandidate(extractedRoot);
+    if (candidate.version !== normalizeVersion(manifest.version)) {
+      throw new Error(
+        `candidate version ${candidate.version} differs from selected ${normalizeVersion(manifest.version)}`,
+      );
+    }
+    verifyDownloadedDeliveryEvidence(
+      {
+        descriptorBytes: downloaded.descriptorBytes,
+        bundleBytes: downloaded.bundleBytes,
+        manifestBytes: manifest.manifestBytes,
+        targetVersion: candidate.version,
+        channel: manifest.channel as DeliveryEvidenceChannel,
+        platformId: platform as DeliveryEvidencePlatformId,
+        platformTriple: `${process.platform}-${process.arch}`,
+        releaseTag: `v${normalizeVersion(manifest.version)}`,
+        releaseName: `genie-${normalizeVersion(manifest.version)}-${platform}.tar.gz`,
+        artifactSha256,
+        installedBinarySha256: candidate.binarySha256,
+        canonicalPayloadSha256: candidate.pluginTreeSha256,
+      },
+      dependencies.evidenceVerification,
+    );
+
+    log('Promoting verified release generation...');
+    recoverPendingInstallPromotions({ genieHome: GENIE_HOME });
+    admitted = admitExternalInstallStaging({
+      genieHome: GENIE_HOME,
+      externalStagingRoot: extractedRoot,
+      expectedVersion: manifest.version,
+    });
     verifyAdmittedInstallStagingPayload(admitted);
     const promotion = promoteStagedInstall({
       genieHome: GENIE_HOME,
@@ -3071,6 +3080,9 @@ async function runDelivery(
   } finally {
     // The command boundary owns the lifecycle lease. This scope only closes
     // admitted staging; the caller releases the lease.
+    // A delivery that failed before the new version went live needs nothing from the private temp
+    // folder: recovery works from GENIE_HOME alone. Past that point a failure keeps it.
+    if (!promotionComplete) discardFailedDeliveryRoot(externalRoot);
     if (admitted !== null) {
       try {
         if (promotionComplete) removeInstallStagingDirectory(admitted);
