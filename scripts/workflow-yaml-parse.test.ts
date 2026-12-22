@@ -333,6 +333,21 @@ describe('ci.yml gates', () => {
   });
 });
 
+describe('the genie-dsh tests in CI (#3270)', () => {
+  // bunfig.toml keeps plugins/genie-dsh out of `bun test`: without this job nothing runs them.
+  test('they run against one exact DSH release, and the Quality Gate requires them', () => {
+    const ci = workflow(CI);
+    const script = runScripts(job(ci, 'genie-dsh'));
+    expect(script).toMatch(/npm install [^\n]*--ignore-scripts [^\n]*@deepseek-ai\/dsh@\d+\.\d+\.\d+(-[\w.]+)?$/m);
+    expect(script).toContain('node scripts/build-client.mjs --check');
+    expect(script).toContain('npm test');
+    const gate = job(ci, 'quality-gate');
+    expect(needsOf(gate)).toContain('genie-dsh');
+    // `needs` alone decides nothing under `if: always()`: the verdict script has to read it.
+    expect(runScripts(gate)).toContain('[ "$GENIE_DSH" = "success" ]');
+  });
+});
+
 describe('pins agree across the workflows and the shipped source', () => {
   const installer = readFileSync(join(REPO_ROOT, 'src', 'lib', 'skills-installer.ts'), 'utf8');
   const releasePublishText = readFileSync(RELEASE_PUBLISH, 'utf8');
