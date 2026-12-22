@@ -321,6 +321,13 @@ export type DowngradeDecision =
   | { kind: 'invalid-version'; field: 'installed' | 'latest'; value: string };
 
 /**
+ * This binary's major, compiled in. `VERSION` is read from a file beside the
+ * executable: with that file lost it is `0.0.0-unknown`, and every repair would
+ * look like a new major.
+ */
+const OWN_MAJOR = BigInt(UPGRADE_TARGET_MAJOR - 1);
+
+/**
  * Decide whether `genie update` should proceed, short-circuit, refuse, or force a
  * version move. Pure so the operator-facing branch is unit-tested without any network
  * or binary swap. A null/empty `latestVersion` yields `upgrade` so the caller's
@@ -330,8 +337,6 @@ export function decideDowngrade(args: {
   installedVersion: string;
   latestVersion: string | null | undefined;
   explicitChannel: boolean;
-  /** This binary's version: `update` never installs a major above it. */
-  ownVersion?: string;
 }): DowngradeDecision {
   if (!args.latestVersion) return { kind: 'upgrade' };
   const latest = parseGenieVersion(args.latestVersion);
@@ -340,14 +345,13 @@ export function decideDowngrade(args: {
   }
   const held: DowngradeDecision = { kind: 'hold-major', installed: args.installedVersion, latest: args.latestVersion };
   const installed = parseGenieVersion(args.installedVersion);
-  const ownMajor = parseGenieVersion(args.ownVersion ?? VERSION)?.core[0] ?? 0n;
   if (installed === null) {
     // A repair stays on this binary's own major.
-    if (latest.core[0] !== ownMajor) return held;
+    if (latest.core[0] !== OWN_MAJOR) return held;
     return { kind: 'invalid-version', field: 'installed', value: args.installedVersion };
   }
   // Older than this binary's own major is an ordinary catch-up, not a move to a new one.
-  if (latest.core[0] > installed.core[0] && latest.core[0] > ownMajor) return held;
+  if (latest.core[0] > installed.core[0] && latest.core[0] > OWN_MAJOR) return held;
   const cmp = compareVersions(args.installedVersion, args.latestVersion);
   if (cmp === 0) return { kind: 'current' };
   if (cmp < 0) return { kind: 'upgrade' };
@@ -2564,10 +2568,9 @@ function recoverPendingUpdateStateOrThrow(recover?: () => void): void {
  */
 function reportNewerMajorInstalled(installedVersion: string): boolean {
   const installed = parseGenieVersion(installedVersion)?.core[0];
-  const own = parseGenieVersion(VERSION)?.core[0];
-  if (installed === undefined || own === undefined || installed <= own) return false;
+  if (installed === undefined || installed <= OWN_MAJOR) return false;
   log(
-    `Genie ${installed} (v${normalizeVersion(installedVersion)}) is installed, and this command is Genie ${own}. Nothing was changed; run ${contractPath(join(GENIE_BIN, 'genie'))} instead.`,
+    `Genie ${installed} (v${normalizeVersion(installedVersion)}) is installed, and this command is Genie ${OWN_MAJOR}. Nothing was changed; run ${contractPath(join(GENIE_BIN, 'genie'))} instead.`,
   );
   return true;
 }

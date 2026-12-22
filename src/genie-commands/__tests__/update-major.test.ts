@@ -4,9 +4,11 @@
  * GENIE_HOME.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { copyFileBytes } from '../../lib/byte-copy.js';
+import { UPGRADE_TARGET_MAJOR } from '../../lib/delivery-evidence-verify.js';
 import { decideDowngrade, fetchUpgradeSource } from '../update.js';
 
 const ROOT = join(import.meta.dir, '..', '..', '..');
@@ -38,8 +40,13 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function run(scenario: Record<string, unknown>, env: Record<string, string> = {}, args: string[] = []) {
-  const proc = Bun.spawnSync([process.execPath, RUNNER, ...args], {
+function run(
+  scenario: Record<string, unknown>,
+  env: Record<string, string> = {},
+  args: string[] = [],
+  bun = process.execPath,
+) {
+  const proc = Bun.spawnSync([bun, RUNNER, ...args], {
     cwd: ROOT,
     env: {
       PATH: process.env.PATH ?? '',
@@ -70,16 +77,14 @@ describe('decideDowngrade across majors', () => {
 
   test('an install older than this binary’s major catches up to it, and no further', () => {
     const decide = (latestVersion: string) =>
-      decideDowngrade({ installedVersion: '5.260915.5', latestVersion, explicitChannel: false, ownVersion: INSTALLED })
-        .kind;
+      decideDowngrade({ installedVersion: '5.260915.5', latestVersion, explicitChannel: false }).kind;
     expect(decide('6.261222.1')).toBe('upgrade');
     expect(decide(NEXT)).toBe('hold-major');
   });
 
   test('a malformed installed version repairs within this binary’s major and never outside it', () => {
     const decide = (latestVersion: string) =>
-      decideDowngrade({ installedVersion: 'broken', latestVersion, explicitChannel: false, ownVersion: INSTALLED })
-        .kind;
+      decideDowngrade({ installedVersion: 'broken', latestVersion, explicitChannel: false }).kind;
     expect(decide('6.261222.1')).toBe('invalid-version');
     expect(decide(NEXT)).toBe('hold-major');
   });
@@ -137,6 +142,42 @@ describe('genie update never crosses a major', () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain('Nothing was changed');
     expect(result.events).not.toContain('recovery');
+  });
+
+  // A compiled genie reads its version from the VERSION file beside it. This runs one whose file is wrong.
+  function bunWithVersionFile(version: string): string {
+    const bun = join(root, 'bin', 'bun');
+    mkdirSync(join(root, 'bin'));
+    copyFileBytes(process.execPath, bun, { exclusive: true });
+    chmodSync(bun, 0o755);
+    writeFileSync(join(root, 'bin', 'VERSION'), `${version}\n`);
+    return bun;
+  }
+
+  test('a lost version file is repaired within 6 and never with 7', () => {
+    const bun = bunWithVersionFile('0.0.0');
+    const scenario = { verb: 'update', installed: '0.0.0-unknown', options: { yes: true } };
+
+    expect(delivered(run({ ...scenario, latest: NEXT }, {}, [], bun).events)).toEqual([]);
+    expect(delivered(run({ ...scenario, latest: '6.261222.1' }, {}, [], bun).events)).toEqual(['delivery 6.261222.1']);
+  });
+
+  test('a 6 binary beside a version file that says 7 still changes nothing', () => {
+    const options = { stable: true, yes: true };
+    const result = run(
+      { verb: 'update', latest: '6.261222.1', installed: '7.1.1', options },
+      {},
+      [],
+      bunWithVersionFile('7.1.1'),
+    );
+
+    expect(result.output).toContain('Nothing was changed');
+    expect(delivered(result.events)).toEqual([]);
+  });
+
+  test('the compiled-in major is the major this source releases', () => {
+    const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
+    expect(Number(version.split('.')[0])).toBe(UPGRADE_TARGET_MAJOR - 1);
   });
 
   test('6 -> 6 proceeds', () => {

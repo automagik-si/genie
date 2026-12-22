@@ -346,8 +346,9 @@ describe('decideDowngrade', () => {
   });
 
   test('malformed installed and manifest versions are explicit tagged outcomes', () => {
-    const sameMajor = { ownVersion: '5.260710.1', explicitChannel: false };
-    expect(decideDowngrade({ ...sameMajor, installedVersion: 'broken', latestVersion: '5.260710.1' })).toEqual({
+    expect(
+      decideDowngrade({ installedVersion: 'broken', latestVersion: '6.261222.1', explicitChannel: false }),
+    ).toEqual({
       kind: 'invalid-version',
       field: 'installed',
       value: 'broken',

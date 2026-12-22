@@ -29,8 +29,8 @@ that installs a release you choose. Run it with the version you want, then run `
 curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | GENIE_VERSION=X.Y.Z bash
 ```
 
-`X.Y.Z` is a release number without the leading `v`, 5.260901.1 or newer. It passes the same signature, provenance
-and platform checks as the latest one. Nothing is migrated when you go back, and the installer warns about what the
+`X.Y.Z` is a release number without the leading `v`, 5.260901.1 or newer and of major 6. It passes the same signature,
+provenance and platform checks as the latest one. Nothing is migrated when you go back, and the installer warns about what the
 chosen version cannot read or will change:
 
 - below 5.260915.9, it installs skills for every agent it supports, creating their folders and replacing same-named

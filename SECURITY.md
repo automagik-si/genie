@@ -255,7 +255,7 @@ One-liner for operators without the repo cloned (checks the two published copies
 - **Manifest.** The exact v2 fields and platform list, for as long as v6 hosts may upgrade. A platform v6 does not know
   makes every v6 host refuse, so announce it at another address.
 - **Tarball.** The same top-level members as a v6 tarball, including the `plugins/genie/` directory.
-- **Version output.** `genie --version` prints the version as its first `N.N.N`, within 30 seconds.
+- **Version output.** `genie --version` prints the version as its first `N.N.N`, within 3 seconds.
 - **Convergence.** The new binary accepts `update --post-delivery-converge`, borrowing the lifecycle lease its parent
   names in `GENIE_LIFECYCLE_LEASE_PATH` and `GENIE_LIFECYCLE_LEASE_OWNER`. Taking its own lease finds the parent's.
 
