@@ -1224,6 +1224,54 @@ describe('Group E release and documentation contracts', () => {
     expect(wish).toContain('**depends-on:** none');
   });
 
+  test('a review is bounded: diff-first brief, stop point, one verdict file, no waiting', () => {
+    const contracts: Record<string, string[]> = {
+      'skills/review/SKILL.md': [
+        'Its one deliverable file is its verdict',
+        'changes nothing else',
+        'no tool that modifies existing files',
+        'individual commits in chronological order',
+        'first file read',
+        'trace a finding or check a criterion',
+        'The budget is a hard stop',
+        'Implementation, PR, and diff reviews budget 60 tool calls',
+        'budget only when the brief sets one',
+        'still get one full pass',
+        'plus an `unchecked` list',
+        'rules out SHIP',
+        'in the foreground, with a time bound',
+        'Never sleep or poll',
+        'never background a check',
+        'the diff to a file once per reviewed SHA',
+        'base and head ids',
+        'touched files',
+        'high reasoning effort, not the maximum',
+        'only because its budget ran out',
+        'second pass over the `unchecked` list',
+        'before recording BLOCKED',
+        'Dispatch the assessment as two calls',
+        'one second pass',
+        'last call kept for writing the verdict',
+      ],
+      'skills/fix/SKILL.md': [
+        'only means the review budget ran out',
+        'second pass over the `unchecked` list',
+        'goes once',
+      ],
+      'skills/wish/references/native-fallback.md': [
+        '`unchecked` lists',
+        'One second Review',
+        'combined findings',
+        'individual commit since the merge-base',
+        'only because its budget ran out',
+      ],
+    };
+    for (const [path, phrases] of Object.entries(contracts)) {
+      const text = read(path);
+      for (const phrase of phrases) expect(text).toContain(phrase);
+    }
+  });
+
   test('lifecycle treats simplicity as a hard gate and replans overdesigned work', () => {
     const architecture = read('skills/review/references/lenses/architecture.md');
     const brainstorm = read('skills/brainstorm/SKILL.md');
