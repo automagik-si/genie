@@ -277,9 +277,8 @@ authentication, chosen once at assembly. Below DSH 0.3 that is
 handler, and the route also requires the live owner Peer it was passed. Who is an
 owner is DSH's decision; on 0.3 that includes a paired device's login. A Host
 offering neither mechanism is refused at assembly. Then the routes require a
-loopback
-address and a loopback Host header, and reject any cross-origin Origin or
-Sec-Fetch-Site. A mutation additionally requires an exact Origin and
+loopback address and a loopback Host header, and reject any cross-origin Origin
+or Sec-Fetch-Site, so a paired device on DSH's public address is still refused. A mutation additionally requires an exact Origin and
 application/json; a read does not, because a same-origin `fetch` sends no Origin
 and older Safari/Firefox and embedded WebViews send no Sec-Fetch-Site either.
 Every route answers exactly once, including when its handler throws: an
