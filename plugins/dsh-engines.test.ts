@@ -7,13 +7,17 @@ import { join } from 'node:path';
  * keeps for it. From dsh-app-boot 0.2.1-alpha.4 an unmet range skips the plugin's bundle
  * at profile load and disables its row in preflight, evaluated with prereleases included
  * (`semver.satisfies(runtime, range, { includePrerelease: true })`; `engines.dsh`, when
- * present, decides alone). So the three plugins refuse an untested Host together, by one
- * ceiling spelling, and each still admits the Host its README says it was verified on.
+ * present, decides alone). So each plugin refuses the next, untested minor and still admits the
+ * Host its README says it was verified on. They move to a new minor one at a time.
+ *
+ * A ceiling of `<0.3.0` would admit every 0.3.0 prerelease under the include-prerelease rule;
+ * `-0` refuses them.
  */
-const PLUGINS = ['dsh-genie-board', 'dsh-workflow-loader', 'genie-dsh'] as const;
-const VERIFIED_HOST = '0.2.2-rc.2';
-/** `<0.3.0` would admit every 0.3.0 prerelease under the include-prerelease rule; `-0` refuses them. */
-const CEILING = '<0.3.0-0';
+const PLUGINS = [
+  { plugin: 'dsh-genie-board', ceiling: '<0.3.0-0', verified: '0.2.2-rc.2' },
+  { plugin: 'dsh-workflow-loader', ceiling: '<0.3.0-0', verified: '0.2.2-rc.2' },
+  { plugin: 'genie-dsh', ceiling: '<0.4.0-0', verified: '0.3.0-rc.2' },
+] as const;
 
 type Version = { release: [number, number, number]; prerelease: string[] };
 
@@ -85,20 +89,20 @@ test('the comparator follows the include-prerelease rule DSH evaluates engines.d
   expect(compare('1.0.0-rc.11', '1.0.0-rc.2')).toBe(1);
 });
 
-describe.each([...PLUGINS])('%s', (plugin) => {
-  test(`declares the shared ceiling ${CEILING}`, () => {
-    const ceiling = rangeOf(plugin)
+describe.each([...PLUGINS])('$plugin', ({ plugin, ceiling, verified }) => {
+  test(`declares the ceiling ${ceiling}`, () => {
+    const declared = rangeOf(plugin)
       .trim()
       .split(/\s+/)
       .find((comparator) => comparator.startsWith('<'));
-    expect(ceiling).toBe(CEILING);
+    expect(declared).toBe(ceiling);
   });
 
-  test(`admits the verified Host ${VERIFIED_HOST}`, () => {
-    expect(admits(rangeOf(plugin), VERIFIED_HOST)).toBe(true);
+  test(`admits the verified Host ${verified}`, () => {
+    expect(admits(rangeOf(plugin), verified)).toBe(true);
   });
 
-  test(`its README names ${VERIFIED_HOST} as the verified Host`, () => {
-    expect(read(plugin, 'README.md')).toContain(`Verified Host: \`@deepseek-ai/dsh@${VERIFIED_HOST}\``);
+  test(`its README names ${verified} as the verified Host`, () => {
+    expect(read(plugin, 'README.md')).toContain(`Verified Host: \`@deepseek-ai/dsh@${verified}\``);
   });
 });
