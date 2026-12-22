@@ -30,6 +30,26 @@ prior configuration unchanged. `genie uninstall` removes only ownership-proven G
 Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
 backup/recovery output before removing any retained files manually.
 
+### An update interrupted before a reboot
+
+If an update or install is interrupted (power loss, a killed process) and the machine then restarts, releases without
+this fix refuse every later update. This was reproduced on macOS. They print:
+
+```text
+✖ Pending update recovery failed: pending install transaction could not be recovered safely
+```
+
+`genie` itself may be missing (`command not found`), and `genie update` cannot get past this. Run the installer, which
+recovers with the release it downloads:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
+```
+
+If it still refuses, or installs a release without the fix, move the folder `~/.genie/.install-transaction-<id>` out of
+`~/.genie` and run the installer again. Do not delete that folder: it holds what remains of the previous install. With
+`GENIE_HOME` set, look there instead of `~/.genie`.
+
 ### Repository rename (2026-11)
 
 The repository was renamed from `automagik-dev/genie` to `automagik-si/genie`. GitHub signs each release with a
