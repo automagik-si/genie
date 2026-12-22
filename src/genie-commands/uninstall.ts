@@ -34,6 +34,13 @@ import { z } from 'zod';
 import { hookScriptExists } from '../lib/claude-settings.js';
 import { contractPath, getGenieDir } from '../lib/genie-config.js';
 import { resolveClaudeDir, resolveCodexDir, resolveHermesHome, resolvePiExtensionsDir } from '../lib/genie-home.js';
+import {
+  HERDR_OWNED_FILES,
+  MOD_NAME,
+  inspectOnDisk,
+  parentSegments,
+  physicalChain,
+} from '../lib/herdr-mod-installer.js';
 import { isInteractive } from '../lib/interactivity.js';
 import {
   type LifecycleLease,
@@ -57,8 +64,10 @@ import {
   computeSkillDirDigest,
   deleteSkillsInstallRecord,
   inspectSkillsInstallRecord,
+  isSafeHerdrModFilePath,
   isSafeSkillName,
   isSafeWorkflowFileName,
+  skillsInstallRecordPath,
 } from '../lib/skills-installer.js';
 import { printErr, printOut } from '../lib/term-output.js';
 import { classifyWorkflowFile, inspectOnDiskWorkflow } from '../lib/workflows-installer.js';
@@ -2322,15 +2331,15 @@ export function removeWorkflowsChannelInstall(genieHome: string): WorkflowsChann
       preserved.push({ file: target, reason: errorMessage(error) });
     }
   }
-  return { removed, preserved, dirRemoved: removeWorkflowsDirIfEmpty(workflows.dir) };
+  return { removed, preserved, dirRemoved: removeDirIfEmpty(workflows.dir) };
 }
 
 /**
- * `rmdir`, never `rm -r`: the directory is Claude Code's, not genie's, and it
- * may hold workflows genie never installed. An `ENOTEMPTY` is the answer, not
- * a failure.
+ * `rmdir`, never `rm -r`: the directory is another product's, or holds that
+ * product's files, so it may contain things genie never installed. An
+ * `ENOTEMPTY` is the answer, not a failure.
  */
-function removeWorkflowsDirIfEmpty(dir: string): boolean {
+function removeDirIfEmpty(dir: string): boolean {
   try {
     rmdirSync(dir);
     return true;
@@ -2353,6 +2362,125 @@ function reportWorkflowsChannelRemoval(removal: WorkflowsChannelRemoval): void {
   }
 }
 
+/**
+ * The Herdr mod `genie install` / `genie update` wrote into the Herdr app home,
+ * as `genie uninstall` sees it: the workflows sweep's contract applied to the
+ * record's `herdrMod` field. The recorded dir is the only authority.
+ */
+export interface HerdrModChannelRemoval {
+  /** Absolute paths of the recorded files whose digest still proved them. */
+  removed: string[];
+  /** Recorded paths that were NOT deleted; each one keeps the record alive. */
+  preserved: HerdrModPreservation[];
+  /** True when the mod's own dir was removed because it ended up empty. */
+  dirRemoved: boolean;
+}
+
+/** A kept path; `remedy` replaces "remove it manually" when removing `file` would not help. */
+export interface HerdrModPreservation {
+  file: string;
+  reason: string;
+  remedy?: string;
+}
+
+/** ONE wording for a preserved Herdr mod path: the report and the failure list share it. */
+export function preservedHerdrModFileDetail(entry: HerdrModPreservation): string {
+  return `preserved ${entry.file} (${entry.reason}); ${entry.remedy ?? 'remove it manually'}, then rerun \`genie uninstall\``;
+}
+
+/** A redirect is named ITSELF: a path behind it can only be removed by following it. */
+function redirectedHerdrModPath(path: string): HerdrModPreservation {
+  return { file: path, reason: 'not a physical directory, so genie will not follow it to the recorded mod files' };
+}
+
+/** Only ENOENT proves a path is gone; anything else must not cost its receipt. */
+function isProvenAbsent(path: string): boolean {
+  try {
+    lstatSync(path);
+    return false;
+  } catch (error) {
+    return isNodeErrorCode(error, 'ENOENT');
+  }
+}
+
+/** Delete one recorded mod file if it is provably genie's; report what is kept. */
+function removeRecordedModFile(modDir: string, name: string, digest: string, removal: HerdrModChannelRemoval): void {
+  const target = join(modDir, name);
+  const parent = physicalChain(modDir, parentSegments(name), false);
+  if (parent.status === 'redirected') {
+    // One link can hide many recorded files; name it once.
+    if (!removal.preserved.some((entry) => entry.file === parent.path)) {
+      removal.preserved.push(redirectedHerdrModPath(parent.path));
+    }
+    return;
+  }
+  let reason: string | undefined;
+  const state = inspectOnDisk(target);
+  if (state.kind === 'absent') reason = isProvenAbsent(target) ? undefined : 'could not be inspected';
+  else if (state.kind === 'other') reason = 'not a regular file, so genie cannot prove it installed it';
+  else if (state.digest !== digest) reason = 'content differs from the recorded install';
+  else {
+    try {
+      unlinkSync(target);
+      removal.removed.push(target);
+    } catch (error) {
+      reason = errorMessage(error);
+    }
+  }
+  if (reason !== undefined) removal.preserved.push({ file: target, reason });
+}
+
+/**
+ * Remove the recorded Herdr mod files whose bytes still match, then the
+ * directories that emptied, up to and including the mod's own dir and never
+ * above it. Every component below the app home must be physical.
+ */
+export function removeHerdrModChannelInstall(genieHome: string): HerdrModChannelRemoval {
+  const removal: HerdrModChannelRemoval = { removed: [], preserved: [], dirRemoved: false };
+  const read = inspectSkillsInstallRecord(genieHome);
+  if (read.status !== 'ok') return removal;
+  const mod = read.record.herdrMod;
+  if (mod === undefined) return removal;
+  const keepAll = (entry: HerdrModPreservation): HerdrModChannelRemoval => {
+    removal.preserved.push(entry);
+    return removal;
+  };
+  const appHome = dirname(dirname(mod.dir));
+  if (join(appHome, 'mods', MOD_NAME) !== mod.dir) {
+    const remedy = `delete the herdrMod entry from ${skillsInstallRecordPath(genieHome)}`;
+    return keepAll({ file: mod.dir, reason: `not a mods/${MOD_NAME} folder`, remedy });
+  }
+  const chain = physicalChain(appHome, ['mods', MOD_NAME], false);
+  if (chain.status === 'redirected') return keepAll(redirectedHerdrModPath(chain.path));
+  if (chain.status === 'absent') {
+    return isProvenAbsent(chain.path) ? removal : keepAll({ file: mod.dir, reason: 'could not be inspected' });
+  }
+
+  const dirs = new Set<string>();
+  for (const [name, digest] of Object.entries(mod.files)) {
+    // Herdr's generated files are never genie's, whatever a record claims.
+    if (!isSafeHerdrModFilePath(name) || HERDR_OWNED_FILES.has(name)) continue;
+    removeRecordedModFile(mod.dir, name, digest, removal);
+    const segments = parentSegments(name);
+    for (let depth = 1; depth <= segments.length; depth += 1) dirs.add(segments.slice(0, depth).join('/'));
+  }
+  // Deepest first. `rmdir` refuses a directory that still holds anything.
+  for (const dir of [...dirs].sort((left, right) => right.length - left.length)) {
+    if (physicalChain(mod.dir, dir.split('/'), false).status === 'ok') removeDirIfEmpty(join(mod.dir, dir));
+  }
+  removal.dirRemoved = removeDirIfEmpty(mod.dir);
+  return removal;
+}
+
+function reportHerdrModChannelRemoval(removal: HerdrModChannelRemoval): void {
+  if (removal.removed.length === 0 && removal.preserved.length === 0 && !removal.dirRemoved) return;
+  printOut(`  \x1b[32m+\x1b[0m herdr-mod channel: removed ${removal.removed.length} recorded mod file(s)`);
+  if (removal.dirRemoved) printOut('  \x1b[32m+\x1b[0m herdr-mod channel: removed the now-empty mod dir');
+  for (const entry of removal.preserved) {
+    printOut(`  \x1b[33m~\x1b[0m herdr-mod channel: ${preservedHerdrModFileDetail(entry)}`);
+  }
+}
+
 export function performFreshUninstallPlan(
   genieDir: string,
   removeMarketplace: boolean,
@@ -2361,18 +2489,22 @@ export function performFreshUninstallPlan(
   execution: UninstallPlan;
   result: UninstallResult;
 } {
-  // Both sweeps are record-driven and act outside GENIE_HOME, so both must run
-  // before the batch deletes the home that holds the record — and the workflows
-  // sweep runs FIRST, because a fully clean skills sweep deletes that record and
-  // would take the workflow catalog's only receipt with it.
+  // All three sweeps are record-driven and act outside GENIE_HOME, so all must
+  // run before the batch deletes the home that holds the record — and the
+  // skills sweep runs LAST, because a fully clean one deletes that record and
+  // would take the other channels' only receipt with it.
   const workflowsRemoval = removeWorkflowsChannelInstall(genieDir);
+  const herdrModRemoval = removeHerdrModChannelInstall(genieDir);
   const skillsRemoval = removeSkillsChannelInstall(genieDir, {
-    keepRecord: workflowsRemoval.preserved.length > 0,
+    keepRecord: workflowsRemoval.preserved.length > 0 || herdrModRemoval.preserved.length > 0,
   });
   reportSkillsChannelRemoval(skillsRemoval);
-  // On a malformed record neither sweep touched anything; the skills leg above
-  // reports that one fault and its one remedy, so this stays silent.
-  if (skillsRemoval.malformed === null) reportWorkflowsChannelRemoval(workflowsRemoval);
+  // On a malformed record no sweep touched anything; the skills leg above
+  // reports that one fault and its one remedy, so these stay silent.
+  if (skillsRemoval.malformed === null) {
+    reportWorkflowsChannelRemoval(workflowsRemoval);
+    reportHerdrModChannelRemoval(herdrModRemoval);
+  }
   if (skillsRemoval.malformed !== null) {
     // Fail closed: nothing was removed and nothing will be. GENIE_HOME (and the
     // record inside it) stays put so the operator can repair it and retry.
@@ -2391,7 +2523,7 @@ export function performFreshUninstallPlan(
       },
     };
   }
-  // Anything not cleanly removed by EITHER channel keeps its receipt: the one
+  // Anything not cleanly removed by ANY channel keeps its receipt: the one
   // install record lives inside GENIE_HOME, so the plan must stop before the
   // batch deletes the home. The failures surface through the ordinary
   // incomplete-uninstall report (exit 1, GENIE_HOME kept), and the user retries
@@ -2408,6 +2540,12 @@ export function performFreshUninstallPlan(
       (entry): UninstallFailure => ({
         step: 'workflows channel',
         detail: preservedWorkflowFileDetail(entry),
+      }),
+    ),
+    ...herdrModRemoval.preserved.map(
+      (entry): UninstallFailure => ({
+        step: 'herdr-mod channel',
+        detail: preservedHerdrModFileDetail(entry),
       }),
     ),
   ];
@@ -2494,6 +2632,14 @@ function reportUninstallResult(execution: UninstallPlan, result: UninstallResult
   printOut('  \x1b[2mor\x1b[0m');
   printOut('  \x1b[36mnpm uninstall -g @automagik/genie\x1b[0m');
   printOut();
+}
+
+/** Preview line for the recorded Herdr mod; nothing when the record names none. */
+function reportHerdrModPreview(genieDir: string): void {
+  const read = inspectSkillsInstallRecord(genieDir);
+  const mod = read.status === 'ok' ? read.record.herdrMod : undefined;
+  if (mod === undefined) return;
+  printOut(`  \x1b[31m-\x1b[0m Herdr mod files genie recorded (${contractPath(mod.dir)}); changed files are kept`);
 }
 
 /** Preview line for a retained batch, noting any interrupted member (recovered, not replayed). */
@@ -2670,6 +2816,7 @@ export async function uninstallCommand(
   if (rulesStatus === 'user-modified')
     printOut(`  \x1b[33m~\x1b[0m KEPT unproven orchestration rules (${contractPath(rulesPath)})`);
   if (hasGenieDir) printOut(`  \x1b[31m-\x1b[0m Genie directory (${contractPath(genieDir)})`);
+  reportHerdrModPreview(genieDir);
   if (existingSymlinks.length > 0)
     printOut(`  \x1b[31m-\x1b[0m Symlinks from ~/.local/bin: ${existingSymlinks.join(', ')}`);
   if (hasPendingBatch) reportPendingBatchPreview(genieDir);

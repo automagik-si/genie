@@ -171,7 +171,7 @@ Genie has 18 CLI commands. Nothing runs in the background: every command does it
 | `genie setup` | Configure Genie |
 | `genie shortcuts` | Manage tmux keyboard shortcuts |
 | `genie task` | Inspect and drive task state |
-| `genie uninstall` | Remove the Genie CLI, its `~/.genie` home (backups kept), its client plugin registrations and the skills and workflows it recorded |
+| `genie uninstall` | Remove the Genie CLI, its `~/.genie` home (backups kept), its client plugin registrations and the skills, workflows and Herdr mod files it recorded |
 | `genie update` | Update to the latest signed release, verified offline |
 | `genie wish` | `wish lint` checks any repository's wishes for structure; `wish report <runId>` prints a run's tokens and time per stage |
 

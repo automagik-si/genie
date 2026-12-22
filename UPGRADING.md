@@ -209,6 +209,9 @@ genie uninstall   # removes the recorded install, then the binary
 uninstall` deletes only the recorded skill directories it can still prove are Genie's, leaves skills you installed
 yourself in place, and does not restore a foreign directory a previous install overwrote (the backup it took is
 yours to restore).
+It applies the same rule to the Herdr mod files the record claims in `mods/genie-herdr` under the Herdr app
+home: a matching file is removed, a changed one is preserved and keeps `~/.genie` and the record. Files Herdr
+generates there stay, and so does the folder while it holds them.
 
 ## MCP retirement
 
