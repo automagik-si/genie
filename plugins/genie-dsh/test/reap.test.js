@@ -75,7 +75,7 @@ function dropLoose(gitDir, oid) {
 }
 
 /**
- * A real blob:none partial clone of an upstream, the way ~/workspace/repos/automagik is one:
+ * A real blob:none partial clone of an upstream:
  * its local branch is whole, while an upstream branch it only tracks lacks its blob.
  */
 function partialProject() {
@@ -557,6 +557,118 @@ test('a tag the wish made on an existing commit, or a borrowed tag it moved, kee
   gitIn(repo, 'reset', '-q', '--hard', 'HEAD~1');
   await sweep(h);
   assert.deepEqual(reasons(h, folder), ['unpublished:refs/tags/v-old']);
+});
+
+for (const [label, setup] of [
+  [
+    'recorded as a gitlink',
+    (folder) => {
+      gitIn(folder, 'init', '-q', 'web');
+      commit(join(folder, 'web'), 'nested work');
+      gitIn(folder, 'add', 'web');
+      gitIn(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'add web');
+    },
+  ],
+  [
+    'inside a tracked folder',
+    (folder) => {
+      mkdirSync(join(folder, 'web'));
+      commit(folder, 'tracked', 'web/page.txt');
+      gitIn(folder, 'init', '-q', 'web');
+      commit(join(folder, 'web'), 'nested work', 'page.txt');
+      gitIn(folder, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'same content');
+    },
+  ],
+  [
+    'inside an ignored folder',
+    (folder) => {
+      appendFileSync(join(folder, '.git/info/exclude'), '\nweb\n');
+      gitIn(folder, 'init', '-q', 'web');
+      commit(join(folder, 'web'), 'nested work');
+    },
+  ],
+]) {
+  test(`a repository nested in the copy, ${label}, keeps it`, async () => {
+    const h = open();
+    const entry = await granted(h);
+    mkdirSync(join(entry.folder, '.git/info'), { recursive: true });
+    setup(entry.folder);
+    await end(h, entry, label === 'inside an ignored folder' ? 'no-change' : 'local-only');
+    assert.equal(gitIn(entry.folder, 'status', '--porcelain'), '', 'git itself reports a clean copy');
+    await sweep(h);
+    assert.deepEqual(reasons(h, entry.folder), ['unsupported:nested-repository']);
+    assert.ok(existsSync(join(entry.folder, 'web/.git')));
+  });
+}
+
+test('a Git LFS object the project lacks keeps the copy; once the project holds it, the copy goes', async () => {
+  const { h, folder } = await ended();
+  const oid = 'c880'.padEnd(64, '0');
+  const at = (git) => join(git, 'lfs/objects', oid.slice(0, 2), oid.slice(2, 4), oid);
+  const store = (git, text) => {
+    mkdirSync(dirname(at(git)), { recursive: true });
+    writeFileSync(at(git), text);
+  };
+  store(join(folder, '.git'), 'image bytes');
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), ['lfs']);
+  store(join(repo, '.git'), 'cut off');
+  await sweep(h);
+  assert.deepEqual(reasons(h, folder), ['lfs'], 'a file of another size is not the object');
+  store(join(repo, '.git'), 'image bytes');
+  await sweep(h);
+  assert.equal(existsSync(folder), false);
+});
+
+test('a file written after the last inspection keeps the copy', async () => {
+  let late = false;
+  const h = open(
+    dir,
+    {},
+    {
+      // Asked once the last full inspection is done.
+      sessionActivity: async () => {
+        if (late) writeFileSync(join(entry.folder, 'late.txt'), 'late');
+        return [];
+      },
+    },
+  );
+  const entry = await granted(h);
+  await end(h, entry);
+  await h.rt.genieSweep();
+  late = true;
+  await sweep(h);
+  assert.deepEqual(reasons(h, entry.folder), ['recent']);
+  assert.ok(existsSync(join(entry.folder, 'late.txt')));
+  assert.equal(journal(h).length, 0);
+});
+
+test('work DSH still reports for the session keeps the copy, and a failed answer keeps it too', async () => {
+  const asked = [];
+  let answer = async () => [{ kind: 'job', items: [{ id: 'j1', label: 'dev server' }] }];
+  const h = open(
+    dir,
+    {},
+    {
+      sessionActivity: (request) => {
+        asked.push(request.sessionId);
+        return answer();
+      },
+    },
+  );
+  const entry = await granted(h);
+  await end(h, entry);
+  await sweep(h);
+  assert.deepEqual(reasons(h, entry.folder), ['background']);
+  assert.ok(asked.length > 0 && asked.every((id) => id === entry.sessionId));
+  for (const broken of [async () => undefined, async () => Promise.reject(new Error('no provider'))]) {
+    answer = broken;
+    await sweep(h);
+    assert.deepEqual(reasons(h, entry.folder), ['activity-unknown']);
+  }
+  answer = async () => [];
+  await sweep(h);
+  assert.equal(existsSync(entry.folder), false);
 });
 
 test('missing or failed live agent registry keeps activity unknown', async () => {

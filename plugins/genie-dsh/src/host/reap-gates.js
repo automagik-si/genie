@@ -1,6 +1,6 @@
 // Copy-owned config is parsed as data before Git is allowed to open the repository.
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { BORROWED_TAGS, NO_PUSH_URL, run, storeFor } from './git.js';
 import { lstat, sameInode, within } from './paths.js';
 
@@ -153,19 +153,52 @@ function identity(folder, root, repo, home) {
   return { stat, gitDir, gitStat };
 }
 
-function inspectTree(folder, gitDir) {
+/**
+ * Walks every path of the copy. A `.git` below it is another repository, whose commits no ref,
+ * status or object check of the copy shows, wherever it sits (tracked, gitlink or ignored).
+ * `stamp` changes with any write, so a second walk tells whether the copy was touched since.
+ */
+export function inspectTree(folder, gitDir) {
   let newest = 0;
+  let changed = 0;
+  let count = 0;
   let bytes = 0;
   const stack = [folder];
   while (stack.length > 0) {
     const path = stack.pop();
     const stat = lstatSync(path);
     if (within(gitDir, path) && path.endsWith('.lock')) return { keep: `locked:${path.slice(gitDir.length + 1)}` };
+    if (path !== gitDir && basename(path) === '.git' && !within(gitDir, path)) {
+      return { keep: 'unsupported:nested-repository' };
+    }
+    count += 1;
+    changed = Math.max(changed, stat.ctimeMs);
     newest = Math.max(newest, stat.mtimeMs);
     bytes += stat.size;
     if (stat.isDirectory()) for (const name of readdirSync(path)) stack.push(join(path, name));
   }
-  return { newest, bytes };
+  return { newest, bytes, stamp: `${count}:${bytes}:${changed}` };
+}
+
+/** True when the copy's Git LFS store holds an object the project's does not: git moves only its pointer. */
+async function lfsOnlyInCopy(project, gitDir) {
+  const store = join(gitDir, 'lfs', 'objects');
+  if (!lstat(store)) return false;
+  const common = await project(['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (!common.ok || !isAbsolute(common.stdout)) return true;
+  const theirs = join(common.stdout, 'lfs', 'objects');
+  const stack = [''];
+  while (stack.length > 0) {
+    const name = stack.pop();
+    const mine = lstatSync(join(store, name));
+    if (mine.isDirectory()) {
+      for (const child of readdirSync(join(store, name))) stack.push(join(name, child));
+      continue;
+    }
+    const held = lstat(join(theirs, name));
+    if (!held?.isFile() || held.size !== mine.size) return true;
+  }
+  return false;
 }
 
 async function clean(git) {
@@ -264,6 +297,8 @@ async function archive({ project, folder, slug, unique }) {
     const target = archiveRef(slug, ref);
     if (target === null) continue;
     const fetched = await project([
+      '-c',
+      'fetch.writeCommitGraph=false',
       'fetch',
       '--quiet',
       '--no-tags',
@@ -368,8 +403,9 @@ export async function copyVerdict({ copy, root, home, now, git, activity }) {
     const status = await clean(inspect);
     if (status) return { keep: status };
     const project = (args) => git(args, repo);
+    if (await lfsOnlyInCopy(project, checked.gitDir)) return { keep: 'lfs' };
     const work = await retained({ git: inspect, project, root, copy, gitDir: checked.gitDir, stray: config.stray });
-    return { ...checked, ...work, bytes: tree.bytes };
+    return { ...checked, ...work, bytes: tree.bytes, stamp: tree.stamp };
   } catch {
     return { keep: 'unreadable' };
   }

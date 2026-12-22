@@ -41,3 +41,22 @@ test('the plugin injects the agents registry the wish copy sweep reads', async (
   });
   assert.ok(Array.isArray(read), `ctx.agents.list() under the plugin's inject: ${read?.message ?? read}`);
 });
+
+test('under real Cordis the plugin can ask what still runs for a session, and hears a provider', async () => {
+  const root = await rootWith(new Set(inject));
+  const ask = (ctx) => ctx.waterfall('workspace/session-activity', { sessionId: 's' }, async () => []);
+  let scope;
+  await root.plugin({
+    name: 'genie-activity-probe',
+    inject,
+    apply(ctx) {
+      scope = ctx;
+    },
+  });
+  assert.deepEqual(await ask(scope), []);
+  root.on('workspace/session-activity', async ({ sessionId }, next) => [
+    { kind: 'job', items: [{ id: sessionId }] },
+    ...(await next()),
+  ]);
+  assert.deepEqual(await ask(scope), [{ kind: 'job', items: [{ id: 's' }] }]);
+});

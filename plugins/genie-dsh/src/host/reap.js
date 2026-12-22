@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { copyLedger, readHistory } from './copy-state.js';
 import { canonicalPath, lstat, within } from './paths.js';
-import { IDLE_MS, configOf, copyVerdict, inspectionGit, stillSameCopy } from './reap-gates.js';
+import { IDLE_MS, configOf, copyVerdict, inspectTree, inspectionGit, stillSameCopy } from './reap-gates.js';
 import { awaitsEnd } from './wishes.js';
 
 const LIVE_COPIES_MAX = 8;
@@ -109,7 +109,18 @@ function activityTracker(rt) {
     }
   }
 
-  return { observe, tracked, live, forget: (id) => events.delete(id) };
+  /** What DSH would refuse to archive the session for: a job it left running, a subagent, a schedule. */
+  async function background(copy, now) {
+    try {
+      const active = await ctx.waterfall('workspace/session-activity', { sessionId: copy.sessionId }, async () => []);
+      if (!Array.isArray(active)) return { keep: 'activity-unknown' };
+      return active.length > 0 ? { keep: 'background', deadline: now + IDLE_MS } : {};
+    } catch {
+      return { keep: 'activity-unknown' };
+    }
+  }
+
+  return { observe, tracked, live, background, forget: (id) => events.delete(id) };
 }
 
 /** What a person can do about one kept copy, by the reason the sweep gave. */
@@ -121,6 +132,10 @@ function advice(reason) {
       return 'a session is using it or used it in the last 30 minutes; it is reclaimed once quiet';
     case 'activity-unknown':
       return 'Genie could not tell whether a session still runs there; it is retried';
+    case 'background':
+      return 'its session still has work running (a job, a subagent or a schedule); stop it, and the copy is reclaimed';
+    case 'lfs':
+      return 'it holds Git LFS files the project lacks; copy its .git/lfs/objects into the project';
     case 'dirty':
       return 'commit or discard its uncommitted changes';
     case 'stash':
@@ -134,6 +149,9 @@ function advice(reason) {
     case 'unverifiable':
       return 'the project cannot prove it holds every object of the wish (shallow, grafted, linked or missing)';
     case 'unsupported':
+      if (detail === 'nested-repository') {
+        return 'another git repository sits inside it; push or move that one, then delete it from the copy';
+      }
       return detail === 'worktrees'
         ? 'it has linked worktrees; bring their work home, then remove them (git worktree list in the copy)'
         : `Genie does not reclaim a copy with ${detail}; check it by hand`;
@@ -157,6 +175,14 @@ function removeFolder(folder) {
     return undefined;
   } catch (error) {
     return error.message;
+  }
+}
+
+function touchedSince(folder, { gitDir, stamp }) {
+  try {
+    return inspectTree(folder, gitDir).stamp !== stamp;
+  } catch {
+    return true; // A path vanished during the walk: something still writes there.
   }
 }
 
@@ -198,6 +224,8 @@ export function createReaper(rt, { workspace, history, claims, retry }) {
     if (first.keep || blocked()) return first;
     const final = await verdict();
     if (final.keep || blocked()) return final;
+    const background = await activity.background(copy, now);
+    if (background.keep || blocked()) return background;
     // The synchronous registry check, tracked-event recheck and inode comparison share the
     // same host turn as rmSync. If a future registry is async, finish its await first.
     const live = activity.live(copy, now);
@@ -217,6 +245,8 @@ export function createReaper(rt, { workspace, history, claims, retry }) {
     } catch {
       return holdChangedCopy(copy, first, final, kept, now);
     }
+    // The checks above can take minutes; anything written since the last walk is unsaved work.
+    if (touchedSince(copy.folder, final)) return { keep: 'recent', deadline: now + IDLE_MS };
     const id = ledger.intent(removalDetails(copy, final), final.stat);
     const error = removeFolder(copy.folder);
     const stat = error === undefined ? final.stat : survivingInode(copy.folder, final.stat);
