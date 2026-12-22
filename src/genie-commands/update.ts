@@ -43,12 +43,13 @@ import {
   admitExternalInstallStaging,
   closeInstallStagingDirectory,
   promoteStagedInstall,
+  prunePriorBinaryBackups,
+  prunePriorBinaryBackupsForLiveBinary,
   recoverPendingInstallPromotions,
   removeInstallStagingDirectory,
   verifyAdmittedInstallStagingPayload,
   verifyInstallStagingDirectory,
 } from '../lib/install-promotion.js';
-import { inspectPhysicalPath } from '../lib/install-transaction.js';
 import { retireInstallVersionMarker } from '../lib/install-version-marker.js';
 import {
   LIFECYCLE_LEASE_OWNER_ENV,
@@ -351,7 +352,7 @@ export function decideDowngrade(args: {
 //      cross-checked by `gh attestation verify` when a usable gh is present
 //   5. extract and atomically swap the binary at ~/.genie/bin/genie
 //
-// Old binary moves to ~/.genie/bin/.previous/genie-<old-version> for rollback.
+// Old binary moves to ~/.genie/bin/.previous/genie-prior-<transaction id>; the two newest are kept.
 // ============================================================================
 
 /** Channel identifier resolved from CLI flags / config. Matches the
@@ -1093,13 +1094,6 @@ function readPrivatePhysicalFile(path: string): Buffer {
   }
 }
 
-function assertOwnedPhysicalDirectory(path: string, label: string): void {
-  const identity = inspectPhysicalPath(path);
-  if (identity?.kind !== 'directory') throw new Error(`${label} is not a physical directory: ${path}`);
-  const currentUid = typeof process.getuid === 'function' ? String(process.getuid()) : identity.uid;
-  if (identity.uid !== currentUid) throw new Error(`${label} has another owner: ${path}`);
-}
-
 /**
  * Decide whether the post-update "PATH `genie` is NOT the binary that was
  * just updated" advisory should be emitted.
@@ -1144,20 +1138,6 @@ export function shouldEmitPathDivergenceWarning(input: PathDivergenceInput): boo
   if (input.live === input.canonical) return false;
   if (input.live === input.canonicalReal) return false;
   return true;
-}
-
-/** Read-only compatibility surface. Legacy backups contain only `genie`, not
- * the exact sibling VERSION generation, so they cannot authorize mutation. */
-export function rollbackBinaryAt(
-  genieBin: string,
-  _currentVersion = normalizeVersion(VERSION),
-): { restored: string; from: string } {
-  assertOwnedPhysicalDirectory(genieBin, 'rollback binary root');
-  const previousDir = join(genieBin, '.previous');
-  if (existsSync(previousDir)) assertOwnedPhysicalDirectory(previousDir, 'rollback backup root');
-  throw new Error(
-    'Automatic rollback is disabled: legacy .previous entries do not authenticate an exact genie+VERSION generation. Reinstall the desired signed version explicitly.',
-  );
 }
 
 // ============================================================================
@@ -1826,9 +1806,7 @@ export interface UpdateCommandOptions {
    *  pre-contract binary must reject this argv flag before doing any work. */
   postDeliveryConverge?: boolean;
   /** Hidden read-only capability probe. Emits exactly one schema-valid JSON
-   *  object describing this binary's activation-protocol floor and exits 0. A
-   *  pre-contract binary rejects the unknown argv flag at commander parse time,
-   *  which is how a rollback distinguishes a protocol-1+ backup. */
+   *  object describing this binary (version, digest, protocol) and exits 0. */
   printUpdateCapabilities?: boolean;
   /** Companion `--json` flag for `--print-update-capabilities`; the probe output
    *  is always JSON, so this only pins the contract explicit. */
@@ -2114,6 +2092,10 @@ function runPostDeliveryConvergenceMode(): void {
     // Delivered-but-action-required (installed N ≠ delivered T): exit 2 with the
     // result trailer and no all-green footer. The parent mirrors this exit code.
     applyConvergenceExitSignal(convergence);
+    // Last, and here because this is the newly installed binary: the one that promoted it may be a
+    // release that never pruned. One stderr line, never stdout or the exit code.
+    const warnings = prunePriorBinaryBackupsForLiveBinary({ genieHome: GENIE_HOME });
+    if (warnings.length > 0) console.error(warnings.join('; '));
   } catch (cause) {
     error(`Post-delivery convergence failed: ${errMsg(cause)}`);
     process.exitCode = 1;
@@ -2552,9 +2534,7 @@ export async function updateCommand(
 ): Promise<void> {
   // The read-only capability probe is answered before mode resolution and any
   // mutation: it self-hashes this binary, prints exactly one JSON object, and
-  // exits 0. A pre-contract binary never reaches here — it rejects the unknown
-  // `--print-update-capabilities` flag at commander parse, which is precisely
-  // the signal the rollback capability floor relies on.
+  // exits 0.
   if (await dispatchNonNormalUpdateMode(options)) return;
 
   printOut();
@@ -2892,6 +2872,15 @@ export class DeliveryPublicationError extends Error {
   }
 }
 
+/** Best-effort: a cleanup problem must never replace the error that failed the update. */
+function discardFailedDeliveryRoot(externalRoot: string): void {
+  try {
+    rmSync(externalRoot, { recursive: true, force: true });
+  } catch (error) {
+    log(`Could not remove the update temp folder ${externalRoot}: ${errMsg(error)}`);
+  }
+}
+
 async function runDelivery(
   manifest: LatestManifest,
   platform: string,
@@ -2899,67 +2888,67 @@ async function runDelivery(
   dependencies: UpdateCommandDependencies = {},
 ): Promise<AuxiliaryTreeOutcome[]> {
   const externalRoot = createPrivateUpdateTempRoot();
-  const extractedRoot = join(externalRoot, 'release-payload');
-  mkdirSync(extractedRoot, { mode: 0o700 });
-  chmodSync(extractedRoot, 0o700);
-  assertPrivateUpdateTempRoot(extractedRoot);
   let admitted: InstallStagingDirectoryGuard | null = null;
   let promotionComplete = false;
-  log('Downloading signed tarball from GitHub Releases...');
-  const downloaded = await (dependencies.downloadDeliveryAssets ?? downloadAndVerifyDeliveryAssets)(
-    manifest,
-    platform,
-    externalRoot,
-    { evidenceVerification: dependencies.evidenceVerification },
-  );
-  const { tarballPath } = downloaded;
-  const artifactSha256 = hashFileSha256(tarballPath);
-  if (artifactSha256 === null) throw new Error('verified tarball became unreadable before delivery');
-  diagnosticsCtx.tarballPath = tarballPath;
-  diagnosticsCtx.attestationVerified = true;
-  success(`Verified signed tarball for ${tarballPath.split('/').pop()}`);
-
-  log('Extracting exact release payload...');
-  await extractTarball(tarballPath, extractedRoot);
-  // tar restores the archived root "./" entry's recorded mode (0755 on every
-  // published tarball) onto extractedRoot, clobbering the 0700 it was created
-  // with. admitExternalInstallStaging -> verifyPayloadLayout asserts the
-  // staging root is *exactly* 0700, so relock the private extraction sandbox
-  // before admission. This normalizes only our own staging root.
-  chmodSync(extractedRoot, 0o700);
-  assertPrivateUpdateTempRoot(extractedRoot);
-  const candidate = proveExtractedDeliveryCandidate(extractedRoot);
-  if (candidate.version !== normalizeVersion(manifest.version)) {
-    throw new Error(
-      `candidate version ${candidate.version} differs from selected ${normalizeVersion(manifest.version)}`,
-    );
-  }
-  verifyDownloadedDeliveryEvidence(
-    {
-      descriptorBytes: downloaded.descriptorBytes,
-      bundleBytes: downloaded.bundleBytes,
-      manifestBytes: manifest.manifestBytes,
-      targetVersion: candidate.version,
-      channel: manifest.channel as DeliveryEvidenceChannel,
-      platformId: platform as DeliveryEvidencePlatformId,
-      platformTriple: `${process.platform}-${process.arch}`,
-      releaseTag: `v${normalizeVersion(manifest.version)}`,
-      releaseName: `genie-${normalizeVersion(manifest.version)}-${platform}.tar.gz`,
-      artifactSha256,
-      installedBinarySha256: candidate.binarySha256,
-      canonicalPayloadSha256: candidate.pluginTreeSha256,
-    },
-    dependencies.evidenceVerification,
-  );
-
-  log('Promoting verified release generation...');
-  recoverPendingInstallPromotions({ genieHome: GENIE_HOME });
-  admitted = admitExternalInstallStaging({
-    genieHome: GENIE_HOME,
-    externalStagingRoot: extractedRoot,
-    expectedVersion: manifest.version,
-  });
   try {
+    const extractedRoot = join(externalRoot, 'release-payload');
+    mkdirSync(extractedRoot, { mode: 0o700 });
+    chmodSync(extractedRoot, 0o700);
+    assertPrivateUpdateTempRoot(extractedRoot);
+    log('Downloading signed tarball from GitHub Releases...');
+    const downloaded = await (dependencies.downloadDeliveryAssets ?? downloadAndVerifyDeliveryAssets)(
+      manifest,
+      platform,
+      externalRoot,
+      { evidenceVerification: dependencies.evidenceVerification },
+    );
+    const { tarballPath } = downloaded;
+    const artifactSha256 = hashFileSha256(tarballPath);
+    if (artifactSha256 === null) throw new Error('verified tarball became unreadable before delivery');
+    diagnosticsCtx.tarballPath = tarballPath;
+    diagnosticsCtx.attestationVerified = true;
+    success(`Verified signed tarball for ${tarballPath.split('/').pop()}`);
+
+    log('Extracting exact release payload...');
+    await extractTarball(tarballPath, extractedRoot);
+    // tar restores the archived root "./" entry's recorded mode (0755 on every
+    // published tarball) onto extractedRoot, clobbering the 0700 it was created
+    // with. admitExternalInstallStaging -> verifyPayloadLayout asserts the
+    // staging root is *exactly* 0700, so relock the private extraction sandbox
+    // before admission. This normalizes only our own staging root.
+    chmodSync(extractedRoot, 0o700);
+    assertPrivateUpdateTempRoot(extractedRoot);
+    const candidate = proveExtractedDeliveryCandidate(extractedRoot);
+    if (candidate.version !== normalizeVersion(manifest.version)) {
+      throw new Error(
+        `candidate version ${candidate.version} differs from selected ${normalizeVersion(manifest.version)}`,
+      );
+    }
+    verifyDownloadedDeliveryEvidence(
+      {
+        descriptorBytes: downloaded.descriptorBytes,
+        bundleBytes: downloaded.bundleBytes,
+        manifestBytes: manifest.manifestBytes,
+        targetVersion: candidate.version,
+        channel: manifest.channel as DeliveryEvidenceChannel,
+        platformId: platform as DeliveryEvidencePlatformId,
+        platformTriple: `${process.platform}-${process.arch}`,
+        releaseTag: `v${normalizeVersion(manifest.version)}`,
+        releaseName: `genie-${normalizeVersion(manifest.version)}-${platform}.tar.gz`,
+        artifactSha256,
+        installedBinarySha256: candidate.binarySha256,
+        canonicalPayloadSha256: candidate.pluginTreeSha256,
+      },
+      dependencies.evidenceVerification,
+    );
+
+    log('Promoting verified release generation...');
+    recoverPendingInstallPromotions({ genieHome: GENIE_HOME });
+    admitted = admitExternalInstallStaging({
+      genieHome: GENIE_HOME,
+      externalStagingRoot: extractedRoot,
+      expectedVersion: manifest.version,
+    });
     verifyAdmittedInstallStagingPayload(admitted);
     const promotion = promoteStagedInstall({
       genieHome: GENIE_HOME,
@@ -2990,6 +2979,8 @@ async function runDelivery(
     promotionComplete = true;
     diagnosticsCtx.previousBackup = promotion.priorBinaryPath ?? null;
     success(`Genie release generation updated → v${manifest.version}`);
+    const { transactionId } = promotion;
+    for (const warning of prunePriorBinaryBackups({ genieHome: GENIE_HOME, transactionId })) log(warning);
 
     // Post-swap divergence guard: ~/.genie/bin/genie now holds the new
     // binary, but if $PATH resolves `genie` to a different file (a pre-G5
@@ -3068,6 +3059,9 @@ async function runDelivery(
   } finally {
     // The command boundary owns the lifecycle lease. This scope only closes
     // admitted staging; the caller releases the lease.
+    // A delivery that failed before the new version went live needs nothing from the private temp
+    // folder: recovery works from GENIE_HOME alone. Past that point a failure keeps it.
+    if (!promotionComplete) discardFailedDeliveryRoot(externalRoot);
     if (admitted !== null) {
       try {
         if (promotionComplete) removeInstallStagingDirectory(admitted);
@@ -3097,7 +3091,7 @@ interface PendingAuxiliaryFingerprint {
 export interface PendingDeliveryRecord {
   schemaVersion: 2 | 3 | 4;
   version: string;
-  /** Version of the live binary whose same-version backups recovery may prune. */
+  /** Version of the live binary when the record was written. Only validated. */
   previousVersion: string | null;
   extractDir: string;
   tarballPath: string;

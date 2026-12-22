@@ -22,8 +22,8 @@ A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — ge
 ### Update, rollback, and uninstall
 
 Run `genie doctor` after installation or update before resuming lifecycle mutations.
-`genie update --rollback` checks the retained rollback state and prints signed-version reinstall guidance when a safe
-in-place rollback is unavailable; follow that guidance, then run `genie doctor`. A failed update or rollback leaves the
+`genie update --rollback` rolls nothing back: it refuses and tells you to reinstall an explicit signed version; follow
+that guidance, then run `genie doctor`. A failed update or rollback leaves the
 prior configuration unchanged. `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
 It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
 It deletes the rest of `~/.genie`, including `config.json`, the metrics ledger (`metrics/events.jsonl`) and the task
