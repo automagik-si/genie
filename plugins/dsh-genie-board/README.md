@@ -185,9 +185,9 @@ structure at zero release cost, while a rename would have to move
 Requires Bun (checkout builds), a Host-installed Genie CLI, and DSH
 **0.1.2-rc.1 up to, not including, 0.3.0** — top-level `engines.dsh` in
 `package.json` (where DSH's manifest contract puts it) reads
-`>=0.1.2-rc.1 <0.3.0-0`. The ceiling is the next minor that has not been
-exercised yet. The floor was exercised with the Host installed at the time and
-has not been re-verified since.
+`>=0.1.2-rc.1 <0.3.0-0`. The ceiling is the first minor it does not run on. The
+floor was exercised with the Host installed at the time and has not been
+re-verified since.
 
 Verified Host: `@deepseek-ai/dsh@0.2.2-rc.2` (npm dist-tag `next`), on
 2026-11-12, both halves. The smoke under *Validation* passed against it, pinned
@@ -228,7 +228,7 @@ loaders do not enforce `dsh.manifestVersion` or `engines.dsh`", README.md:96);
 the code above is what runs. Under that include-prerelease rule `<0.3.0` would
 admit every 0.3.0 prerelease, so the ceiling is spelled `<0.3.0-0`. Each Genie
 DSH plugin moves its ceiling on its own (`plugins/dsh-engines.test.ts`). This one
-stays below 0.3: 0.3.0-rc.4 removed `connection.requestRejection`, which the
+stays below 0.3: 0.3.0-rc.4 no longer has `connection.requestRejection`, which the
 routes call to authenticate a request.
 
 **Node floor: 22.12.** A git install has no `dist/` (it is not committed), so the

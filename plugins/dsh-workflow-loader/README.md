@@ -125,8 +125,8 @@ it `pending (waiting for service: workflowEngine)`. A throwaway fixture row in
 the same profile also called `workflow_run` on the real engine, with a stand-in
 calling session and a workflow that starts no agent: the script ran, and its
 return value and journal path came back. No model was called, so `agent()` was
-not exercised on 0.3. The `ToolDefinition` declaration is the same in 0.2.2-rc.2
-and 0.3.0-rc.4, and the workflow engine's declarations only gained error codes.
+not exercised on 0.3. Between 0.2.2-rc.2 and 0.3.0-rc.4 `ToolDefinition` only
+gained optional members, and the workflow engine's declarations error codes.
 The smoke passed against `0.2.2-rc.2` again the same day, and earlier against
 `0.2.0-rc.1` and `0.1.7-rc.2` (2026-09-28).
 
