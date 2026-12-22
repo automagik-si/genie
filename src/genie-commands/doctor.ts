@@ -210,7 +210,7 @@ function checkGenieBinary(): CheckResult[] {
       name: 'genie on PATH',
       status: 'warn',
       detail: 'not found on PATH',
-      suggestion: 'Run `genie setup` (or add the install dir to PATH) to invoke genie without an explicit path.',
+      suggestion: 'Open a new shell, or run: export PATH="$HOME/.local/bin:$PATH" && hash -r',
     });
   }
   return results;

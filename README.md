@@ -149,10 +149,10 @@ Every release is cosign-signed with SLSA provenance, and `genie update` verifies
 
 ## Commands
 
-Genie has 18 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.dev/genie/cli-reference) has the full `--help` output.
+Genie has 17 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.dev/genie/cli-reference) has the full `--help` output.
 
 <details>
-<summary>All 18 commands</summary>
+<summary>All 17 commands</summary>
 
 | Command | What it does |
 |---------|-------------|
@@ -167,7 +167,6 @@ Genie has 18 CLI commands. Nothing runs in the background: every command does it
 | `genie install` | Finish a verified install and deliver the skills under the consent scope you chose |
 | `genie metrics` | Opt-in lifecycle capture, off until `metrics enable`: a machine-local ledger of card events with the runtime session they ran in; `metrics export` reports time per lifecycle transition and each task's tokens and USD from the usage meter (`usagemeter`, through `genie-rs usage`; `–` when the meter cannot answer, never 0) and, with `--phoenix`, sends the intervals to a Phoenix you name; `metrics prices update` still stores an optional LiteLLM price table, which nothing prices with since the meter cutover |
 | `genie mikro` | Run and grow mikro microagents in any repository; `mikro call <agent>` returns validated JSON with every citation checked |
-| `genie orca` | Retired: a stub for one more release that prints a notice and writes nothing |
 | `genie setup` | Configure Genie |
 | `genie shortcuts` | Manage tmux keyboard shortcuts |
 | `genie task` | Inspect and drive task state |

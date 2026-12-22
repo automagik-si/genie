@@ -16,10 +16,8 @@ From inside a trusted initialized repo, run `genie init` to scaffold state and r
 ## Lifecycle authority
 
 Genie has one lifecycle authority: its own per-repository board — `.genie/genie.db`, reconciled with the tracked
-`.genie/roadmap.json`. Orca mode is retired. For one release `genie setup --orchestration-mode` stays as a hidden
-stub: `standalone` prints a notice and exits 0, `orca` prints a retirement notice and exits 2, and neither writes
-configuration. A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — genie ignores it and drops
-it on the next config write.
+`.genie/roadmap.json`. Orca mode is retired, and `genie setup --orchestration-mode` is gone with it.
+A leftover `orchestration.mode` key in `~/.genie/config.json` is harmless — genie ignores it and drops it on the next config write.
 
 ### Update, rollback, and uninstall
 
@@ -83,10 +81,10 @@ verb to answer at all.
 
 ### Orca integration retired
 
-The Orca plugin, its adapter and the one-way card mirror are gone. For one release `genie orca` stays visible as a
-stub: any `genie orca …` call, `genie orca mirror` included, prints a retirement notice, writes nothing and exits 2.
-Release tarballs keep an empty `plugins/genie/` directory only so earlier binaries can still update; nothing reads
-it. An Orca install of the plugin keeps running the commit Orca pinned, so uninstall it from Orca yourself.
+The Orca plugin, its adapter, the one-way card mirror and the `genie orca` command are gone. A script that still calls
+`genie orca …` or `genie setup --orchestration-mode` gets an unknown command or unknown option error and exit 1; remove
+the call. Release tarballs keep an empty `plugins/genie/` directory only so earlier binaries can still update; nothing
+reads it. An Orca install of the plugin keeps running the commit Orca pinned, so uninstall it from Orca yourself.
 
 ### Standalone Mikro source runtime
 

@@ -4,17 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireLifecycleLease, lifecycleLockPath } from '../lib/lifecycle-lease.js';
-import {
-  ORCHESTRATION_MODE_ORCA_NOTICE,
-  ORCHESTRATION_MODE_STANDALONE_NOTICE,
-  SETUP_NON_INTERACTIVE_MESSAGE,
-  setupCommand,
-} from './setup.js';
+import { SETUP_NON_INTERACTIVE_MESSAGE, SETUP_RETIRED_SECTION_NOTICE, setupCommand } from './setup.js';
 
 /**
  * `setup --codex` and the whole Codex activation path left with the Codex
  * plugin subsystem. What remains under test here is the surviving surface:
- * the retired `--orchestration-mode` stub, the read-only `--show`, and the
+ * the read-only `--show` and the
  * lifecycle-lease contract every setup mutation still runs under.
  */
 describe('genie setup', () => {
@@ -74,55 +69,12 @@ describe('genie setup', () => {
     return { stdout: result.stdout.toString(), stderr: result.stderr.toString(), exitCode: result.exitCode ?? -1 };
   }
 
-  test('the CLI surface no longer offers --codex, and hides the retired --orchestration-mode', () => {
+  test('the CLI surface no longer offers --codex or --orchestration-mode', () => {
     const help = cli('setup', '--help');
     const text = `${help.stdout}${help.stderr}`;
     expect(help.exitCode).toBe(0);
     expect(text).not.toContain('--codex');
     expect(text).not.toContain('--orchestration-mode');
-  });
-
-  // Orca mode is retired. The flag survives one release so a host script gets a
-  // named notice instead of `unknown option`; neither answer writes config.json.
-  describe('retired --orchestration-mode stub', () => {
-    const configPath = (): string => join(process.env.GENIE_HOME as string, 'config.json');
-
-    test('`standalone` prints the notice on stderr and exits 0 without touching config', () => {
-      mkdirSync(process.env.GENIE_HOME as string, { recursive: true });
-      const stale = '{"orchestration":{"mode":"orca"}}';
-      writeFileSync(configPath(), stale);
-      const result = cli('setup', '--orchestration-mode', 'standalone');
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toBe(`${ORCHESTRATION_MODE_STANDALONE_NOTICE}\n`);
-      expect(result.stderr).toContain('orchestration.mode');
-      expect(readFileSync(configPath(), 'utf8')).toBe(stale);
-    });
-
-    test('`orca` prints the retirement notice on stderr and exits 2 without writing config', () => {
-      const result = cli('setup', '--orchestration-mode', 'orca');
-      expect(result.exitCode).toBe(2);
-      expect(result.stdout).toBe('');
-      expect(result.stderr).toBe(`${ORCHESTRATION_MODE_ORCA_NOTICE}\n`);
-      expect(result.stderr).toContain('Orca mode is retired');
-      expect(result.stderr).toContain('orchestration.mode');
-      expect(existsSync(configPath())).toBe(false);
-    });
-
-    test('a value outside the two retired choices is refused by the parser', () => {
-      const result = cli('setup', '--orchestration-mode', 'bogus');
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain('bogus');
-    });
-
-    test('called directly, anything but `standalone` exits 2 and returns before the wizard', async () => {
-      const cap = capture();
-      await setupCommand({ orchestrationMode: 'bogus' as never });
-      const { out, err, exitCode } = cap.restore();
-      expect(exitCode).toBe(2);
-      expect(err).toBe(`${ORCHESTRATION_MODE_ORCA_NOTICE}\n`);
-      expect(out).not.toContain('Debug Options');
-    });
   });
 
   test('--show is read-only and prints the resolved configuration', async () => {
@@ -193,7 +145,7 @@ describe('genie setup — non-interactive contract', () => {
     return { code: res.exitCode, stdout: res.stdout.toString(), stderr: res.stderr.toString() };
   }
 
-  for (const section of [[], ['--shortcuts'], ['--terminal'], ['--session']]) {
+  for (const section of [[], ['--shortcuts']]) {
     test(`\`setup ${section.join(' ') || '(wizard)'}\` exits 2 instead of hanging on a prompt`, () => {
       const res = runSetup(section);
       expect(res.code).toBe(2);
@@ -211,5 +163,112 @@ describe('genie setup — non-interactive contract', () => {
 
   test('--show is read-only and never gated', () => {
     expect(runSetup(['--show']).code).toBe(0);
+  });
+});
+
+/**
+ * The wizard used to ask for session, terminal, debug and prompt settings that
+ * no code reads. Only the shortcuts step is left. The schema keys stay, so an
+ * old config.json keeps its values.
+ */
+describe('genie setup — settings nothing reads are no longer asked for', () => {
+  const CLI_PATH = join(import.meta.dir, '..', 'genie.ts');
+  const OLD_CONFIG = `${JSON.stringify({
+    session: { name: 'kept-session', defaultWindow: 'kept-window', autoCreate: false },
+    terminal: { execTimeout: 1234, readLines: 56, worktreeBase: 'kept-base' },
+    logging: { tmuxDebug: true, verbose: true },
+    promptMode: 'system',
+  })}\n`;
+  const DEAD_PROMPTS = /Session|Terminal|Exec timeout|Read lines|Worktree|Debug|verbose|Prompt [Mm]ode/;
+  let home: string;
+
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'genie-setup-sections-'));
+  });
+
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  const configPath = (): string => join(home, '.genie', 'config.json');
+
+  function writeOldConfig(): void {
+    mkdirSync(join(home, '.genie'), { recursive: true });
+    writeFileSync(configPath(), OLD_CONFIG);
+  }
+
+  function spawn(args: string[]): { code: number | null; stdout: string; stderr: string } {
+    const res = Bun.spawnSync([process.execPath, ...args], {
+      cwd: home,
+      stdin: 'ignore',
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 15_000,
+      env: { ...process.env, HOME: home, GENIE_HOME: join(home, '.genie'), NO_COLOR: '1' },
+    });
+    return { code: res.exitCode, stdout: res.stdout.toString(), stderr: res.stderr.toString() };
+  }
+
+  const genie = (...args: string[]) => spawn([CLI_PATH, ...args]);
+
+  for (const flags of [['--session'], ['--terminal'], ['--session', '--terminal'], ['--terminal', '--quick']]) {
+    test(`\`setup ${flags.join(' ')}\` prints one notice, exits 0 and writes nothing`, () => {
+      writeOldConfig();
+      const res = genie('--no-interactive', 'setup', ...flags);
+      expect(res).toEqual({ code: 0, stdout: '', stderr: `${SETUP_RETIRED_SECTION_NOTICE}\n` });
+      expect(SETUP_RETIRED_SECTION_NOTICE).not.toContain('\n');
+      expect(readFileSync(configPath(), 'utf8')).toBe(OLD_CONFIG);
+    });
+  }
+
+  test('a retired flag does not swallow `--shortcuts`', () => {
+    const res = genie('--no-interactive', 'setup', '--terminal', '--shortcuts');
+    expect(res.code).toBe(2);
+    expect(res.stderr).toBe(`${SETUP_RETIRED_SECTION_NOTICE}\n${SETUP_NON_INTERACTIVE_MESSAGE}\n`);
+  });
+
+  test('--quick asks and reports nothing about unread settings, and keeps their values', () => {
+    writeOldConfig();
+    const res = genie('--no-interactive', 'setup', '--quick');
+    expect(res.code).toBe(0);
+    expect(res.stdout).not.toMatch(DEAD_PROMPTS);
+    expect(res.stdout).toContain('Keyboard Shortcuts');
+    const saved = JSON.parse(readFileSync(configPath(), 'utf8'));
+    expect(saved).toMatchObject(JSON.parse(OLD_CONFIG));
+    expect(saved.setupComplete).toBe(true);
+    expect(genie('config', 'get', 'session.name').stdout).toContain('kept-session');
+  });
+
+  test('the interactive wizard asks nothing once the shortcuts are installed', () => {
+    writeFileSync(join(home, '.tmux.conf'), '# generated by genie-cli\n');
+    const runner = join(home, 'wizard.ts');
+    writeFileSync(
+      runner,
+      [
+        `import { setupCommand } from ${JSON.stringify(join(import.meta.dir, 'setup.ts'))};`,
+        'await setupCommand({}, { canPrompt: () => true });',
+      ].join('\n'),
+    );
+    const res = spawn([runner]);
+    expect(res.stdout).not.toMatch(DEAD_PROMPTS);
+    expect(res.stdout).toContain('Configuration saved!');
+    expect(res.code).toBe(0);
+  });
+
+  test('Next Steps names no session, because nothing in genie creates one', () => {
+    const res = genie('setup', '--quick');
+    const next = res.stdout.slice(res.stdout.indexOf('Next Steps:'));
+    expect(next).toContain('genie doctor');
+    expect(next).not.toMatch(/tmux attach|Start a session/);
+  });
+
+  test('--reset still restores the defaults', () => {
+    writeOldConfig();
+    expect(genie('setup', '--reset').code).toBe(0);
+    expect(JSON.parse(readFileSync(configPath(), 'utf8')).session.name).toBe('genie');
+  });
+
+  test('--help marks the two flags as configuring nothing', () => {
+    const res = genie('setup', '--help');
+    expect(res.code).toBe(0);
+    expect(res.stdout).not.toMatch(/session settings|terminal defaults/);
   });
 });
