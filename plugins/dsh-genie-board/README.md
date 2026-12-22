@@ -240,6 +240,32 @@ It fails, never skips, when that Node cannot be resolved: point
 (checked against a pinned sha256). Bun is needed only
 for the checkout build below, which runs the same file.
 
+### Install from git
+
+A git install builds the plugin on your machine, so pnpm, which `dsh plugin` runs, has to be
+allowed to run that build:
+
+```sh
+dsh plugin --profile web add 'git+https://github.com/automagik-si/genie.git#<commit>&path:/plugins/dsh-genie-board'
+```
+
+The first try fails with `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED` and prints the key to add under
+`allowBuilds` in the profile's `pnpm-workspace.yaml` (`<DSH_HOME>/profiles/web/`). The key
+is the package name plus the source pnpm resolved, and the name alone is not enough (pnpm 12.18),
+so copy it as printed and run the command again. From GitHub it has this shape:
+
+```yaml
+allowBuilds:
+  '@automagik/genie-dsh-board@https://codeload.github.com/automagik-si/genie/tar.gz/<commit>#path:/plugins/dsh-genie-board': true
+```
+
+The build is `node build.mjs`, under Node 22.12 or later, and fetches `esbuild` and `zod` from the
+registry. Bun does not have to be installed. The repository has a `bun.lock`, so pnpm 12.18
+installs the build's dependencies with a Bun it downloads itself when there is none, which needs
+the network; pnpm 10.34 used npm.
+
+### Install from a checkout
+
 ```sh
 bun run build:plugin
 dsh plugin --profile web add link:/absolute/path/to/genie/plugins/dsh-genie-board
