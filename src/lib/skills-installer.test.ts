@@ -8,7 +8,6 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -1830,7 +1829,8 @@ describe('retiring removed skills during an upgrade', () => {
 
     /** An entry no copy can carry, so the copy fails part-way through the tree. */
     function plantFifo(dir: string): void {
-      execFileSync('mkfifo', [join(dir, 'zz-pipe')]);
+      const fifo = Bun.spawnSync(['mkfifo', join(dir, 'zz-pipe')]);
+      if (fifo.exitCode !== 0) throw new Error(`mkfifo failed: ${fifo.stderr}`);
     }
 
     /** A cross-filesystem rename of `blocked`, after `before` has had its way with both ends. */
