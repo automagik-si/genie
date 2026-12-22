@@ -214,6 +214,24 @@ One-liner for operators without the repo cloned (checks the two published copies
 
 ---
 
+## What `genie upgrade` accepts from the next major
+
+`genie update` does not cross a major version. `genie upgrade` does, and a Genie 7 release must meet all of this for it:
+
+- **Address.** Its stable manifest is `.well-known/genie-7/latest.json` on `main`, with the same schema as the `v2`
+  manifests. There is no dev address.
+- **Version.** Major 7, in the `MAJOR.YYMMDD.N` form.
+- **Branch label.** The signed `sourceBranch` of the stable delivery evidence is `v7` or `main`. `v7` is accepted only
+  while `genie upgrade` delivers a 7.x stable; `genie update`, `install.sh` and the local verification path refuse it.
+- **Signer.** Unchanged: `release-publish.yml@refs/heads/main`, the same OIDC issuer and repository ids. A workflow
+  running from the `v7` branch is refused.
+- **Tarball.** The same top-level members as a v6 tarball, including the `plugins/genie/` directory.
+- **Convergence.** The new binary accepts `update --post-delivery-converge`.
+
+Everything else is checked as for any release.
+
+---
+
 ## Hardening Recommendations for Consumers
 
 - Install only through the repository installer and authoritative stable manifest; npm distribution is retired.

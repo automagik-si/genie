@@ -25,6 +25,7 @@ import {
   verifyDownloadedDeliveryEvidence,
 } from './delivery-evidence-verify.js';
 import {
+  type TestDeliveryEvidenceOptions,
   buildTestDeliveryEvidencePack,
   mintTestDeliveryEvidence,
   testCertificateExtension,
@@ -575,5 +576,51 @@ describe('signer policy — real certificates published before the rename', () =
     expect(() => verifyDeliveryEvidenceArtifact({ ...input, descriptorBytes: descriptor })).toThrow(
       'tarball_base mismatch',
     );
+  });
+});
+
+/** The one widening `genie upgrade` asks for: a `v7` source branch on a 7.x stable. */
+describe('the major-upgrade source branch', () => {
+  const v7 = { version: '7.261222.1', channel: 'stable' as const, sourceBranch: 'v7' };
+
+  function verifyBoth(options: TestDeliveryEvidenceOptions, majorUpgrade?: boolean): void {
+    const pack = buildTestDeliveryEvidencePack(options);
+    const input = { ...pack.input, majorUpgrade };
+    verifyDeliveryEvidenceArtifact(input, pack.dependencies);
+    verifyDownloadedDeliveryEvidence(input, pack.dependencies);
+  }
+
+  test('a v7-labelled 7.x stable verifies when an upgrade asks for it', () => {
+    expect(() => verifyBoth({ descriptor: v7 }, true)).not.toThrow();
+  });
+
+  test('a main-labelled 7.x stable verifies during an upgrade too', () => {
+    expect(() => verifyBoth({ descriptor: { ...v7, sourceBranch: 'main' } }, true)).not.toThrow();
+  });
+
+  test.each([
+    ['nothing asks for it', v7, undefined],
+    ['the caller says it is not an upgrade', v7, false],
+    ['the channel is dev', { ...v7, channel: 'dev' as const }, true],
+    ['the version is 6.x', { ...v7, version: '6.261222.1' }, true],
+    ['the version is 8.x', { ...v7, version: '8.270101.1' }, true],
+    ['the branch is another major', { ...v7, sourceBranch: 'v8' }, true],
+    ['the branch is a ref', { ...v7, sourceBranch: 'refs/heads/v7' }, true],
+  ])('is refused when %s', (_name, descriptor, majorUpgrade) => {
+    const pack = buildTestDeliveryEvidencePack({ descriptor });
+    const input = { ...pack.input, majorUpgrade };
+    const refusal = 'delivery evidence sourceBranch is invalid';
+    expect(() => verifyDeliveryEvidenceArtifact(input, pack.dependencies)).toThrow(refusal);
+    expect(() => verifyDownloadedDeliveryEvidence(input, pack.dependencies)).toThrow(refusal);
+  });
+
+  test('an upgrade still refuses a release signed by the v7 branch workflow', () => {
+    const signer = testDeliveryEvidenceSigner(DELIVERY_EVIDENCE_REPOSITORY, {
+      subjectAlternativeName: deliveryEvidenceWorkflowIdentity(DELIVERY_EVIDENCE_REPOSITORY).replace(
+        'refs/heads/main',
+        'refs/heads/v7',
+      ),
+    });
+    expect(() => verifyBoth({ descriptor: v7, signer }, true)).toThrow('certificate identity');
   });
 });

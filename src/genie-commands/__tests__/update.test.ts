@@ -346,9 +346,12 @@ describe('decideDowngrade', () => {
   });
 
   test('malformed installed and manifest versions are explicit tagged outcomes', () => {
-    expect(
-      decideDowngrade({ installedVersion: 'broken', latestVersion: '5.260710.1', explicitChannel: false }),
-    ).toEqual({ kind: 'invalid-version', field: 'installed', value: 'broken' });
+    const sameMajor = { ownVersion: '5.260710.1', explicitChannel: false };
+    expect(decideDowngrade({ ...sameMajor, installedVersion: 'broken', latestVersion: '5.260710.1' })).toEqual({
+      kind: 'invalid-version',
+      field: 'installed',
+      value: 'broken',
+    });
     expect(
       decideDowngrade({ installedVersion: '5.260710.1', latestVersion: 'broken', explicitChannel: false }),
     ).toEqual({ kind: 'invalid-version', field: 'latest', value: 'broken' });
@@ -1581,6 +1584,17 @@ describe('downloadAndVerifyTarball (G5)', () => {
     expect(calls[1].timeoutMs).toBe(60_000);
     // gh verified too, so there is nothing to explain in the transcript.
     expect(notices).toEqual([]);
+  });
+
+  test('a v7-labelled 7.x stable passes the download gate only during an upgrade', async () => {
+    const fixture = buildReleaseFixture({ version: '7.261222.1' });
+    fixture.descriptor.sourceBranch = 'v7';
+    const { runner } = stubGh(tmp, fixture, { success: true, output: '' });
+    const download = (majorUpgrade?: boolean) =>
+      downloadAndVerifyTarball(fixture.manifest, HOST_PLATFORM_ID, tmp, { ...opts(runner), majorUpgrade });
+
+    await expect(download()).rejects.toThrow('delivery evidence sourceBranch is invalid');
+    await expect(download(true)).resolves.toBe(join(tmp, fixture.tarballName));
   });
 
   test('throws when gh release download fails', async () => {

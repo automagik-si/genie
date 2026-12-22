@@ -45,6 +45,7 @@ const WORKSPACE_EXEMPT = new Set([
   'setup',
   'doctor',
   'update',
+  'upgrade',
   'install', // post-install finisher — invoked by install.sh from arbitrary cwd, before any workspace exists
   'uninstall',
   'shortcuts',

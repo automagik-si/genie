@@ -30,6 +30,16 @@ prior configuration unchanged. `genie uninstall` removes only ownership-proven G
 Modified or unproven files are preserved, and local Genie history is never deleted. Review the command's
 backup/recovery output before removing any retained files manually.
 
+### Moving to the next major (`genie upgrade`)
+
+`genie update` keeps a host on its own major version. If the channel it reads names a newer major, it says so, installs
+nothing and exits 0; no flag or environment variable changes that.
+
+`genie upgrade` is the one way to Genie 7. It takes the current Genie 7 stable release, whatever your update channel is,
+and verifies and installs it the way `genie update` does. There is no supported way back to v6, so it asks first and the
+default is no. Without a terminal it refuses unless you pass `-y`/`--yes`; `GENIE_UPDATE_YES` does not count. Before
+Genie 7 is released it says so and changes nothing.
+
 ### An update interrupted before a reboot
 
 If an update or install is interrupted (power loss, a killed process) and the machine then restarts, releases without
