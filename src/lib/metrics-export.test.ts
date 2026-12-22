@@ -1,17 +1,9 @@
 import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { copyFileBytes } from './byte-copy.js';
 import type { CaptureLine, RuntimeSession } from './metrics-capture.js';
 import {
   type Interval,
@@ -344,7 +336,7 @@ describe('ledger → verified intervals', () => {
       const repoDb = seedDb(events);
       const scratch = join(root, 'genie-task-AbCd', 'race.db');
       mkdirSync(join(scratch, '..'), { recursive: true });
-      copyFileSync(repoDb, scratch);
+      copyFileBytes(repoDb, scratch, { exclusive: true });
       return scratch;
     }
 

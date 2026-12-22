@@ -10,7 +10,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import {
   chmodSync,
-  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -26,7 +25,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
-import { copyTreeBytes } from './byte-copy.js';
+import { copyFileBytes, copyTreeBytes } from './byte-copy.js';
 import type { CommandRunner } from './runtime-integrations.js';
 import { SKILLS_CLI_AGENTS, agentSkillsHome } from './skills-agents.js';
 import {
@@ -69,6 +68,21 @@ function fixtureSkillsTree(names: string[]): string {
   return skillsRoot;
 }
 
+/**
+ * `cpSync(source, destination, { recursive: true })` for these fixture trees (files and directories
+ * only), by bytes: it merges into what is there, overwrites files and creates missing parents. Never a
+ * clone, which on a copy-on-write filesystem can stall on just-written blocks (#3334).
+ */
+function copyFixtureTree(source: string, destination: string): void {
+  mkdirSync(destination, { recursive: true });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name);
+    const to = join(destination, entry.name);
+    if (entry.isDirectory()) copyFixtureTree(from, to);
+    else copyFileBytes(from, to, { exclusive: false });
+  }
+}
+
 function okRunner(record: { argv: string[][] }): CommandRunner {
   return (command, args) => {
     record.argv.push([command, ...args]);
@@ -83,7 +97,7 @@ function okRunner(record: { argv: string[][] }): CommandRunner {
  * test that wants a SUCCESSFUL install has to deliver something.
  *
  * `replace` replaces each skill dir WHOLESALE the way the real `--copy` does
- * (`rm -rf` the target, then copy); the default merging `cpSync` leaves extra
+ * (`rm -rf` the target, then copy); the default merging copy leaves extra
  * files in place and so hides any loss of them.
  */
 function deliveringOkRunner(
@@ -99,12 +113,12 @@ function deliveringOkRunner(
     // more than the four-row known table: `extraHomes` is how a test says so.
     for (const dir of targets) {
       if (!replace) {
-        cpSync(source, dir, { recursive: true });
+        copyFixtureTree(source, dir);
         continue;
       }
       for (const skill of readdirSync(source)) {
         rmSync(join(dir, skill), { recursive: true, force: true });
-        cpSync(join(source, skill), join(dir, skill), { recursive: true });
+        copyFixtureTree(join(source, skill), join(dir, skill));
       }
     }
     return inner(command, args, options);
@@ -452,7 +466,7 @@ describe('runSkillsInstall', () => {
       which: alwaysFound,
       spawn: () => {
         // Half-done work: the delivered tree lands, then the CLI dies.
-        cpSync(source, claudeSkills, { recursive: true });
+        copyFixtureTree(source, claudeSkills);
         return { exitCode: 7, stdout: '', stderr: 'ENOTFOUND registry.npmjs.org\n' };
       },
     });
@@ -484,7 +498,7 @@ describe('runSkillsInstall', () => {
     mkdirSync(join(claudeSkills, 'wish'), { recursive: true });
     writeFileSync(join(claudeSkills, 'wish', 'SKILL.md'), '# a foreign wish skill\n', 'utf8');
     // Genie's own `work`, edited locally: the one dir this install replaces.
-    cpSync(join(source, 'work'), join(claudeSkills, 'work'), { recursive: true });
+    copyFixtureTree(join(source, 'work'), join(claudeSkills, 'work'));
     writeFileSync(join(claudeSkills, 'work', 'notes.md'), 'notes\n', 'utf8');
     // Not an agent home: a stray `skills/` tree the scan used to sweep in.
     const stray = join(home, 'workspace', 'skills', 'wish');
@@ -910,7 +924,7 @@ describe('runSkillsInstall', () => {
     const source = fixtureSkillsTree(['wish', 'work']);
     const unknown = join(home, 'workspace', 'tool', 'skills');
     mkdirSync(unknown, { recursive: true });
-    cpSync(join(source, 'work'), join(unknown, 'work'), { recursive: true });
+    copyFixtureTree(join(source, 'work'), join(unknown, 'work'));
     mkdirSync(join(unknown, 'wish'), { recursive: true });
     writeFileSync(join(unknown, 'wish', 'SKILL.md'), '# a foreign wish\n', 'utf8');
 
@@ -975,7 +989,7 @@ describe('runSkillsInstall', () => {
       spawn: (command, args, options) => {
         // The CLI replaces `wish` there — and only `wish`, so the probe skill
         // `review` stays untouched and stale.
-        cpSync(join(source, 'wish'), join(unknown, 'wish'), { recursive: true });
+        copyFixtureTree(join(source, 'wish'), join(unknown, 'wish'));
         return deliveringOkRunner({ argv: [] })(command, args, options);
       },
     });
@@ -1056,7 +1070,7 @@ describe('runSkillsInstall', () => {
     // edited `work` is.
     mkdirSync(join(claudeSkills, 'wish'), { recursive: true });
     writeFileSync(join(claudeSkills, 'wish', 'SKILL.md'), "# the user's OWN wish skill\n", 'utf8');
-    cpSync(join(source, 'work'), join(claudeSkills, 'work'), { recursive: true });
+    copyFixtureTree(join(source, 'work'), join(claudeSkills, 'work'));
     writeFileSync(join(claudeSkills, 'work', 'notes.md'), 'notes\n', 'utf8');
 
     const outcome = runSkillsInstall({
@@ -1238,7 +1252,7 @@ describe('retiring removed skills during an upgrade', () => {
       dirs,
       record,
       spawn: () => {
-        for (const dir of dirs) cpSync(source, dir, { recursive: true });
+        for (const dir of dirs) copyFixtureTree(source, dir);
         return { exitCode: 0, stdout: '', stderr: '' };
       },
     };
@@ -1669,7 +1683,7 @@ describe('retiring removed skills during an upgrade', () => {
       which: alwaysFound,
       log: (line) => lines.push(line),
       spawn: () => {
-        for (const dir of dirs.slice(0, 2)) cpSync(source, dir, { recursive: true });
+        for (const dir of dirs.slice(0, 2)) copyFixtureTree(source, dir);
         return { exitCode: 0, stdout: '', stderr: '' };
       },
     });
@@ -1703,7 +1717,7 @@ describe('retiring removed skills during an upgrade', () => {
       spawn: () => {
         // `skills.sh --all` recreating the home: everything under it is gone.
         rmSync(join(home, '.agents'), { recursive: true, force: true });
-        for (const dir of dirs) cpSync(source, dir, { recursive: true });
+        for (const dir of dirs) copyFixtureTree(source, dir);
         return { exitCode: 0, stdout: '', stderr: '' };
       },
     });
@@ -1770,7 +1784,7 @@ describe('retiring removed skills during an upgrade', () => {
     // `trace` is delivered again: it is no longer a retirement at all.
     const source = fixtureSkillsTree(['review', 'trace']);
     const redeliver: CommandRunner = () => {
-      for (const dir of dirs) cpSync(source, dir, { recursive: true });
+      for (const dir of dirs) copyFixtureTree(source, dir);
       return { exitCode: 0, stdout: '', stderr: '' };
     };
     const outcome = runSkillsInstall({
@@ -2585,7 +2599,7 @@ describe('runSkillsChannelConvergence', () => {
     const claudeSkills = join(home, '.claude', 'skills');
     mkdirSync(join(claudeSkills, 'wish'), { recursive: true });
     writeFileSync(join(claudeSkills, 'wish', 'SKILL.md'), '# a foreign wish skill\n', 'utf8');
-    cpSync(join(source, 'work'), join(claudeSkills, 'work'), { recursive: true });
+    copyFixtureTree(join(source, 'work'), join(claudeSkills, 'work'));
     writeFileSync(join(claudeSkills, 'work', 'notes.md'), 'notes\n', 'utf8');
     const deliver = argvCopyRunner();
 
@@ -2965,7 +2979,7 @@ describe('agent selection never creates a product home', () => {
         if (spec === undefined) throw new Error(`unknown agent: ${agent}`);
         const target = agentSkillsHome(home, spec);
         mkdirSync(target, { recursive: true });
-        cpSync(source, target, { recursive: true });
+        copyFixtureTree(source, target);
       }
       return { exitCode: 0, stdout: '', stderr: '' };
     };
@@ -3330,7 +3344,7 @@ describe('r3 rehearsal defects', () => {
         if (spec === undefined) throw new Error(`unknown agent: ${agent}`);
         const target = agentSkillsHome(home, spec);
         mkdirSync(target, { recursive: true });
-        cpSync(source, target, { recursive: true });
+        copyFixtureTree(source, target);
       }
       return { exitCode: 0, stdout: '', stderr: '' };
     };
@@ -3799,7 +3813,7 @@ describe('pre-record genie leftovers (issue #2927)', () => {
   function spawnDelivering(source: string): CommandRunner {
     return () => {
       for (const dir of [join(home, '.claude', 'skills'), join(home, '.agents', 'skills')]) {
-        cpSync(source, dir, { recursive: true });
+        copyFixtureTree(source, dir);
       }
       return { exitCode: 0, stdout: '', stderr: '' };
     };
