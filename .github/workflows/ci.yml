@@ -367,6 +367,54 @@ jobs:
           node --version
           bun run test:node-floor
 
+  # plugins/genie-dsh runs on Node against a DeepSeek Harness, and bunfig.toml keeps it out of
+  # `bun test` (#3270). Its own job because it installs a DSH release from the registry: one exact
+  # version inside the plugin's engines.dsh range, with install scripts off. Linux only.
+  genie-dsh:
+    name: genie-dsh tests (DSH 0.3.0-rc.4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "22"
+
+      # The branch-policy test compares the plugin with this checkout's own CLI
+      # (`bun src/genie.ts context`), which needs the root dependencies.
+      - name: Install the CLI's dependencies
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bun install --frozen-lockfile
+
+      # The plugin's one build tool (esbuild, pinned exactly); its bunfig.toml installs no peers.
+      - name: Install the plugin's build tool
+        working-directory: plugins/genie-dsh
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-cache-${{ github.run_id }}-${{ github.run_attempt }}
+        run: bun install
+
+      - name: Committed client bundle is current
+        working-directory: plugins/genie-dsh
+        run: node scripts/build-client.mjs --check
+
+      - name: Install the DSH harness
+        run: npm install --prefix "${RUNNER_TEMP}/dsh" --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.3.0-rc.4
+
+      - name: Test
+        working-directory: plugins/genie-dsh
+        env:
+          DSH_HARNESS: ${{ runner.temp }}/dsh
+        run: npm test
+
   # Umbrella status check. Branch protection is configured to require
   # "Quality Gate (typecheck + lint + test)" as a required status, so the
   # job name MUST stay exactly that string. `if: always()` ensures this
@@ -375,7 +423,7 @@ jobs:
   # branch-protection configs silently accept.
   quality-gate:
     name: Quality Gate (typecheck + lint + test)
-    needs: [unit, unit-darwin, e2e]
+    needs: [unit, unit-darwin, e2e, genie-dsh]
     runs-on: ubuntu-24.04
     if: always()
     timeout-minutes: 2
@@ -386,10 +434,12 @@ jobs:
           UNIT="${{ needs.unit.result }}"
           DARWIN="${{ needs['unit-darwin'].result }}"
           E2E="${{ needs.e2e.result }}"
+          GENIE_DSH="${{ needs['genie-dsh'].result }}"
           echo "unit:        $UNIT"
           echo "unit-darwin: $DARWIN"
           echo "e2e:         $E2E"
-          if [ "$UNIT" = "success" ] && [ "$DARWIN" = "success" ] && [ "$E2E" = "success" ]; then
+          echo "genie-dsh:   $GENIE_DSH"
+          if [ "$UNIT" = "success" ] && [ "$DARWIN" = "success" ] && [ "$E2E" = "success" ] && [ "$GENIE_DSH" = "success" ]; then
             echo "All sub-jobs passed"
             exit 0
           fi
