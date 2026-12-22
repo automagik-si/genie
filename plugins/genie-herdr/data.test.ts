@@ -1567,7 +1567,7 @@ describe('the mod', () => {
     expect(readFileSync(join(import.meta.dir, 'data.js'), 'utf8')).not.toMatch(/^import /m);
   });
 
-  test('mod.json: place none, a 1x1 popup, and the one Tasks footer entry with the badge', () => {
+  test('mod.json: place none, a 1x1 popup, the one Tasks footer entry with the badge, and its palette entry', () => {
     const mod = JSON.parse(readFileSync(join(import.meta.dir, 'mod.json'), 'utf8'));
     expect(mod.place).toBe('none');
     expect(mod.overlay).toMatchObject({ kind: 'popup', width: 1, height: 1 });
@@ -1580,6 +1580,9 @@ describe('the mod', () => {
         args: { name: 'genie-herdr' },
         badge: 'genie.tasks.waiting',
       },
+    ]);
+    expect(mod.palette).toEqual([
+      { title: 'Tasks', command: 'mod.open', args: { name: 'genie-herdr' }, words: 'genie board' },
     ]);
   });
 
