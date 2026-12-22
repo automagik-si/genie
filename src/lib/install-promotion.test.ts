@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
@@ -909,16 +909,15 @@ describe('installer promotion transaction', () => {
     }
   });
 
-  // #3323: the payload copy reads and writes bytes. A copy that fails part-way must end exactly where the
-  // cpSync copy did: the source's error, a partial stage held under its own name and nothing published.
+  // #3323: the payload copy reads and writes bytes. A copy that fails part-way surfaces the source's error
+  // and publishes nothing. #3325: it also removes the partial stage it created.
   test.skipIf(process.getuid?.() === 0)(
-    'a payload copy that fails part-way stays in the held stage, publishes nothing and restores the cwd',
+    'a payload copy that fails part-way leaves no stage, publishes nothing and restores the cwd',
     () => {
       const root = makeRoot();
       const home = join(root, 'home');
       const bin = join(home, 'bin');
       const external = join(root, 'external');
-      const stageName = '.install-staging-66666666-6666-4666-8666-666666666666';
       mkdirSync(bin, { recursive: true, mode: 0o700 });
       mkdirSync(external, { mode: 0o700 });
       writePayload(external, '2.0.0');
@@ -945,15 +944,90 @@ describe('installer promotion transaction', () => {
 
       expect((failure as NodeJS.ErrnoException).code).toBe('EACCES');
       expect(lstatSync('.').ino).toBe(cwdBefore.ino);
-      // The failure path removes the held stage only when it is empty (rmdir), so the members copied
-      // before the failure stay inside it under its own name, outside every published path.
-      expect(readdirSync(bin)).toEqual([stageName]);
-      expect(readdirSync(join(bin, stageName)).sort()).toEqual(
-        ['.agents', '.claude-plugin', 'LICENSE', 'VERSION', 'genie', 'plugins'].sort(),
-      );
-      expect(readdirSync(join(bin, stageName, 'plugins'))).toEqual([]);
+      expect(readdirSync(bin)).toEqual([]);
     },
   );
+
+  // Admits a payload and throws `injected` after the last member lands, once `plant` has run.
+  function failAfterCopy(plant: (stage: string, outside: string) => void) {
+    const root = makeRoot();
+    const home = join(root, 'home');
+    const bin = join(home, 'bin');
+    const external = join(root, 'external');
+    const outside = join(root, 'outside');
+    for (const path of [bin, external, outside]) mkdirSync(path, { recursive: true, mode: 0o700 });
+    writeFileSync(join(outside, 'sentinel'), 'safe\n');
+    writePayload(external, '2.0.0');
+    const name = '.install-staging-88888888-8888-4888-8888-888888888888';
+    const injected = new Error('injected copy failure');
+    const cwdBefore = lstatSync('.');
+    let failure: unknown;
+    try {
+      admitExternalInstallStaging({
+        genieHome: home,
+        externalStagingRoot: external,
+        expectedVersion: '2.0.0',
+        randomId: () => '88888888-8888-4888-8888-888888888888',
+        verifyVersion: () => true,
+        afterPayloadMemberCopied: (member) => {
+          if (member !== INSTALL_PAYLOAD_MEMBERS.at(-1)) return;
+          plant(join(bin, name), outside);
+          throw injected;
+        },
+      });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBe(injected);
+    expect(lstatSync('.').ino).toBe(cwdBefore.ino);
+    return { bin, outside, name, stage: join(bin, name) };
+  }
+
+  test('a failed admission unlinks planted symlinks and leaves their targets untouched', () => {
+    const { bin, outside } = failAfterCopy((stage, target) => {
+      symlinkSync(target, join(stage, 'directory-link'));
+      symlinkSync(join(target, 'sentinel'), join(stage, 'plugins', 'file-link'));
+      mkdirSync(join(stage, 'plugins', 'nested'), { mode: 0o755 });
+      symlinkSync(target, join(stage, 'plugins', 'nested', 'deep-link'));
+      // A copied member keeps its source mode, so a read-only directory must not strand the stage.
+      chmodSync(join(stage, 'skills'), 0o555);
+    });
+    expect(readdirSync(bin)).toEqual([]);
+    expect(readdirSync(outside)).toEqual(['sentinel']);
+    expect(readFileSync(join(outside, 'sentinel'), 'utf8')).toBe('safe\n');
+  });
+
+  test('a failed admission touches neither a foreign directory at the stage name nor the moved stage', () => {
+    const { bin, name, stage } = failAfterCopy((path) => {
+      renameSync(path, `${path}-moved`);
+      mkdirSync(path, { mode: 0o700 });
+      writeFileSync(join(path, 'foreign'), 'foreign\n');
+    });
+    expect(readdirSync(bin).sort()).toEqual([name, `${name}-moved`]);
+    expect(readFileSync(join(stage, 'foreign'), 'utf8')).toBe('foreign\n');
+    expect(readdirSync(`${stage}-moved`).sort()).toEqual([...INSTALL_PAYLOAD_MEMBERS].sort());
+  });
+
+  test.skipIf(process.getuid?.() === 0)('a cleanup that fails keeps the stage and the original error', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    let kept: ReturnType<typeof failAfterCopy>;
+    let warnings: string;
+    try {
+      kept = failAfterCopy((path) => {
+        mkdirSync(join(path, 'sealed'), { mode: 0o755 });
+        writeFileSync(join(path, 'sealed', 'file'), 'sealed\n');
+        chmodSync(join(path, 'sealed'), 0o000);
+      });
+      warnings = warn.mock.calls.join('\n');
+    } finally {
+      warn.mockRestore();
+    }
+    const { bin, name, stage } = kept;
+    expect(warnings).toContain(`left partial install staging at ${stage}`);
+    chmodSync(join(stage, 'sealed'), 0o700);
+    expect(readdirSync(bin)).toEqual([name]);
+    expect(readdirSync(join(stage, 'sealed'))).toEqual(['file']);
+  });
 });
 
 // Bun 1.4 caches process.cwd() lazily and does not see the libc fchdir that binds the payload copy to
