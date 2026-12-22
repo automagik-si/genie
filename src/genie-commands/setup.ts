@@ -25,7 +25,6 @@ export interface SetupOptions {
   session?: boolean;
   reset?: boolean;
   show?: boolean;
-  orchestrationMode?: 'standalone' | 'orca';
 }
 
 export interface SetupDeps {
@@ -45,16 +44,6 @@ export interface SetupDeps {
   resolveExecutable?: (name: string, cwd: string) => string | null;
   cwd?: string;
 }
-
-/**
- * `--orchestration-mode` is a one-release retirement stub: Orca mode is gone and
- * genie always uses its own board. Neither answer touches `config.json`; a stale
- * `orchestration` key there is stripped on read and dropped on the next write.
- */
-const ORCHESTRATION_MODE_STALE_KEY_NOTE =
-  'A leftover `orchestration.mode` key in config.json is harmless: genie ignores it and drops it on the next config write. Nothing was changed.';
-export const ORCHESTRATION_MODE_STANDALONE_NOTICE = `Orca mode is retired; genie always uses its own board. ${ORCHESTRATION_MODE_STALE_KEY_NOTE}`;
-export const ORCHESTRATION_MODE_ORCA_NOTICE = `Orca mode is retired and can no longer be selected; genie always uses its own board. ${ORCHESTRATION_MODE_STALE_KEY_NOTE}`;
 
 /** The one stderr line a wizard section that cannot prompt gets, before exit 2. */
 export const SETUP_NON_INTERACTIVE_MESSAGE =
@@ -348,15 +337,6 @@ async function runSetupCommand(options: SetupOptions, deps: SetupDeps): Promise<
     await withSetupLease(deps, () => resetConfig());
     printOut('\x1b[32m\u2713 Configuration reset to defaults.\x1b[0m');
     printOut();
-    return;
-  }
-
-  if (options.orchestrationMode !== undefined) {
-    // `standalone` asks for what genie already is (exit 0); `orca` asks for
-    // something that no longer exists, so the caller must act (exit 2).
-    const orca = options.orchestrationMode !== 'standalone';
-    printErr(orca ? ORCHESTRATION_MODE_ORCA_NOTICE : ORCHESTRATION_MODE_STANDALONE_NOTICE);
-    if (orca) process.exitCode = 2;
     return;
   }
 
