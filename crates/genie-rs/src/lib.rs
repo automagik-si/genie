@@ -381,11 +381,52 @@ fn status(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Project only the list. Keep both immutable keys addressable by status and replay.
+/// A meter alias alone grants no authority to suppress a PR, so a transfer must be in both
+/// `TRANSFERS` and the meter's previous names. Only reviewed GitHub transfers belong here
+/// (Genie #3272: old endpoint redirected, canonical PR merged).
+/// Only `merged` is proof: a closed PR can be reopened, and a recorded `closed` never moves back.
+fn reconcile_transfers(rows: &mut Vec<Listed>) {
+    use genie_tasks::TaskState::{Merged, Opened};
+    const TRANSFERS: &[(&str, &str)] = &[("github.com/automagik-dev/genie", "github.com/automagik-si/genie")];
+
+    let mut superseded = std::collections::BTreeSet::new();
+    for listed in rows.iter() {
+        let t = &listed.row;
+        if !untracked_github(listed) || t.state != Merged || listed.pr_lead_min.is_none() {
+            continue;
+        }
+        let Some((slug, number)) = t.url.strip_prefix("https://").and_then(|s| s.split_once("/pull/")) else {
+            continue;
+        };
+        if !number.parse::<u64>().is_ok_and(|n| n > 0 && n.to_string() == number) {
+            continue;
+        }
+        for &(old, current) in TRANSFERS {
+            if slug == current && repo_aliases_for_query(current).contains(&old) {
+                superseded.insert((format!("https://{old}/pull/{number}"), listed.lifecycle.opened_at.clone()));
+            }
+        }
+    }
+    rows.retain(|l| {
+        l.row.state != Opened
+            || !untracked_github(l)
+            || l.lifecycle.opened_at.is_none()
+            || !superseded.contains(&(l.row.url.clone(), l.lifecycle.opened_at.clone()))
+    });
+}
+
+fn untracked_github(listed: &Listed) -> bool {
+    let t = &listed.row;
+    t.task.is_empty() && t.forge == "github" && t.task_key == format!("pr:github:{}", t.url)
+}
+
 fn list(args: &[String], out: &mut dyn Write) -> Result<(), Failure> {
     let flags = parse(args, Extra::None)?;
     no_positionals(&flags)?;
     let store = open_store_read(&flags.project()?)?;
-    let tasks = store.listed()?;
+    let mut tasks = store.listed()?;
+    reconcile_transfers(&mut tasks);
     if flags.json {
         writeln!(out, "{}", Value::Array(tasks_json(&store, &tasks)))?;
     } else {
