@@ -147,7 +147,9 @@ function expectOnlyAllowedCommands(): void {
 const tornDown = (): boolean => recorded().some((argv) => same(argv, TEARDOWN));
 
 function git(cwd: string, ...args: string[]): string {
-  const run = Bun.spawnSync(['git', '-c', 'commit.gpgsign=false', ...args], {
+  // A commit otherwise starts background maintenance, whose lock file comes and goes in listFiles.
+  const config = ['-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false'];
+  const run = Bun.spawnSync(['git', ...config, ...args], {
     cwd,
     env: {
       ...process.env,
