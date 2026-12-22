@@ -2006,7 +2006,7 @@ function removeGenieHomeMember(
   const member = uninstallBatchMemberId('home', resolve(genieDir));
   if (progress.isCompleted(member) || progress.isPreserved(member)) return null;
   progress.begin(member);
-  const failure = tryRemoveStep('Removing genie directory...', 'Install state removed (preserved entries kept)', () =>
+  const failure = tryRemoveStep('Removing genie directory...', 'Install state removed (state backups preserved)', () =>
     removeGenieDirPreservingStateBackups(genieDir, expectedIdentity, expectedRemovalDigest, options),
   );
   if (failure === null) progress.complete(member);
