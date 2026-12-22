@@ -137,7 +137,7 @@ program
   .option('--no-verify', 'Skip the post-update binary verify probe')
   .option('--skip-maintenance', 'Skip the post-update binary verify probe (or set GENIE_UPDATE_SKIP_MAINTENANCE=1)')
   .addOption(
-    new Option('--rollback', 'Check legacy rollback state and print signed-version reinstall guidance').conflicts(
+    new Option('--rollback', 'Print how to install a chosen version; automatic rollback is retired').conflicts(
       'syncOnly',
     ),
   )

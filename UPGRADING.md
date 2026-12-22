@@ -35,9 +35,11 @@ curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh 
 and platform checks as the latest one. Nothing is migrated when you go back, and the installer warns about what the
 chosen version cannot read or will change:
 
-- below 5.260915.9, it installs skills for every agent it supports and creates their folders (a later current release
-  removes the ones genie created);
-- below 6.261019.1, it replaces skill folders a newer genie had left alone, keeping a backup;
+- below 5.260915.9, it installs skills for every agent it supports, creating their folders and replacing same-named
+  skill folders (a later current release removes the folders genie created);
+- below 6.261019.1, it replaces skill folders a newer genie had left alone. A later release does not put your copy back:
+  find it under `<GENIE_HOME>/state-backups`;
+- below 6.261019.2, it ignores `skills.excludeAgents` in `config.json`;
 - below 5.260920.1, it cannot open a task database that a newer genie has used;
 - below 6.261111.2, `genie update` cannot reach current releases, so run the installer again without `GENIE_VERSION`;
 - below 6.261104.3 (Herdr mod) or 5.260919.1 (workflows), installed files stay on disk but `genie uninstall` no longer

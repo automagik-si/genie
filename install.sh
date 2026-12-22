@@ -905,10 +905,14 @@ warn_older_release() {
     warn "v${version} cannot open a task database (.genie/genie.db) that genie 5.260920.1 or newer has used; the database is not changed"
   fi
   if version_is_newer "5.260915.9" "$version"; then
-    warn "v${version} installs its skills for every agent it supports and creates their folders; a later current release removes the ones genie created"
+    warn "v${version} installs its skills for every agent it supports, creating their folders and replacing same-named skill folders; a later current release removes the folders genie created"
   fi
   if version_is_newer "6.261019.1" "$version" && grep -q '"skipped"[[:space:]]*:' "$record" 2>/dev/null; then
-    warn "v${version} replaces skill folders that a newer genie had left alone (it keeps a backup under ${GENIE_HOME}/state-backups)"
+    warn "v${version} replaces skill folders that a newer genie had left alone; a later release does not put your copy back (find it under ${GENIE_HOME}/state-backups)"
+  fi
+  if version_is_newer "6.261019.2" "$version" && [[ -f "$GENIE_HOME/config.json" ]] &&
+    tr -d '[:space:]' < "$GENIE_HOME/config.json" | grep -q '"excludeAgents":\["'; then
+    warn "v${version} ignores skills.excludeAgents in config.json and installs into the excluded agents too"
   fi
   for receipt in workflows:5.260919.1 herdrMod:6.261104.3; do
     first="${receipt#*:}"
