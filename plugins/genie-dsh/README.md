@@ -127,8 +127,9 @@ next idle deadline. It removes a copy only when:
 
 **Ignored files are deleted with the copy and are not saved anywhere**: build output, but also a
 `.env`, a report or a bare repository in an ignored folder. A file hidden by the copy's own
-`.git/info/exclude` counts as ignored too. Not covered: commits reachable only from the copy's
-reflog are not wish work, and a process started outside DSH's jobs that still runs in the copy
+`.git/info/exclude` counts as ignored too. Files a wish
+writes inside the copy's own `.git`, such as a hook, go with it too. Not covered: commits
+reachable only from the copy's reflog or its remote-tracking refs are not wish work, and a process started outside DSH's jobs that still runs in the copy
 does not keep it. A wish whose task could
 not be started after its record was written keeps its copy (and a slot) until it is deleted
 by hand, because the task may have run. Grants and the cleanup need git 2.31 or later.
