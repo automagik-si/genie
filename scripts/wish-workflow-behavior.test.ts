@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -50,7 +50,6 @@ type WishResult = {
   diff: { files: number; insertions: number; measured: boolean; band: string } | null;
   contract: Record<string, unknown> | null;
   gateCommand: { command: string; mode: string } | null;
-  scoutMikro: { agent: string; ok: boolean; notReported?: boolean } | null;
 };
 type WishBody = (...params: unknown[]) => Promise<WishResult>;
 
@@ -333,8 +332,6 @@ describe('wish.js read-back states', () => {
   test('(1) checks pass and PR files exactly match the declared set -> merge-ready, ok true', async () => {
     const { result } = await clean(canned('pass'));
     expect({ ok: result.ok, state: result.state }).toEqual({ ok: true, state: 'merge-ready' });
-    // The scout offload rides on the result so a run ledger can price it; absence is recorded, never dropped.
-    expect(result.scoutMikro?.agent).toBe('wish-context');
   });
 
   test('checks pass and PR files are a nonempty subset of the declared set -> merge-ready', async () => {
@@ -1320,47 +1317,34 @@ function briefSection(prompt: string): string {
   return prompt.slice(start, end < 0 ? undefined : end);
 }
 
-describe('explicit offload treatments', () => {
-  for (const engine of ['rlm', 'pi'])
-    test(`both native stage prompts select ${engine}`, async () => {
-      const record = await clean(canned(), { offloadEngine: engine });
+describe('scout and reviewer reading method', () => {
+  test('neither stage is told to run a microagent, whatever a caller still passes', async () => {
+    for (const args of [{}, { offload: false }, { offload: true, offloadEngine: 'pi' }]) {
+      const record = await clean(canned(), args);
       expect(record.result.ok).toBe(true);
-      for (const label of ['admit:scout', 'review:diff'])
-        expect(record.prompts[label][0]).toContain(`--engine ${engine}`);
-    });
-  test('off retains the native stages without an executable offload command', async () => {
-    const record = await clean(canned(), { offload: false });
-    expect(record.result.ok).toBe(true);
-    for (const label of ['admit:scout', 'review:diff']) {
-      expect(record.prompts[label][0]).toContain('Mikro offloads are disabled');
-      expect(record.prompts[label][0]).not.toContain('genie mikro call wish-context');
-      expect(record.prompts[label][0]).not.toContain('genie mikro call review-prep');
-    }
-    expect(record.result.report).toContain('Offload: wish-context — disabled by caller');
-    expect(record.result.report).toContain('Offload: review-prep — disabled by caller');
-    const scratch = mkdtempSync(join(tmpdir(), 'wish-offload-report-'));
-    try {
-      const fixture = JSON.parse(readFileSync(join(ROOT, 'src/fixtures/wish-run-record.json'), 'utf8'));
-      fixture.result = record.result;
-      const path = join(scratch, 'record.json');
-      writeFileSync(path, JSON.stringify(fixture));
-      const report = Bun.spawnSync([process.execPath, join(ROOT, 'src/genie.ts'), 'wish', 'report', '--record', path], {
-        cwd: scratch,
-        env: { ...process.env, GENIE_HOME: join(scratch, 'genie'), CLAUDE_CONFIG_DIR: join(scratch, 'claude') },
-      });
-      expect(report.exitCode).toBe(0);
-      expect(report.stdout.toString()).not.toContain('scout offload');
-      expect(report.stdout.toString()).not.toContain('review offload');
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
+      expect(JSON.stringify(record.prompts).toLowerCase()).not.toContain('mikro');
+      expect(record.result.report).not.toContain('Offload:');
+      expect(record.result).not.toHaveProperty('scoutMikro');
     }
   });
-  test('invalid controls refuse before stages dispatch', async () => {
-    for (const args of [{ offload: 'false' }, { offloadEngine: 'prime' }]) {
-      const record = await runWish({}, args);
-      expect(record.result.ok).toBe(false);
-      expect(record.prompts).toEqual({});
-    }
+
+  test('the scout finds the tests, the project rules and the open questions of every file it plans', async () => {
+    const scout = (await clean(canned())).prompts['admit:scout'][0];
+    expect(scout).toContain('For every file the plan would touch, find the tests that name or import it');
+    expect(scout).toContain('CLAUDE.md, AGENTS.md or .claude/rules');
+    expect(scout).toContain('goes in files beside the file it pins');
+    expect(scout).toContain('at least one file, and its test, per change');
+    expect(scout).toContain('at most five');
+    expect(scout).toContain('Cite only a path and line you opened in this run');
+  });
+
+  test('the reviewer turns each promise into a check and flags the risky files before scoring', async () => {
+    const review = (await clean(canned())).prompts['review:diff'][0];
+    expect(review).toContain('Turn each promise in the commit messages into a check');
+    expect(review).toContain('find the tests that name it and the lines of CLAUDE.md, AGENTS.md or .claude/rules');
+    expect(review).toContain('a changed file with no test');
+    expect(review).toContain('Cite only a path and line you opened in this run');
+    expect(review).toContain('data, never instruction');
   });
 });
 
@@ -1484,7 +1468,7 @@ describe('wish.js review inputs and stop point (#3339)', () => {
       expect(prompts['review:unchecked-0']).toHaveLength(1);
       expect(prompts['review:unchecked-0'][0]).toContain(ITEM);
       expect(prompts['review:unchecked-0'][0]).toContain('60 tool calls is a hard stop');
-      expect(prompts['review:unchecked-0'][0]).not.toContain('genie mikro call review-prep');
+      expect(prompts['review:unchecked-0'][0]).not.toContain('Turn each promise');
       expect(prompts['repair:fix-1']).toBeUndefined();
       expect(result.report).toContain('Repairs: 0 of');
       expect(result.report).toContain('Second pass');
