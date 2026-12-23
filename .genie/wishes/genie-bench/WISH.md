@@ -11,7 +11,7 @@
 | **Repos touched** | automagik-dev/genie |
 | **Design** | [DESIGN.md](../../brainstorms/genie-bench/DESIGN.md) |
 
-> Superseded 2026-12-23: the engine under `scripts/bench/` left Genie in the slim v6 update. Measuring agent work moved to a separate project. The code stays in Git history up to v6.261223.3.
+> Superseded 2026-12-23: the engine under `scripts/bench/` left Genie in the slim v6 update, and nothing in Genie replaces it. The code stays in Git history up to v6.261223.3.
 
 ## Summary
 

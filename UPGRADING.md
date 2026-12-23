@@ -168,8 +168,9 @@ on, it stops; the files it wrote under `~/.genie/metrics/` stay until you delete
 `observability-review` workflow, which read Phoenix, is no longer delivered, and `genie update` moves the copy it
 had installed into `~/.genie/state-backups/`; a copy you edited stays where it is.
 
-Costs do not disappear. The Tasks board still shows each card's tokens and cost from the usage meter,
-`genie-rs usage --json` still answers per task, and `genie wish report` still reports the tokens and time of one run.
+One thing has no replacement: the export's clock time for each stage of a card. Costs do not disappear. The Tasks board
+still shows each card's tokens and cost from the usage meter, `genie-rs usage --json` still answers per task, and
+`genie wish report` still reports the tokens and time of one run.
 
 ## Skills
 
