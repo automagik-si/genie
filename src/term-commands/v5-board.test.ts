@@ -432,7 +432,7 @@ describe('lane-grouped render', () => {
         '── Brainstorm → /wish (0 cards) ──',
         '  (empty)',
         '',
-        '── Wish → /work (0 cards) ──',
+        '── Wish → /wish (0 cards) ──',
         '  (empty)',
         '',
         '── Work → /review (0 cards) ──',
@@ -462,7 +462,7 @@ describe('lane-grouped render', () => {
     // Lane-header action hints render (substring, not eyeball).
     expect(r.stdout).toContain('Idea → /brainstorm');
     expect(r.stdout).toContain('Brainstorm → /wish');
-    expect(r.stdout).toContain('Wish → /work');
+    expect(r.stdout).toContain('Wish → /wish');
     expect(r.stdout).toContain('Work → /review');
     // Review/Done carry no advancing action → no arrow hint on their headers.
     expect(r.stdout).toMatch(/── Review \(\d+ cards?\) ──/);
