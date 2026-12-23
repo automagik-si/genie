@@ -4,7 +4,7 @@
  * genie — Single entrypoint CLI (zero-daemon v5).
  *
  * Surviving surface after the v4 runtime demolition:
- *   Utilities:  setup, doctor, update, upgrade, install, uninstall, shortcuts
+ *   Utilities:  setup, doctor, update, upgrade, install, uninstall
  *   Lifecycle:  init (scaffold), context (spawn plan)
  *   State:      task, board  (SQLite-backed, .genie/genie.db)
  */
@@ -19,11 +19,6 @@ import {
   installCommand,
 } from './genie-commands/install.js';
 import { type SetupOptions, setupCommand } from './genie-commands/setup.js';
-import {
-  shortcutsInstallCommand,
-  shortcutsShowCommand,
-  shortcutsUninstallCommand,
-} from './genie-commands/shortcuts.js';
 import { uninstallCommand } from './genie-commands/uninstall.js';
 import { type UpgradeCommandOptions, updateCommand, upgradeCommand } from './genie-commands/update.js';
 import { installWorkspaceCheck } from './lib/interactivity.js';
@@ -93,10 +88,7 @@ program.configureOutput({
 program
   .command('setup')
   .description('Configure genie settings')
-  .option('--quick', 'Accept all defaults')
-  .option('--shortcuts', 'Only configure keyboard shortcuts')
-  .option('--terminal', 'Accepted for old scripts; configures nothing')
-  .option('--session', 'Accepted for old scripts; configures nothing')
+  .option('--quick', 'Same as no option')
   .option('--reset', 'Reset configuration to defaults')
   .option('--show', 'Show current configuration')
   .action(async (options: SetupOptions) => {
@@ -238,20 +230,6 @@ program
   )
   .option('--remove-marketplace', 'Also remove the shared Automagik marketplace registrations')
   .action(uninstallCommand);
-
-const shortcuts = program.command('shortcuts').description('Manage tmux keyboard shortcuts');
-shortcuts.action(shortcutsShowCommand);
-shortcuts.command('show').description('Show available shortcuts and installation status').action(shortcutsShowCommand);
-shortcuts
-  .command('install')
-  .description('Install shortcuts to config files (~/.tmux.conf, shell rc)')
-  .option('-y, --yes', 'Accept every target without prompting (the non-interactive route)')
-  .action(shortcutsInstallCommand);
-shortcuts
-  .command('uninstall')
-  .description('Remove shortcuts from config files')
-  .option('-y, --yes', 'Accept every target without prompting (the non-interactive route)')
-  .action(shortcutsUninstallCommand);
 
 // ============================================================================
 // Bare task/board — thin commands over the zero-daemon SQLite state engine.

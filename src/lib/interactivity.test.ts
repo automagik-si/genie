@@ -33,7 +33,6 @@ describe('the v4 workspace gate exempts every verb that must run outside a genie
     ['upgrade', undefined],
     ['install', undefined],
     ['uninstall', undefined],
-    ['shortcuts', undefined],
     ['help', undefined],
     // The v5 SQLite-backed verbs self-resolve from the git common dir.
     ['task', 'create'],

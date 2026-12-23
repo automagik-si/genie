@@ -4,7 +4,7 @@ import { z } from 'zod';
  * Genie Configuration Schema v2
  *
  * Stored at ~/.genie/config.json
- * Manages session configuration, terminal defaults, and shortcuts for the genie CLI.
+ * Manages session configuration, and terminal defaults for the genie CLI.
  */
 
 // Session configuration
@@ -63,12 +63,6 @@ const RoutingConfigSchema = z.object({
 // Shell configuration
 const ShellConfigSchema = z.object({
   preference: z.enum(['auto', 'zsh', 'bash', 'fish']).default('auto'),
-});
-
-// Shortcuts configuration
-export const ShortcutsConfigSchema = z.object({
-  tmuxInstalled: z.boolean().default(false),
-  shellInstalled: z.boolean().default(false),
 });
 
 // Codex integration configuration
@@ -149,7 +143,6 @@ export const GenieConfigSchema = z.object({
   skills: SkillsConfigSchema.default({}),
   routing: RoutingConfigSchema.default({}),
   shell: ShellConfigSchema.default({}),
-  shortcuts: ShortcutsConfigSchema.default({}),
   codex: CodexConfigSchema.optional(),
   runtime: RuntimeConfigSchema.default({}),
   installMethod: z.enum(['source', 'npm', 'bun']).optional(),

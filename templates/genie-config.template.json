@@ -17,10 +17,6 @@
   "shell": {
     "preference": "auto"
   },
-  "shortcuts": {
-    "tmuxInstalled": false,
-    "shellInstalled": false
-  },
   "budgets": {
     "maxFableCallsPerWish": 3,
     "maxEscalationsPerGroup": 2,
