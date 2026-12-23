@@ -38,7 +38,7 @@ const EXPECTED_REMOVALS: Record<string, number> = {
   'skill-audit-sweep': 4,
   'skill-intake': 5,
   'evidence-gate': 4,
-  wish: 9,
+  wish: 10,
   workfly: 9,
   'test-simplify': 5,
 };

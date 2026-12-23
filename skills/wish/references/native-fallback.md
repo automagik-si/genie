@@ -160,7 +160,7 @@ A **different, read-only reviewer from the author** scores the exact SHA. Input:
 
 Require `{verdict: 'SHIP'|'FIX-FIRST'|'BLOCKED', findings, blocking, diffFiles, denylistHits, criteriaAddedAfterReading, unchecked}`. `unchecked` lists the criteria, files and checks not covered, empty when complete; an unchecked criterion keeps its finding as `note`, unverified. Give **one evidence-bearing finding per frozen criterion**: `{severity: 'blocking'|'major'|'minor'|'note', criterion, claim, provenance}` with exact criterion text and committed file:line or quoted read-only output. `blocking` entries carry `{claim, provenance, whatWouldClose}`. Missing provenance is unverified, never a scored pass. Criteria invented after reading are declared, not silently added/scored.
 
-Coordinator rechecks findings coverage and actual paths. Denylist/outside-declared paths force `BLOCKED` irrespective of the declared verdict. `FIX-FIRST` means an unmet criterion has a bounded fix inside the unchanged set. `SHIP` requires evidence for every criterion and no unresolved delivery requirement; self-review, empty findings, an omitted criterion or an unchecked item that could block never qualifies.
+Coordinator rechecks findings coverage and actual paths. Denylist/outside-declared paths force `BLOCKED` irrespective of the declared verdict. `FIX-FIRST` means an unmet criterion has a bounded fix inside the unchanged set; a `SHIP` that carries a `blocking` entry or a blocking/major finding is `FIX-FIRST`. `SHIP` requires evidence for every criterion and no unresolved delivery requirement; self-review, empty findings, an omitted criterion or an unchecked item that could block never qualifies.
 
 ## Repair
 
@@ -205,7 +205,7 @@ Publisher returns `{pushed, reusedExistingPr, prUrl, prNumber, prBase, prHead, p
 | Read-back valid, checks pass, current SHA green + SHIP | `merge-ready`, `ok: true`. All other states have `ok: false`. |
 | Every terminal result | Render from collected evidence, no further mutation. |
 
-`notConvened` contains only dispatched agents that returned **nothing**, using labels `admit:scout`, `admit:judge`, `work:executor`, `gate:check`, `review:diff`, `repair:fix-<n>`, `gate:round-<n>`, `review:round-<n>`, `publish:pr`. It is not a list of downstream agents intentionally never dispatched, malformed-but-present responses or stage exceptions. Unavailable native delegation never becomes a fabricated pass or self-review; apply the absent-stage transition. Record thrown/malformed reasons separately.
+`notConvened` contains only dispatched agents that returned **nothing**, using labels `admit:scout`, `admit:judge`, `work:executor`, `gate:check`, `review:diff`, `repair:fix-<n>`, `gate:round-<n>`, `review:round-<n>`, `review:unchecked-<n>`, `publish:pr`. It is not a list of downstream agents intentionally never dispatched, malformed-but-present responses or stage exceptions. Unavailable native delegation never becomes a fabricated pass or self-review; apply the absent-stage transition. Record thrown/malformed reasons separately.
 
 Retries keep the same objective and slug and go through admission/adoption again. When a PR exists, inspect it before rerunning. No error path removes a branch/worktree or deletes remote work. Merge, `SHIPPED`, promotion and eventual non-forcing worktree/branch removal remain operator decisions, outside this procedure.
 
