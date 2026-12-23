@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from 'node:fs';
 import {
   contractPath,
   getGenieConfigPath,
@@ -8,7 +9,7 @@ import {
 import { resolveGenieHome } from '../lib/genie-home.js';
 import { acquireLifecycleLease } from '../lib/lifecycle-lease.js';
 import { printErr, printOut } from '../lib/term-output.js';
-import type { GenieConfig } from '../types/genie-config.js';
+import { type GenieConfig, GenieConfigSchema } from '../types/genie-config.js';
 
 export interface SetupOptions {
   quick?: boolean;
@@ -24,6 +25,19 @@ export class SetupIntegrationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'SetupIntegrationError';
+  }
+}
+
+/** Loading falls back to defaults for a config it cannot read; saving those would erase the user's settings. */
+function refuseUnreadableConfig(): void {
+  const path = getGenieConfigPath();
+  if (!existsSync(path)) return;
+  try {
+    GenieConfigSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  } catch {
+    throw new SetupIntegrationError(
+      `${contractPath(path)} cannot be read, so nothing was changed. Correct it, or replace it with the defaults: genie setup --reset`,
+    );
   }
 }
 
@@ -85,6 +99,7 @@ async function runSetupCommand(options: SetupOptions, deps: SetupDeps): Promise<
     return;
   }
 
+  refuseUnreadableConfig();
   const config = await loadGenieConfig();
   const baseline = structuredClone(config);
   await completeAndSave(config, baseline, deps);

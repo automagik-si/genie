@@ -121,7 +121,7 @@ describe('genie setup', () => {
 });
 
 /** Setup has no question left to ask, so every form of it is scriptable and none can hang on a closed stdin. */
-describe('genie setup: asks nothing and keeps what it does not know', () => {
+describe('genie setup: asks nothing and keeps your settings', () => {
   const CLI_PATH = join(import.meta.dir, '..', 'genie.ts');
   const OLD_CONFIG = {
     session: { name: 'kept-session', defaultWindow: 'kept-window', autoCreate: false },
@@ -174,6 +174,24 @@ describe('genie setup: asks nothing and keeps what it does not know', () => {
       expect(res.code).toBe(1);
       expect(res.stderr).toContain(`unknown option '${flag}'`);
       expect(readFileSync(configPath(), 'utf8')).toBe(before);
+    });
+  }
+
+  for (const [what, content] of [
+    ['is not JSON', '{ "skills": '],
+    ['holds a refused value', '{ "budgets": { "maxEscalationsPerGroup": 99 } }'],
+  ]) {
+    test(`a config that ${what} is left alone; only --reset replaces it`, () => {
+      for (const args of [['setup'], ['setup', '--quick']]) {
+        writeFileSync(configPath(), content);
+        const res = genie(...args);
+        expect(res.code).toBe(1);
+        expect(res.stdout).not.toContain('Configuration saved!');
+        expect(res.stderr).toContain('genie setup --reset');
+        expect(readFileSync(configPath(), 'utf8')).toBe(content);
+      }
+      expect(genie('setup', '--reset').code).toBe(0);
+      expect(JSON.parse(readFileSync(configPath(), 'utf8')).session.name).toBe('genie');
     });
   }
 
