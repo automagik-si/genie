@@ -177,9 +177,9 @@ The saved workflows `docs-audit`, `evidence-gate`, `pm-ledger-verify`, `skill-au
 are no longer delivered either.
 
 `genie update` moves the copies it installed into `~/.genie/state-backups/`; a copy you edited stays where it is. If you
-installed the skills by hand with `npx skills add`, delete the eight folders yourself. To keep one for good, copy its
-folder from the Git history (`git show v6.261223.3:skills/refine/SKILL.md`) into your agent's own skills folder under a
-name of your own.
+installed the skills by hand with `npx skills add`, delete the eight folders yourself. To keep one for good, copy
+its whole folder from the newest `skills-retirement-…` folder in `~/.genie/state-backups/` into your agent's own skills
+folder, under a name of your own.
 
 ## Skills
 

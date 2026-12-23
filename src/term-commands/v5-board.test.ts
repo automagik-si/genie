@@ -472,6 +472,20 @@ describe('lane-grouped render', () => {
     expect(r.stdout).toContain('lane card');
   });
 
+  test('a board stored before /work was removed points its Wish lane at /wish', async () => {
+    const db = openDb({ cwd: repo });
+    const lanes = DEFAULT_LIFECYCLE_LANES.map((l) => (l.name === 'Wish' ? { ...l, action: '/work' } : l));
+    createBoard(db, 'roadmap', lanes);
+    db.close();
+
+    const text = await board(repo, '--board', 'roadmap');
+    expect(text.stdout).toContain('Wish → /wish');
+    expect(text.stdout).not.toContain('/work');
+    const json = await board(repo, '--board', 'roadmap', '--json');
+    expect(json.stdout).toContain('"/wish"');
+    expect(json.stdout).not.toContain('"/work"');
+  });
+
   test('a NULL-lane card lands in the first lane (Idea)', async () => {
     const db = openDb({ cwd: repo });
     const road = createBoard(db, 'roadmap', DEFAULT_LIFECYCLE_LANES);

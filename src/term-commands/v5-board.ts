@@ -412,6 +412,14 @@ function lanelessNotice(board: BoardRow): string {
  * cards are grouped into is the one that was stored alongside them. Grouping
  * here only preserves the board's declared lane order.
  */
+/**
+ * The hint a lane shows. Boards store their lanes when they are created, so one
+ * made before the `work` skill was folded into `wish` still holds `/work`.
+ */
+function laneAction(stored: string | undefined): string | undefined {
+  return stored === '/work' ? '/wish' : stored;
+}
+
 function renderLaneAggregate(
   db: Database,
   boardId: string,
@@ -426,7 +434,7 @@ function renderLaneAggregate(
   const laneGroups: AggregateLaneGroup[] = lanes.map((l) => ({
     name: l.name,
     label: l.label ?? null,
-    action: l.action ?? null,
+    action: laneAction(l.action) ?? null,
     cards: byLane.get(l.name) ?? [],
   }));
   const { json, eventLimit } = serializeBoardAggregate(scopeLabel, laneGroups, snapshot.board, advice);
@@ -613,7 +621,8 @@ function renderLaneBoard(db: Database, lanes: Lane[], filter: TaskFilter, scopeL
   for (const lane of lanes) {
     const cards = byLane.get(lane.name) ?? [];
     // Display-only action hint on the lane header — nothing executes it.
-    const hint = lane.action ? ` → ${lane.action}` : '';
+    const action = laneAction(lane.action);
+    const hint = action ? ` → ${action}` : '';
     const header = `── ${lane.label ?? lane.name}${hint} (${cards.length} card${cards.length === 1 ? '' : 's'}) ──`;
     out(`\n${color('cyan', header)}`);
     if (cards.length === 0) {

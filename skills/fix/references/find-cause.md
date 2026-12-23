@@ -39,7 +39,7 @@ Two further outcomes are first-class, not failures to hide. **No correct seam:**
 ## GitHub issue (only when asked)
 
 1. Search existing issues first; link an identical open issue instead of duplicating it.
-2. Compose the body from `issue-template.md`, beside this file,, with only the evidence that applies and a note for expected evidence that could not be captured.
+2. Compose the body from `issue-template.md`, beside this file, with only the evidence that applies and a note for expected evidence that could not be captured.
 3. Present repository, title, labels (`bug` plus labels the repository already uses), and the body summary; create it through the GitHub connector when available, otherwise `gh` with the body passed as a file or stdin, never interpolated into a shell command — that is the rule for every payload this skill hands to a command line, not a detail of this one.
 4. Read the issue back and believe only the read-back: a create call that exits zero is not evidence that the body, the labels, or the target repository stored as you sent them, because permission to create an issue is routinely wider than permission to label one. A write that times out or answers ambiguously is not proof that nothing happened — find the record before retrying, or the retry files the issue twice. This holds for any external write, not only for an issue.
 5. If creation fails or authentication is missing, return the full report for manual submission.
