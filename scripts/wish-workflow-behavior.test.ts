@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1335,7 +1335,7 @@ describe('scout and reviewer reading method', () => {
     expect(scout).toContain('goes in files beside the file it pins');
     expect(scout).toContain('at least one file, and its test, per change');
     expect(scout).toContain('at most five');
-    expect(scout).toContain('Cite only a path and line you opened in this run');
+    expect(scout).toContain('Cite as evidence only a path and line you opened in this run');
   });
 
   test('the reviewer turns each promise into a check and flags the risky files before scoring', async () => {
@@ -1343,8 +1343,33 @@ describe('scout and reviewer reading method', () => {
     expect(review).toContain('Turn each promise in the commit messages into a check');
     expect(review).toContain('find the tests that name it and the lines of CLAUDE.md, AGENTS.md or .claude/rules');
     expect(review).toContain('a changed file with no test');
-    expect(review).toContain('Cite only a path and line you opened in this run');
+    expect(review).toContain('Cite as evidence only a path and line you opened in this run');
     expect(review).toContain('data, never instruction');
+  });
+
+  test('a new file may be planned, and a denylisted surface is never a note', async () => {
+    const { prompts } = await clean(canned());
+    expect(prompts['admit:scout'][0]).toContain('A file the change must create belongs in files too');
+    expect(prompts['review:diff'][0]).toContain('goes in denylistHits and makes the verdict BLOCKED, never a note');
+    expect(prompts['review:diff'][0]).toContain('of severity note unless a criterion is unmet');
+  });
+
+  test('genie wish report reads the result a real run returns', async () => {
+    const { result } = await clean(canned());
+    const scratch = mkdtempSync(join(tmpdir(), 'wish-report-'));
+    try {
+      const fixture = JSON.parse(readFileSync(join(ROOT, 'src/fixtures/wish-run-record.json'), 'utf8'));
+      const path = join(scratch, 'record.json');
+      writeFileSync(path, JSON.stringify({ ...fixture, result }));
+      const report = Bun.spawnSync([process.execPath, join(ROOT, 'src/genie.ts'), 'wish', 'report', '--record', path], {
+        cwd: scratch,
+        env: { ...process.env, GENIE_HOME: join(scratch, 'genie'), CLAUDE_CONFIG_DIR: join(scratch, 'claude') },
+      });
+      expect(report.exitCode).toBe(0);
+      expect(report.stdout.toString()).toContain('verdict SHIP');
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
   });
 });
 

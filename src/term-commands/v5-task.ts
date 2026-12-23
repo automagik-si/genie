@@ -802,8 +802,7 @@ function handleImport(file: string | undefined, opts: ImportOptions): void {
 
 /**
  * The verbs the Rust front door owns: `genie task <verb>` hands its tail to `genie-rs <rust verb>`
- * untouched, exactly as `genie mikro call` hands its tail to the mikro runtime, and returns the
- * binary's exit code.
+ * untouched and returns the binary's exit code.
  */
 const GENIE_RS_VERBS = [
   ['forge-sync', 'forge-sync', 'Record opened/merged/closed PRs/MRs from gh or glab, one pass (genie-rs forge-sync)'],
@@ -859,7 +858,7 @@ function runGenieRs(argv: string[]): number {
 // ============================================================================
 
 export function registerV5TaskCommands(v5: Command): void {
-  // Positional options on the GROUP, as on `mikro`: the genie-rs verbs pass their tail through, and
+  // Positional options on the GROUP: the genie-rs verbs pass their tail through, and
   // the group has no options of its own, so no other subcommand parses differently.
   const task = v5.command('task').description('task state (SQLite, zero-daemon)').enablePositionalOptions();
 
