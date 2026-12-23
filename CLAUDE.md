@@ -80,18 +80,18 @@ genie task done <id>                  # orchestrator only, after review
 
 ## Docs
 
-`docs/` points into the `.docs-vendor` submodule (`automagik-si/docs`), the source of the old docs site; CI still lints it. The public site, docs.automagik.si, is built from `automagik-si/kbase`. Change the submodule in its own pull request first and move the pointer here only after that merges, or every fresh clone fails. `git status` showing `.docs-vendor` as modified in between is expected; do not stage it.
+`docs/` points into the `.docs-vendor` submodule (`automagik-si/docs`), the source of the old docs site; CI still lints it. The public site, docs.automagik.si, is built from `automagik-si/kbase`. Change the submodule in its own pull request first and move the pointer here only after that merges, or every fresh clone fails. `git status` showing `.docs-vendor` as modified in between is expected; do not stage it. Pages under `docs/_internal/` are for us, not for the public site.
 
 ## Gotchas
 
-A session that only searches loads no rule file, so the rules it must never miss stay here. The rest is in the files below, each loaded when you read a file that matches its paths; open the one that names the path you are about to change.
+A session that only searches loads no rule file, so the rules it must never miss stay here. The rest is in the files below, each loaded when you read a file that matches its paths; open the one that names the path you are about to change. A rule moves from this page into one of them only when a path covers it and the owner agrees.
 
 - `.claude/rules/skills-installer.md` (paths: `src/lib/skills-installer*.ts`, `src/lib/skills-agents*.ts`, `src/lib/legacy-skills*.ts`, `scripts/legacy-skills-catalog*.ts`) — the one skills channel: pinned CLI over the local delivered tree, pre-spawn retirement, legacy leftovers proven by description, collision snapshots, detected agents, the one install record.
 - `.claude/rules/workflows-channel.md` (paths: `src/lib/workflows-installer*.ts`, `.claude/workflows/**`, `scripts/workflow-front-door-parity*.ts`, `skills/**`) — the `.claude/workflows` delivery: one optional field on the same record, backup-first replacement, invocation by explicit script path.
 - `.claude/rules/dsh-skills-source.md` (paths: `plugins/dsh-genie-board/**`) — `~/.agents/skills` is the DSH body's skill source; never add a `ctx.skills` provider for genie's library.
 - `.claude/rules/release-pipeline.md` (paths: `src/genie-commands/update*.ts`, `src/lib/delivery-evidence-verify*.ts`, `.github/workflows/version.yml`, `.github/workflows/release.yml`, `.github/workflows/release-publish.yml`, `.github/workflows/sign-attest.yml`, `scripts/reconcile-channel-manifests.sh`) — offline-first release verification, the orphaned dev tag, the gate-free release chain (no approval, admit, guard, security gate or smokes since 2026-11-05), argv-only post-delivery convergence, the frozen pre-rename manifest pair beside `.well-known/v2/`.
-- `.claude/rules/cli-commands.md` (paths: `src/term-commands/**`, `src/genie-commands/**`, `src/genie.ts`) — what each command promises, all task subcommands, and what is retired.
-- `.claude/rules/state-engine.md` (paths: `src/lib/v5/**`, `src/lib/genie-config*.ts`, `src/lib/genie-home*.ts`, `src/genie-commands/doctor*.ts`, `src/term-commands/v5-*.ts`) — state files, the one database, card identity, budgets and the doctor's output.
+- `.claude/rules/cli-commands.md` (paths: `src/term-commands/**`, `src/genie-commands/**`, `src/genie.ts`, `src/lib/codex-*.ts`) — what each command promises, all task subcommands, and what is retired.
+- `.claude/rules/state-engine.md` (paths: `src/lib/v5/**`, `src/lib/genie-config*.ts`, `src/types/genie-config.ts`, `src/lib/genie-home*.ts`, `src/genie-commands/doctor*.ts`, `src/term-commands/v5-*.ts`) — state files, the one database, card identity, budgets and the doctor's output.
 - `.claude/rules/metrics.md` (paths: `src/lib/metrics-*.ts`, `src/term-commands/metrics*.ts`) — capture, session matching and export.
 
 - **One `genie.db`, and a machine-scope path that must stay empty** — Genie writes only the per-repo `.genie/genie.db`, shared by all worktrees. Never write `~/.genie/genie.db`.
@@ -99,5 +99,5 @@ A session that only searches loads no rule file, so the rules it must never miss
 - **No daemon** — every command starts, works and exits.
 - **The release tarball keeps an empty `plugins/genie/`** — older versions refuse to update without it, and its eight top-level members are fixed.
 - **`genie update` never crosses a major version** — only `genie upgrade` does.
-- **Lifecycle metrics are opt-in** — nothing records or sends without `genie metrics enable`, and a session id never goes into the published `roadmap.json`.
-- **A budget is read from the config** — `genie config get budgets.maxEscalationsPerGroup`, never a number repeated in prose; configuration can only make a limit stricter.
+- **Lifecycle metrics are opt-in** — no card event is recorded or sent without `genie metrics enable`, and a session id never goes into the published `roadmap.json`.
+- **A budget is read from the config** — `genie config get budgets.maxEscalationsPerGroup`, never a number repeated in prose; configuration cannot go past the built-in ceiling.

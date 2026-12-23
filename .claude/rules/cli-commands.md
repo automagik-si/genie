@@ -3,6 +3,7 @@ paths:
   - "src/term-commands/**"
   - "src/genie-commands/**"
   - "src/genie.ts"
+  - "src/lib/codex-*.ts"
 ---
 
 # CLI commands in detail

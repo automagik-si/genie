@@ -2,6 +2,7 @@
 paths:
   - "src/lib/v5/**"
   - "src/lib/genie-config*.ts"
+  - "src/types/genie-config.ts"
   - "src/lib/genie-home*.ts"
   - "src/genie-commands/doctor*.ts"
   - "src/term-commands/v5-*.ts"
