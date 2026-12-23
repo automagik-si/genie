@@ -16,10 +16,10 @@ bun test src/lib/v5/task-state.test.ts  # Single file
 
 ## Docs
 
-`docs/` is a symlink to `.docs-vendor/genie/` where `.docs-vendor` is a git submodule of `automagik-si/docs` (Mintlify, public site at docs.automagik.si). Engineers see and edit `docs/` as if it were a regular subfolder of the genie repo — the submodule machinery is mostly invisible.
+`docs/` is a symlink to `.docs-vendor/genie/` where `.docs-vendor` is a git submodule of `automagik-si/docs`, the source of the old Mintlify site. The public site, docs.automagik.si, is built from `automagik-si/kbase` and redirects the old paths, so a change here does not reach it. Engineers see and edit `docs/` as if it were a regular subfolder of the genie repo — the submodule machinery is mostly invisible.
 
-- **Operator-facing pages** (e.g., `docs/installation.mdx`, `docs/security/key-rotation.mdx`, `docs/incident-response/canisterworm.mdx`) appear on the public Mintlify site at `docs.automagik.si/genie/...`.
-- **Engineering-internal pages** live under `docs/_internal/` (architecture deep-dives, observability internals, agent-frontmatter contracts, CLI reference dumps, spawn-flow runbooks, detector specs). These are excluded from the public Mintlify build via `**/_internal/` in `automagik-si/docs/.mintignore` — visible inside the genie repo, hidden from public docs.
+- **Operator-facing pages** (e.g., `docs/installation.mdx`, `docs/security/key-rotation.mdx`, `docs/incident-response/canisterworm.mdx`) were the public pages of the old site; the lint and runbook CI still reads them.
+- **Engineering-internal pages** live under `docs/_internal/` (architecture deep-dives, observability internals, agent-frontmatter contracts, CLI reference dumps, spawn-flow runbooks, detector specs). These were excluded from the old site's build via `**/_internal/` in `automagik-si/docs/.mintignore` — visible inside the genie repo, hidden from public docs.
 
 **Workflow when editing docs:**
 

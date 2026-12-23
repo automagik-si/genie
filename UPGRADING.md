@@ -158,7 +158,9 @@ read-only, and this repository's newer copy of the engine is in its Git history 
 
 The `wish` workflow no longer starts a mikro agent. Its own scout and reviewer do that reading now, so `offload` and
 `offloadEngine` have no effect, its result has no `scoutMikro` field, and `genie wish report --summary` and
-`genie metrics export` no longer print an offload cost column.
+`genie metrics export` no longer print an offload cost column. The `offload` field in
+`metrics export --out`, `offloadUsd` in its `--json` summary and the `genie.offload.*` attributes sent to Phoenix are
+gone too.
 
 ### Eight skills and six workflows removed
 
