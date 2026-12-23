@@ -403,6 +403,14 @@ function lanelessNotice(board: BoardRow): string {
 }
 
 /**
+ * The hint a lane shows. Boards store their lanes when they are created, so one
+ * made before the `work` skill was folded into `wish` still holds `/work`.
+ */
+function laneAction(stored: string | undefined): string | undefined {
+  return stored === '/work' ? '/wish' : stored;
+}
+
+/**
  * Emit the scoped board aggregate (schemaVersion 1). Returns false — emitting
  * nothing — when the transactional snapshot finds the board laneless, so the
  * caller can fall through to the frozen laneless payload.
@@ -412,14 +420,6 @@ function lanelessNotice(board: BoardRow): string {
  * cards are grouped into is the one that was stored alongside them. Grouping
  * here only preserves the board's declared lane order.
  */
-/**
- * The hint a lane shows. Boards store their lanes when they are created, so one
- * made before the `work` skill was folded into `wish` still holds `/work`.
- */
-function laneAction(stored: string | undefined): string | undefined {
-  return stored === '/work' ? '/wish' : stored;
-}
-
 function renderLaneAggregate(
   db: Database,
   boardId: string,
