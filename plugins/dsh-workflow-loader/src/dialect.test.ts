@@ -6,19 +6,10 @@
  * already spent agents.
  *
  * The removal counts are cross-checked data, not guesses: an independent
- * TypeScript-AST transform (wish `dsh-workflow-fork`, Group 0, 2026-09-19) removed
- * the same 35 `effort` options from the same nine files. Byte equality with that
- * transform is deliberately NOT asserted — the two removers consume a different
- * adjacent comma, which is semantically identical. `evidence-gate` (2026-09-22) is
- * the tenth file and added 3 more, taking the catalog total to 38; its count was
- * read from this transform's own report rather than from the AST cross-check, which
- * predates that file. Its `verify:files` batch verifier (wish `evidence-gate-cwd-batch`,
- * 2026-09-28) adds a fourth, taking the catalog total to 39. `test-simplify` (2026-09-29)
- * adds 5 (inventory, lanes, refuters, planner, tree guard), read from this transform's
- * own report, taking the catalog total to 44. `brainstorm` (2026-10-01) adds 14, one per
- * stage call site (four ledger agents, plan, compose, design, repair, scouts, lenses,
- * elenchus, answers, proposal, review), read from this transform's own report, taking the
- * catalog total to 58.
+ * TypeScript-AST transform (wish `dsh-workflow-fork`, Group 0, 2026-09-19) agreed on
+ * the scripts that existed then, and later counts were read from this transform's own
+ * report. Byte equality with that transform is deliberately NOT asserted: the two
+ * removers consume a different adjacent comma, which is semantically identical.
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -32,14 +23,8 @@ const EXPECTED_REMOVALS: Record<string, number> = {
   brainstorm: 14,
   council: 0,
   'observability-review': 0,
-  'pm-ledger-verify': 1,
-  'docs-audit': 3,
   'research-sweep': 4,
-  'skill-audit-sweep': 4,
-  'skill-intake': 5,
-  'evidence-gate': 4,
   wish: 10,
-  workfly: 9,
   'test-simplify': 5,
 };
 
@@ -70,15 +55,13 @@ describe('the catalog', () => {
   }
 
   test('a schema field named `effort` survives the transform', () => {
-    // workfly defines `effort: enumOf([...])` and `effort: str` as schema fields;
-    // docs-audit carries `effort` on each SURFACES entry. Those are data.
-    for (const [stem, needle] of [
-      ['workfly', 'effort: enumOf'],
-      ['docs-audit', "effort: 'medium'"],
-    ] as const) {
-      const { body } = splitMeta(readFileSync(join(CATALOG, `${stem}.js`), 'utf8'));
-      expect(stripDeferredOptions(body)?.script).toContain(needle);
-    }
+    // A stage option is removed; the same word as data in a schema or a table is not.
+    const body =
+      "const S = { effort: str }\nconst T = [{ name: 'a', effort: 'medium' }]\nreturn await agent('p', { schema: S, effort: 'high' })\n";
+    const script = stripDeferredOptions(body)?.script;
+    expect(script).toContain('effort: str');
+    expect(script).toContain("effort: 'medium'");
+    expect(script).not.toContain("effort: 'high'");
   });
 });
 

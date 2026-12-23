@@ -1,4 +1,0 @@
-interface:
-  display_name: "Bug Investigation"
-  short_description: "Diagnose a failure to root cause; file issues on request"
-  default_prompt: "Investigate this failure to its root cause and report grounded evidence."

@@ -1,13 +1,8 @@
----
-name: report
-description: "Investigate a failure to its root cause with grounded evidence, hand the diagnosis to fix, and create a GitHub issue only when asked."
-category: investigation
-mutates: documents
----
+# Find the cause
 
-# Report
+Loaded by `fix` when a failure has no known cause. It ends in a diagnosis; the repair starts after it.
 
-Investigate; never fix. The deliverable is a diagnosis another agent can act on without reproducing the failure. Source edits belong to `fix`; creating an issue is a separate external write that happens only when the request asks for it or the user confirms it.
+Investigate; never fix. The deliverable is a diagnosis another agent can act on without reproducing the failure. Source edits belong to the repair that follows; creating an issue is a separate external write that happens only when the request asks for it or the user confirms it.
 
 ## When to use
 
@@ -44,7 +39,7 @@ Two further outcomes are first-class, not failures to hide. **No correct seam:**
 ## GitHub issue (only when asked)
 
 1. Search existing issues first; link an identical open issue instead of duplicating it.
-2. Compose the body from `references/issue-template.md`, with only the evidence that applies and a note for expected evidence that could not be captured.
+2. Compose the body from `issue-template.md`, beside this file,, with only the evidence that applies and a note for expected evidence that could not be captured.
 3. Present repository, title, labels (`bug` plus labels the repository already uses), and the body summary; create it through the GitHub connector when available, otherwise `gh` with the body passed as a file or stdin, never interpolated into a shell command — that is the rule for every payload this skill hands to a command line, not a detail of this one.
 4. Read the issue back and believe only the read-back: a create call that exits zero is not evidence that the body, the labels, or the target repository stored as you sent them, because permission to create an issue is routinely wider than permission to label one. A write that times out or answers ambiguously is not proof that nothing happened — find the record before retrying, or the retry files the issue twice. This holds for any external write, not only for an issue.
 5. If creation fails or authentication is missing, return the full report for manual submission.
@@ -53,4 +48,4 @@ The bug can also go on the Genie board with `genie task create --title "bug: <ti
 
 ## Handoff
 
-Pass the diagnosis to `fix` or to the caller. Your final message is the completion signal; it carries the diagnosis and names any expected evidence that could not be captured.
+Pass the diagnosis to the repair, or to the caller when only the cause was asked for. Your final message is the completion signal; it carries the diagnosis and names any expected evidence that could not be captured.

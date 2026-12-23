@@ -56,7 +56,7 @@ export const meta = {
 // .genie/brainstorms/wish-v6/FRAMEWORK-BRIEF.md,
 // .genie/brainstorms/wish-v6/WISH-DURATION-STUDY.md, .genie/brainstorms/wish-v6/COUNCIL.md,
 // skills/wish/SKILL.md, skills/review/SKILL.md, skills/fix/SKILL.md,
-// skills/work/SKILL.md and .claude/workflows/research-sweep.js.
+// skills/wish/references/execute-plan.md and .claude/workflows/research-sweep.js.
 //
 // FROZEN: objective, issue, context, slug, base, repairBudget, model, gateModel, publishModel, check,
 // install and timestamp arrive from the caller and no stage re-asks, narrows or widens any of them, and

@@ -1,4 +1,0 @@
-interface:
-  display_name: "Work"
-  short_description: "Execute approved wishes with evidence"
-  default_prompt: "Execute this approved wish in dependency order with scoped workers, independent review, and verified completion."

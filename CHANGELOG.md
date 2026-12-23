@@ -15,6 +15,13 @@ Wish: `wish/tui-native-selection`.
 
 ## Unreleased
 
+### Eight skills and six workflows removed
+
+- `wish` now also executes an approved plan (was `work`), and `fix` finds the cause of a failure first (was `report`).
+- Removed: the skills `authoring`, `docs`, `genie-hacks`, `refine`, `skill-audit` and `workfly`, and the workflows
+  `docs-audit`, `evidence-gate`, `pm-ledger-verify`, `skill-audit-sweep`, `skill-intake` and `workfly`.
+- See UPGRADING.md, "Eight skills and six workflows removed".
+
 ### mikro removed
 
 - `genie mikro` (`call`, `init`, `fixtures`, `bench`, `coach`), the `mikro/` engine copy, its agents and its CI are
