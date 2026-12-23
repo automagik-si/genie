@@ -239,7 +239,8 @@ DSH_HARNESS=/tmp/dsh-0.3.0-rc.2 npm test
 
 `client.js` is committed so git installs need no build. This package has its own gate, like
 `mikro/`: the repository's `bun test` and Biome skip it where noted in `bunfig.toml` and
-`biome.json`.
+`biome.json`. CI runs it in its own `genie-dsh` job on Linux, against the DSH release `ci.yml` pins,
+and the Quality Gate requires it.
 
 ## License
 

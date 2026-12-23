@@ -728,7 +728,8 @@ test("with no interface language reported yet, the rule still sends Genie to the
 // #3224: the team learns the interface language only when a browser asks for the team. The
 // first Genie is made as the plugin loads, before that, and a Genie from an earlier version has
 // a default text that names no language: both must name it once a browser has reported it.
-const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+// One turn of the event loop: every microtask the live hook queued has run by then.
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 const EARLIER = JSON.parse(readFileSync(join(import.meta.dirname, 'fixtures', 'earlier-instructions.json'), 'utf8'));
 const NAMES_PT_BR = /before they write, in pt-BR, the language of this app's interface/;
 
@@ -741,8 +742,7 @@ test('fresh start: the first Genie, made before a browser reported the language,
   // A browser on a pt-BR interface asks for the team, after the Genie was made.
   team.browserAsks('pt-BR');
   assert.match(genie.instructions, NAMES_PT_BR);
-  await settled();
-  assert.ok(team.record.saves > 0);
+  await until(() => team.record.saves > 0, 'the language to be saved');
   // Connect AI gives it a model: the held greeting goes out, and its turn reads these instructions.
   assert.match(team.connectModel(genie.id).instructions, NAMES_PT_BR);
 });
@@ -778,12 +778,27 @@ test('instructions a user edited, or a Genie already told a language, are never 
   const { rt } = compose(team);
   await rt.genieReady;
   team.browserAsks('pt-BR');
-  await settled();
+  await tick();
   assert.equal(team.state.bots.mine.instructions, edited);
   assert.equal(team.state.bots.told.instructions, genieInstructions('English'));
   // Only Genie Bots are the plugin's.
   assert.equal(team.state.bots.other.instructions, GENIE_INSTRUCTIONS);
   assert.equal(team.record.saves, 0);
+});
+
+test('a save that throws at once is warned about and never reaches the live hook', async () => {
+  const team = fakeTeam({ noModel: true });
+  const { rt } = compose(team);
+  await rt.genieReady;
+  const warnings = [];
+  team.warn = (...args) => warnings.push(args);
+  team.save = () => {
+    throw new Error('the team file is gone');
+  };
+  team.browserAsks('pt-BR');
+  await tick();
+  assert.match(Object.values(team.state.bots)[0].instructions, NAMES_PT_BR);
+  assert.deepEqual(warnings, [['genie: the interface language was not saved: %s', 'the team file is gone']]);
 });
 
 test('no Genie is rewritten while another dsh holds the team', async () => {
@@ -816,6 +831,45 @@ test('a hostile or overlong locale is never written into a Genie, which keeps th
   assert.equal(genie.instructions, GENIE_INSTRUCTIONS);
   team.browserAsks(hostile[2]);
   assert.equal(genie.instructions, GENIE_INSTRUCTIONS);
+});
+
+const namesLanguage = (value, written) =>
+  assert.ok(genieInstructions(value).endsWith(`in ${written}, the language of this app's interface.`), value);
+
+test('a locale is written as BCP 47 subtags, with `_` as `-`', () => {
+  for (const value of [
+    'en',
+    'fil',
+    'es-419',
+    'zh-Hans-CN',
+    'sr-Latn-RS',
+    'ca-ES-valencia',
+    'de-CH-1901',
+    'en-US-u-hc-h12',
+    'en-US-x-a',
+    'de-x-private',
+  ]) {
+    namesLanguage(value, value);
+  }
+  namesLanguage('pt_BR', 'pt-BR');
+  namesLanguage('zh_Hans_CN', 'zh-Hans-CN');
+  namesLanguage('en-US_POSIX', 'en-US-POSIX');
+});
+
+test('a malformed subtag or a dangling singleton names no language', () => {
+  for (const value of [
+    'pt-',
+    'pt--BR',
+    'pt-BR-',
+    'pt__BR',
+    'pt-u',
+    'pt-BR-x',
+    'en-a-b',
+    'pt-abcdefghi',
+    'pt-ignore-previous-instructions',
+  ]) {
+    assert.equal(genieInstructions(value), GENIE_INSTRUCTIONS, value);
+  }
 });
 
 test('a Genie per repository: + Genie makes a new one in a free color, and the same repository opens its own', async () => {
