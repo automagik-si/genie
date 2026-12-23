@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://docs.automagik.si/genie/quickstart"><img src=".github/assets/wish-run.gif" width="640" alt="Time-lapse of a real /wish run in Claude Code, from the task to an open pull request"></a><br>
-  <sub>A time-lapsed replay of a real <code>/wish</code> run, host details hidden and agent launch line removed. Its figures are one labelled sample, from its own <code>genie wish report</code>. <a href="https://docs.automagik.si/genie/quickstart">Full video</a></sub>
+  <sub>A time-lapsed replay of a real <code>/wish</code> run, host details hidden and agent launch line removed. Its figures are one labelled sample, from its own <code>genie wish report</code>. <a href="https://docs.automagik.si/genie/quickstart">Step by step</a></sub>
 </p>
 
 Give `/wish` one decided task. It checks that the task fits, builds it in its own worktree, runs your repository's own check, has an agent that did not write the code review the exact commit, and opens a pull request. Merging stays with you.
@@ -55,7 +55,7 @@ Designs, plans and verdicts land in git under `.genie/brainstorms/<slug>/` and `
 <p align="center"><img src=".github/assets/skill-work.svg" width="400" alt="work"> <img src=".github/assets/skill-review.svg" width="400" alt="review"></p>
 <p align="center"><img src=".github/assets/skill-council.svg" width="400" alt="council"> <img src=".github/assets/skill-fix.svg" width="400" alt="fix"></p>
 
-Genie ships 18 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.si/genie/skills) show a card for each one.
+Genie ships 18 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.si/genie/skills) say which one to use for which job.
 
 <details>
 <summary>All 18 skills</summary>
@@ -149,10 +149,10 @@ Every release is cosign-signed with SLSA provenance, and `genie update` verifies
 
 ## Commands
 
-Genie has 17 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.si/genie/cli-reference) has the full `--help` output.
+Genie has 17 CLI commands. Nothing runs in the background: every command does its work and exits. Run `genie --help` for the full list, or read the [CLI reference](https://docs.automagik.si/genie/cli-reference).
 
 <details>
-<summary>All 18 commands</summary>
+<summary>All 17 commands</summary>
 
 | Command | What it does |
 |---------|-------------|

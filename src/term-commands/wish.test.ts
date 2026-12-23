@@ -148,8 +148,7 @@ describe('genie wish lint', () => {
 
   /**
    * `--dir` is a DECLARED Commander option here, so an unknown flag is Commander's
-   * own error through genie's global handler — exit 1, the same path
-   * `genie mikro call` with no agent takes. The runtime's `--wishes-dir` usage
+   * own error through genie's global handler — exit 1. The runtime's `--wishes-dir` usage
    * refusal (exit 2) belongs to `bun scripts/wishes-lint.ts`, which is the surface
    * that still parses argv itself.
    */

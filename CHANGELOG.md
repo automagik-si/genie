@@ -26,6 +26,8 @@ Wish: `wish/tui-native-selection`.
 
 ### Selectable Mikro engines and independent source package
 
+Shipped up to v6.261223.3 and superseded by "mikro removed" above.
+
 - Mikro lives in the history-preserving `mikro/` Node/npm package with its own
   lockfile, checks and CI; it remains outside the Genie binary and release payload.
 - `genie mikro call --engine rlm|pi` selects the real backend while retaining
