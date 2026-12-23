@@ -105,11 +105,6 @@ const TIER_MAP: Record<string, Record<string, Tier>> = {
     'judge:dispositions': 'reasoner',
     'judge:restate': 'reasoner',
   },
-  'observability-review.js': {
-    'measure:annotations': 'worker',
-    'diagnose:sessions': 'reasoner',
-    'propose:rules': 'reasoner',
-  },
 };
 
 // The label of one call: a quoted literal whole, or a template literal up to its first `${`.

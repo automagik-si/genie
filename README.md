@@ -83,16 +83,15 @@ Genie ships 18 skills. The [skill catalog](skills/README.md) groups them by cate
 
 ## Workflows
 
-A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie ships 12. The [Workflows docs](https://docs.automagik.si/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `docs`, `research`, `skill-audit`, `workfly`) run the same stages by hand.
+A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie ships 11. The [Workflows docs](https://docs.automagik.si/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `docs`, `research`, `skill-audit`, `workfly`) run the same stages by hand.
 
 <details>
-<summary>All 12 saved workflows</summary>
+<summary>All 11 saved workflows</summary>
 
 - `brainstorm`: runs one round of a brainstorm whose state lives in `DRAFT.md`, so you answer between rounds, and ends in a reviewed `DESIGN.md`
 - `council`: architecture, delivery, product, security and dissent lenses, then a synthesis; assess only
 - `docs-audit`: audits every documentation surface against the live product and ranks the drift; assess only
 - `evidence-gate`: verifies a frozen contract of files, commands and claims against the artifact it covers; its only write is the report
-- `observability-review`: reviews traced Claude Code sessions in Phoenix and proposes rule changes, each tied to cited evidence; proposal only
 - `pm-ledger-verify`: adversarial lenses over uncommitted wish ledger edits
 - `research-sweep`: investigates a frozen question against a frozen source list and keeps every claim cited; read only
 - `skill-audit-sweep`: sweeps the shipped skills into a keep, improve, update, merge or retire table; assess only
@@ -149,7 +148,7 @@ Every release is cosign-signed with SLSA provenance, and `genie update` verifies
 
 ## Commands
 
-Genie has 17 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.si/genie/cli-reference) has the full `--help` output.
+Genie has 16 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.si/genie/cli-reference) has the full `--help` output.
 
 <details>
 <summary>All 18 commands</summary>
@@ -165,7 +164,6 @@ Genie has 17 CLI commands. Nothing runs in the background: every command does it
 | `genie idea` | Capture an idea into the roadmap board's Idea lane |
 | `genie init` | Set up per-repository state and remove Genie's own historical MCP entries, backup first |
 | `genie install` | Finish a verified install and deliver the skills under the consent scope you chose |
-| `genie metrics` | Opt-in lifecycle capture, off until `metrics enable`: a machine-local ledger of card events with the runtime session they ran in; `metrics export` reports time per lifecycle transition and each task's tokens and USD from the usage meter (`usagemeter`, through `genie-rs usage`; `–` when the meter cannot answer, never 0) and, with `--phoenix`, sends the intervals to a Phoenix you name; `metrics prices update` still stores an optional LiteLLM price table, which nothing prices with since the meter cutover |
 | `genie setup` | Configure Genie |
 | `genie shortcuts` | Manage tmux keyboard shortcuts |
 | `genie task` | Inspect and drive task state |

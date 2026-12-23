@@ -70,9 +70,6 @@ const WORKSPACE_EXEMPT = new Set([
   // sqlite-backed self-resolving DB as `task`/`board`; it must work in a fresh
   // repo with no workspace.json (QA: `genie idea` on a fresh repo).
   'idea',
-  // `metrics` is the opt-in capture switch: it reads and writes only
-  // `<GENIE_HOME>/metrics/`, never `.genie/workspace.json`.
-  'metrics',
   // `wish` fronts the wish-document linter, and its whole point is that it
   // reports on ANOTHER repository's `.genie/wishes` — the repositories a genie
   // workspace was never created in. Gating it would prompt for `genie init`
