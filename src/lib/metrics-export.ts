@@ -7,8 +7,7 @@
  *      `(db, task, event, kind, at)` — a line whose transaction rolled back, or
  *      whose database is gone, is counted unmatched and never used.
  *   3. Per card, consecutive matched events form intervals (`claim→report`,
- *      `report→move`, …) with their wall-clock time and the mikro offload cost
- *      inside them (`metrics-offload.ts`).
+ *      `report→move`, …) with their wall-clock time.
  *   4. Per repository the verified ledger names, task tokens and USD come from the
  *      Rust meter: one `genie-rs usage` call (`usagemeter query --by task`, with
  *      the repository's previous names as `--repo-alias`, owned by
@@ -28,8 +27,8 @@
 import { Database } from 'bun:sqlite';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { type CaptureLine, type RuntimeSession, isCanonicalRepoDb } from './metrics-capture.js';
-import { type OffloadUsage, offloadInWindow, readOffloadRows, repoRootOfDb } from './metrics-offload.js';
 
 export interface Interval {
   db: string;
@@ -42,8 +41,6 @@ export interface Interval {
   durationMs: number;
   /** The runtime session the opening event was written in, as captured. */
   session: RuntimeSession;
-  /** mikro runs this repository logged inside the window (another provider, priced by mikro); null when no ledger. */
-  offload: OffloadUsage | null;
 }
 
 export interface LedgerRead {
@@ -114,18 +111,13 @@ function storedEventKeys(path: string, group: CaptureLine[]): Set<string> {
   return keys;
 }
 
-/** Consecutive matched events of one card → intervals, with the mikro offload cost inside each. */
+/** Consecutive matched events of one card → intervals. */
 export function buildIntervals(matched: CaptureLine[]): Interval[] {
   const byCard = new Map<string, CaptureLine[]>();
   for (const line of matched) {
     const key = `${line.db}\u0000${line.task}`;
     byCard.set(key, [...(byCard.get(key) ?? []), line]);
   }
-  const offloadRows = new Map<string, ReturnType<typeof readOffloadRows>>();
-  const rowsFor = (root: string) => {
-    if (!offloadRows.has(root)) offloadRows.set(root, readOffloadRows(root));
-    return offloadRows.get(root) ?? null;
-  };
   const intervals: Interval[] = [];
   for (const events of byCard.values()) {
     events.sort((a, b) => a.at - b.at || a.event - b.event);
@@ -142,15 +134,8 @@ export function buildIntervals(matched: CaptureLine[]): Interval[] {
         endAt: to.at,
         durationMs: to.at - from.at,
         session: from.session,
-        offload: null,
       });
     }
-  }
-  // mikro rows carry a repository, not a session: an attempt inside two cards' windows of one repo is ambiguous.
-  for (const interval of intervals) {
-    const root = repoRootOfDb(interval.db);
-    const others = intervals.filter((o) => o.task !== interval.task && repoRootOfDb(o.db) === root);
-    interval.offload = offloadInWindow(rowsFor(root), interval.startAt, interval.endAt, others);
   }
   return intervals;
 }
@@ -160,14 +145,10 @@ export interface TransitionSummary {
   n: number;
   p50Minutes: number;
   p90Minutes: number;
-  /** mikro offload cost summed over the transition's intervals; null when any interval's offload is unknown (a partial sum is not a total). */
-  offloadUsd: number | null;
 }
 
 const quantile = (sorted: number[], q: number) =>
   sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0;
-const allOrNull = (values: Array<number | null>): number | null =>
-  values.length > 0 && !values.includes(null) ? (values as number[]).reduce((sum, v) => sum + v, 0) : null;
 
 export function summarize(intervals: Interval[]): TransitionSummary[] {
   const groups = new Map<string, Interval[]>();
@@ -181,8 +162,6 @@ export function summarize(intervals: Interval[]): TransitionSummary[] {
         n: group.length,
         p50Minutes: quantile(minutes, 0.5),
         p90Minutes: quantile(minutes, 0.9),
-        // A partial sum is not a total: one interval whose offload bill is unknown makes the transition's unknown.
-        offloadUsd: allOrNull(group.map((i) => i.offload?.costUsd ?? null)),
       };
     })
     .sort((a, b) => b.n - a.n || a.transition.localeCompare(b.transition));
@@ -195,11 +174,9 @@ export function formatSummary(
   // `ignored` appears only when it is not zero, so a ledger with nothing to ignore prints what it always did.
   const head = `ledger lines ${stats.lines}, unmatched ${stats.unmatched}, corrupt ${stats.corrupt}${stats.ignored ? `, ignored ${stats.ignored}` : ''}`;
   if (rows.length === 0) return `${head}\nno intervals yet: a card needs two captured events\n`;
-  const out = [head, 'transition\tn\tp50min\tp90min\toffloadUsd'];
+  const out = [head, 'transition\tn\tp50min\tp90min'];
   for (const r of rows) {
-    out.push(
-      `${r.transition}\t${r.n}\t${r.p50Minutes.toFixed(1)}\t${r.p90Minutes.toFixed(1)}\t${r.offloadUsd === null ? '-' : r.offloadUsd.toFixed(4)}`,
-    );
+    out.push(`${r.transition}\t${r.n}\t${r.p50Minutes.toFixed(1)}\t${r.p90Minutes.toFixed(1)}`);
   }
   return `${out.join('\n')}\n`;
 }
@@ -256,6 +233,9 @@ export type GenieRsBin = { path: string } | { missing: string };
 
 const GENIE_RS_TIMEOUT_MS = 15_000;
 const GENIE_RS_MAX_BYTES = 2 * 1024 * 1024;
+
+/** The repository root a per-repo genie.db belongs to: `<root>/.genie/genie.db`. */
+const repoRootOfDb = (db: string): string => dirname(dirname(db));
 
 /** The repository roots the verified ledger names, each once, in first-seen order. */
 export function ledgerRepos(matched: CaptureLine[]): string[] {

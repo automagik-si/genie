@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { SEEDED_AGENTS } from './mikro/init';
 
 const ROOT = join(import.meta.dir, '..');
 
@@ -536,10 +535,6 @@ describe('Group E release and documentation contracts', () => {
       "'tsconfig.json'",
       "'scripts/build-binary.sh'",
       "'scripts/json-top-level-string.js'",
-      // The mikro runtime ships inside the binary and its default agents are
-      // staged into templates/: both are release-payload inputs like any other.
-      "'scripts/mikro/**'",
-      "'.mikro/agents/**'",
       // The workflow catalog is staged into templates/ and delivered to
       // ~/.claude/workflows by the workflows channel.
       "'.claude/workflows/**'",
@@ -559,33 +554,6 @@ describe('Group E release and documentation contracts', () => {
     expect(workflow).toContain('agents/openai.yaml');
     expect(buildHelperInputs()).toContain('scripts/skills-lint.ts');
     for (const helper of buildHelperInputs()) expect(workflow).toContain(`- '${helper}'`);
-  });
-
-  test('the default mikro agents ship inside templates/, from the one tracked copy', () => {
-    // Decision 3 of `global-workflows-local-mikro`: the tarball's top-level member
-    // set is frozen (the 5.260901.1 incident), and `templates/` already converges to
-    // <GENIE_HOME>/templates on install and update — so the shipped agents are staged
-    // INTO it rather than added as a ninth member or duplicated in the repository.
-    const script = read('scripts/build-binary.sh');
-    expect(script).toContain('${STAGE}/templates/mikro/agents/${agent}');
-    // `mikro-coach` ships too, and is deliberately NOT one of the agents `genie mikro
-    // init` seeds: it is the TOOL a coaching round runs, so `genie mikro coach` has to
-    // resolve it on a host whose repository never carried it, while a repository
-    // specializes only the two workers. The two lists are pinned against each other
-    // here so neither can drift alone.
-    expect(script).toContain('SHIPPED_AGENTS=(wish-context review-prep mikro-coach)');
-    const shipped = ['wish-context', 'review-prep', 'mikro-coach'];
-    for (const agent of shipped) {
-      expect(script).toContain(`"templates/mikro/agents/${agent}/agent.yaml"`);
-      expect(script).toContain(`"templates/mikro/agents/${agent}/SYSTEM.md"`);
-      for (const file of ['agent.yaml', 'SYSTEM.md']) {
-        expect(existsSync(join(ROOT, '.mikro', 'agents', agent, file))).toBe(true);
-        // Nothing staged under templates/ may be a symlink or a special file.
-        expect(lstatSync(join(ROOT, '.mikro', 'agents', agent, file)).isFile()).toBe(true);
-      }
-    }
-    expect([...SEEDED_AGENTS].every((agent) => shipped.includes(agent))).toBe(true);
-    expect([...SEEDED_AGENTS]).not.toContain('mikro-coach');
   });
 
   test("genie-rs ships inside plugins/ at 0755, built for each leg's Rust target, beside an Apache-2.0 LICENSE", () => {

@@ -4,7 +4,7 @@
  *   metrics enable    create <GENIE_HOME>/metrics/capture.on (the one switch)
  *   metrics disable   remove the switch; the ledger is kept
  *   metrics status    what is on, where the ledger is, which runtime session this shell is in
- *   metrics export    ledger + task_events → per-transition time (and mikro offload cost); per-task
+ *   metrics export    ledger + task_events → per-transition time; per-task
  *                     tokens and USD from the Rust meter (`genie-rs usage` → `usagemeter query --by task`);
  *                     `--phoenix` projects the intervals to a Phoenix the operator configured
  *   metrics prices    update|status a stored copy of LiteLLM's price table. Since the meter cutover

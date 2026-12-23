@@ -1,6 +1,6 @@
 # Genie Hacks Catalog
 
-The local registry powering `genie-hacks list|search|show|help`. Canonical published page: https://docs.automagik.dev/genie/hacks (source `genie/hacks.mdx` in automagik-si/docs). Every entry is grounded on the live CLI (`genie --help` is the source of truth).
+The local registry powering `genie-hacks list|search|show|help`. Canonical published page: https://docs.automagik.si/genie/hacks (source `genie/hacks.mdx` in automagik-si/docs). Every entry is grounded on the live CLI (`genie --help` is the source of truth).
 
 ## Categories
 
@@ -169,22 +169,6 @@ The local registry powering `genie-hacks list|search|show|help`. Canonical publi
   ```
 - **Benefit:** Worktree isolation for the files without fragmenting the state.
 - **When to use:** Every time work fans out. Never copy `genie.db` between worktrees — that creates two histories `task sync` then has to merge.
-
-### hack: microagent-taste
-- **ID:** `microagent-taste`
-- **Title:** Teach a Microagent the Repository's Own Taste
-- **Category:** skills
-- **Problem:** A general model keeps missing conventions that are obvious to everyone on the team, and there is no way to tell whether a prompt change actually helped.
-- **Solution:** `genie mikro` runs repository-local microagents — a prompt plus an answer schema, returning validated JSON whose every citation is checked against the tree. Build a fixture set from the repository's own commits, score the agent mechanically, then run a coaching round that patches a copy of the prompt and benches before and after. Agents resolve repo-first: the flag, then the invoking checkout's `.mikro/agents/<agent>/agent.yaml`, then the release templates — and the answer names which source won.
-- **Code:**
-  ```bash
-  genie mikro init
-  genie mikro fixtures --from-commits HEAD~50..HEAD --agent wish-context
-  genie mikro bench wish-context
-  genie mikro coach wish-context
-  ```
-- **Benefit:** A prompt change stops being a vibe and becomes a before-and-after number over fixtures drawn from your own commits.
-- **When to use:** Any narrow, repeated judgement where the same conventions would otherwise be re-explained in every prompt.
 
 ### hack: read-doctors-json
 - **ID:** `read-doctors-json`

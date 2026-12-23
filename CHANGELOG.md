@@ -15,6 +15,15 @@ Wish: `wish/tui-native-selection`.
 
 ## Unreleased
 
+### mikro removed
+
+- `genie mikro` (`call`, `init`, `fixtures`, `bench`, `coach`), the `mikro/` engine copy, its agents and its CI are
+  gone. mikro itself is retired and its repository, automagik-si/mikro, is archived.
+- The `wish` scout and reviewer now carry the useful part in their own instructions: tests, project rules and open
+  questions per planned file; every promise turned into a check; risky files flagged; only lines they opened cited.
+- `genie wish report --summary` and `genie metrics export` lose their offload cost column.
+- See UPGRADING.md, "`genie mikro` removed".
+
 ### Selectable Mikro engines and independent source package
 
 - Mikro lives in the history-preserving `mikro/` Node/npm package with its own

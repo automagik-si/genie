@@ -74,8 +74,7 @@ describe('wish skill fronts the wish workflow', () => {
   test("the denylist the script declares is the set the skill's native fallback describes", () => {
     // The script's DENYLIST is the single source and the front door names every entry, so the two
     // sides are pinned as SETS, not as a sample: a new entry the table omits and a table rule the
-    // script dropped are both red. The entries are lifted with the regex `scripts/mikro/triage.ts`
-    // already uses, so the run-time mirror and this pin cannot read the const differently.
+    // script dropped are both red.
     const block = /^const DENYLIST = \[([\s\S]*?)^\]$/m.exec(script);
     if (!block) throw new Error('wish.js: DENYLIST not found');
     const declared = [...block[1].matchAll(/'((?:[^'\\]|\\.)*)'/g)].map((m) => m[1] as string);

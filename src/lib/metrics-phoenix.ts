@@ -98,7 +98,7 @@ export interface PhoenixSpan {
   attributes: Record<string, string | number | boolean>;
 }
 
-/** A span carries the interval's time and offload; per-transition tokens left the export with the meter cutover (D5). */
+/** A span carries the interval's time; per-transition tokens left the export with the meter cutover (D5). */
 export function intervalSpan(interval: Interval, salt: string): PhoenixSpan {
   const attributes: Record<string, string | number | boolean> = {
     'openinference.span.kind': 'CHAIN',
@@ -112,13 +112,6 @@ export function intervalSpan(interval: Interval, salt: string): PhoenixSpan {
   };
   if (interval.session.id) attributes['session.id'] = interval.session.id;
   if (interval.session.source) attributes['genie.runtime'] = interval.session.source;
-  if (interval.offload) {
-    attributes['genie.offload.attempts'] = interval.offload.attempts;
-    attributes['genie.offload.failed'] = interval.offload.failed;
-    attributes['genie.offload.ambiguous'] = interval.offload.ambiguous;
-    if (interval.offload.tokens !== null) attributes['genie.offload.tokens'] = interval.offload.tokens;
-    if (interval.offload.costUsd !== null) attributes['genie.offload.cost_usd'] = interval.offload.costUsd;
-  }
   return {
     name: `genie:${interval.transition}`,
     context: {

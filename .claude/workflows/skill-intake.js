@@ -71,18 +71,6 @@ const CATEGORIES = ['lifecycle', 'routing', 'delivery', 'investigation', 'author
 const MUTATES = ['none', 'documents', 'repo', 'external']
 const BARE_REASONS = ['duplicate', 'superseded', 'low value', 'no value', 'not useful', 'too long']
 
-// The cheap pass goes through the `mikro_query` MCP tool, never `bun scripts/mikro/call.ts`.
-// That CLI validates the microagent answer against `SCHEMAS[agent]` in
-// `scripts/mikro/schemas.ts`, and no shipped microagent schema can carry a
-// {candidate, shippedSkill, evidence, readFrom} map: `wish-context` — the closest in shape
-// and the one wish.js dispatches — requires {intent, facts[], plan{approach, files[],
-// validationCommand, focusedTest}, estimate{files, insertions}} and verifies every cited
-// `path:line` on disk, so the call could only exit zero by fabricating a plan, a validation
-// command and an estimate. The constraint is therefore NOT "a name outside `.mikro/agents/`":
-// it is an agent whose zod schema can carry this answer. When the tool is unavailable the
-// stage answers the question itself at low effort; `ran: false` is for a genuine failure.
-const MIKRO_OVERLAP_TOOL = 'mikro_query'
-
 const str = { type: 'string' }
 const bool = { type: 'boolean' }
 const int = { type: 'integer' }
@@ -336,10 +324,10 @@ function overlapPrompt(job, roster, catalogue) {
     'One cheap pass, one attempt, no retry loop. For each roster name below, name the single closest shipped skill and the evidence you actually read for it.',
     section('Roster', roster),
     block('Shipped catalogue table (already read for you)', catalogue),
-    `Run it as one cheap call to the ${MIKRO_OVERLAP_TOOL} MCP tool over the roster and the table above — or, where that tool is unavailable, answer the same question yourself at low effort from candidate frontmatter and the table above. Do not route it through a microagent CLI whose schema cannot carry these rows.`,
+    'Answer it yourself at low effort from candidate frontmatter and the table above.',
     'Return closestShipped[] as {candidate, shippedSkill, evidence, readFrom}. readFrom is REQUIRED and names what you actually read; set frontmatterOnly when the only evidence is the candidate own frontmatter description, because that evidence is near-worthless.',
     'This is a cross-check on the shards neighbour choice, never evidence of overlap. Claim no disposition and rank nothing.',
-    'Return ran: false with the reason in note ONLY when you could neither call the tool nor answer the question yourself. An unavailable tool is not by itself a reason to skip: the fallback is to answer it directly at low effort. Never invent rows. The intake continues either way and says whether the pass ran.',
+    'Return ran: false with the reason in note ONLY when you could not answer the question. Never invent rows. The intake continues either way and says whether the pass ran.',
     READ_ONLY,
   ])
 }

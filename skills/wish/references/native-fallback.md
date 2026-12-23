@@ -41,6 +41,8 @@ Do not change a dirty shared checkout. Read repository policy and relevant path-
 
 Give the scout the frozen job and read-only repository access. Permit file/search reads, `git status`, `git ls-files`, `git log`, `git show`, `git diff`, pickaxe/line-history/blame, read-only issue/PR queries and command help. Permit the bundled design verifier only as specified below. No source writes, installation, task-state mutation, commits, push, PR creation, comments or reviews.
 
+The scout searches from the two to five most distinctive words of the objective and reads only the seam they lead to. For every file it plans, it finds the tests that name or import it and the lines of `CLAUDE.md`, `AGENTS.md` or `.claude/rules` that name it; a test the change must alter goes in `files` beside the file it pins. Every change the objective names gets at least one file and its test. At most five open decisions go in `unknowns`. It cites only a path and line it opened in this run, spelled from the repository root, and drops what it did not open.
+
 Require this structured output:
 
 | Field | Contents |
@@ -157,6 +159,8 @@ Empty selected command is `blocked`. Record what is absent/refused, and that not
 ## Review (`review:diff`, then `review:round-<n>`)
 
 A **different, read-only reviewer from the author** scores the exact SHA. Input: frozen contract/criteria, exact SHA, worktree, the path of the cumulative diff the coordinator wrote to a file outside the worktree (a fresh one per reviewed SHA), its base id, the actual file set and full denylist. The reviewer starts at that diff file, within the stop point of the `review` skill, and inspects each individual commit since the merge-base in order (`git log --reverse`, `git show`). Permit only git/file/history/search reads, never validation runs, writes, commits, push or forge posts. To trace a finding or check a criterion, read commit bytes by SHA (`git show <SHA>:<path>`), its own diff (`git diff <SHA>^ <SHA>`) and the cumulative diff against the recorded merge-base; repair review covers the full delivered change, not just the last repair.
+
+Before scoring, within that stop point, the reviewer finds the tests and project-rule lines that name each changed file, and turns each promise in the commit messages into a check: the line to read or the search to run that would prove it false. It flags a deleted or weakened test, a changed file with no test, a trust-boundary file and a diff far larger than its messages describe, as `note` unless a criterion breaks. It cites only lines it opened.
 
 Require `{verdict: 'SHIP'|'FIX-FIRST'|'BLOCKED', findings, blocking, diffFiles, denylistHits, criteriaAddedAfterReading, unchecked}`. `unchecked` lists the criteria, files and checks not covered, empty when complete; an unchecked criterion keeps its finding as `note`, unverified. Give **one evidence-bearing finding per frozen criterion**: `{severity: 'blocking'|'major'|'minor'|'note', criterion, claim, provenance}` with exact criterion text and committed file:line or quoted read-only output. `blocking` entries carry `{claim, provenance, whatWouldClose}`. Missing provenance is unverified, never a scored pass. Criteria invented after reading are declared, not silently added/scored.
 
