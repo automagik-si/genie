@@ -129,11 +129,19 @@ describe('CLAUDE.md path-scoped rules drift guard', () => {
       '.claude/rules/workflows-channel.md': 'The workflows channel is the skills channel',
       '.claude/rules/dsh-skills-source.md': 'is also the DSH body',
       '.claude/rules/release-pipeline.md': 'verifies a public release with NO GitHub credential',
+      '.claude/rules/cli-commands.md': 'The product MCP server, the UI bridge',
+      '.claude/rules/state-engine.md': '`tasks.wish` is a lifecycle slug',
+      '.claude/rules/metrics.md': 'never an agent-called span API',
     };
     for (const [file, anchor] of Object.entries(anchors)) {
       expect(readFileSync(join(ROOT, file), 'utf8')).toContain(anchor);
       expect(CLAUDE_MD, `${anchor} is back in the CLAUDE.md floor`).not.toContain(anchor);
     }
+  });
+
+  test('the floor every session pays for stays short', () => {
+    // It grew to 7,000 words before 2026-12. A detail belongs in the rule file of the code it is about.
+    expect(CLAUDE_MD.split(/\s+/).length).toBeLessThan(1500);
   });
 
   test('the floor keeps the rules with no derivable glob and the ownership rules', () => {
