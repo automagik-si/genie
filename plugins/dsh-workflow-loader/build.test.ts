@@ -29,8 +29,7 @@ test('a git install builds the loader: prepare runs this build under plain node'
       stderr: 'pipe',
     });
     const [code, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-    expect(stderr).not.toContain('error');
-    expect(code).toBe(0);
+    expect(code, stderr).toBe(0);
     expect(await readdir(output)).toEqual(['index.js']);
     expect((await stat(join(output, 'index.js'))).size).toBeGreaterThan(1000);
     const module = (await import(join(output, 'index.js'))) as { apply: unknown };

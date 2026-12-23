@@ -173,6 +173,30 @@ Host was not booted there. Mounting the row per preset on
 `web` would change how it ships, so it is listed under *Not done yet* rather than
 worked around.
 
+## Install from git
+
+A git install builds the plugin on your machine, so pnpm, which `dsh plugin` runs, has to be
+allowed to run that build:
+
+```sh
+dsh plugin --profile headless add 'git+https://github.com/automagik-si/genie.git#<commit>&path:/plugins/dsh-workflow-loader'
+```
+
+The first try fails with `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED` and prints the key to add under
+`allowBuilds` in the profile's `pnpm-workspace.yaml` (`<DSH_HOME>/profiles/headless/`). The key
+is the package name plus the source pnpm resolved, and the name alone is not enough (pnpm 12.18),
+so copy it as printed and run the command again. From GitHub it has this shape:
+
+```yaml
+allowBuilds:
+  '@automagik/genie-dsh-workflow-loader@https://codeload.github.com/automagik-si/genie/tar.gz/<commit>#path:/plugins/dsh-workflow-loader': true
+```
+
+The build is `node build.mjs`, under Node 22.12 or later, and fetches `esbuild` from the
+registry. Bun does not have to be installed. The repository has a `bun.lock`, so pnpm 12.18
+installs the build's dependencies with a Bun it downloads itself when there is none, which needs
+the network; pnpm 10.34 used npm.
+
 ## Configuration
 
 | Field | Default | Meaning |

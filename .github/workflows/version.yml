@@ -72,14 +72,17 @@ jobs:
     if: >-
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
-       !contains(github.event.workflow_run.head_commit.message, '[auto-version]') &&
-       !contains(github.event.workflow_run.head_commit.message, '[release-manifest]') &&
+       !startsWith(github.event.workflow_run.head_commit.message, 'chore(version): bump to ') &&
+       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release): advance eligible manifests ') &&
        (
          (github.event.workflow_run.head_branch == 'main') ||
          (github.event.workflow_run.head_branch == 'dev')
        ))
+    # The two bot commits are matched by how they START, never by a marker anywhere in the
+    # message: a squashed promotion lists every commit it holds, bumps included, and the old
+    # contains() check silently skipped the stable tag of #3303.
     # main promotion is verified by the "Verify dev promotion" STEP
-    # below (merge-commit message OR content match against dev), not by a
+    # below (merge-commit message, squash of dev, OR content match against dev), not by a
     # message-only expression here. Message-only gating silently skipped the
     # stable release whenever a dev→main PR was rebase- or squash-merged
     # (observed #2537 2026-07-09 and #2542 2026-07-10: main advanced, stable
@@ -127,9 +130,9 @@ jobs:
 
       # Promotion gate for the no-bump (main) path. A promotion is a
       # push whose head commit is a dev merge commit ("Merge pull request …
-      # /dev") OR whose content equals dev's tip — the latter is what a
-      # rebase- or squash-merged dev→main PR produces (no merge commit, so
-      # message checks can never see it). The two generated channel manifests
+      # /dev"), OR the squash of a PR whose head commit dev holds (the usual way
+      # here; a PR from any other branch squashed onto main never is one), OR
+      # whose content equals dev's tip (a rebase). No credential is needed. The two generated channel manifests
       # are excluded from the content diff: release-publish commits them to main
       # only, so a rebased promotion's tree always differs from dev there.
       # If dev advanced past the PR head before this runs, the content check
@@ -140,13 +143,20 @@ jobs:
         if: steps.context.outputs.should_bump == 'false'
         run: |
           SUBJECT="$(git show -s --format=%s HEAD)"
+          # GitHub ends a squash subject with its PR number.
+          SQUASHED_PR="$(printf '%s' "${SUBJECT}" | sed -nE 's/^.* \(#([0-9]+)\)$/\1/p')"
+          git fetch origin dev --quiet
           PROMOTED=false
           REASON="not a dev promotion"
           if printf '%s' "${SUBJECT}" | grep -q '^Merge pull request' && printf '%s' "${SUBJECT}" | grep -q '/dev'; then
             PROMOTED=true
             REASON="dev merge commit"
+          elif [ -n "${SQUASHED_PR}" ] &&
+            git fetch origin "refs/pull/${SQUASHED_PR}/head" --quiet &&
+            git merge-base --is-ancestor FETCH_HEAD origin/dev; then
+            PROMOTED=true
+            REASON="squash of #${SQUASHED_PR}, whose commits dev holds"
           else
-            git fetch origin dev --quiet
             if git diff --quiet origin/dev HEAD -- . \
                 ':(exclude).well-known/latest.json' \
                 ':(exclude).well-known/dev.json' \
@@ -160,7 +170,7 @@ jobs:
           if [ "${PROMOTED}" = "true" ]; then
             echo "Promotion verified: ${REASON}"
           else
-            echo "::notice ::release-trigger.promotion_unverified head commit is neither a dev merge commit nor content-identical to dev — stable dispatch skipped"
+            echo "::notice ::release-trigger.promotion_unverified head commit is neither a dev merge commit, a squash of dev, nor content-identical to dev — stable dispatch skipped"
           fi
 
       - name: Configure git

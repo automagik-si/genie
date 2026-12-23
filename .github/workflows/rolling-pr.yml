@@ -109,9 +109,8 @@ jobs:
           - Human reviews and merges when ready
           - Label `ready-to-merge` added when all checks pass
 
-          > **IMPORTANT: Merge with "Create a merge commit" — NEVER squash.**
-          > Squash merging breaks history sync between dev and main,
-          > causing the next rolling PR to show all commits again.
+          > Squash merging is fine. Afterwards merge `main` back into `dev` by PR, so the
+          > next rolling PR does not show all these commits again.
 
           > Human approval required for merge to production.
           BODY

@@ -46,7 +46,7 @@ export const GENIE_PROJECT = 'genie';
 export const WISHES_KEPT = 30;
 // A tool's text result, drawn as the team's own tools draw theirs (bots-dsh src/host/tools.js).
 // Shown for a record of an older release, whose only text is git's own, paths included.
-const OLD_REASON = 'the work could not be brought back into the project';
+const OLD_REASON = 'git refused to bring back one of its branches';
 const output = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] };
 
 const GENIE_RULES = [
@@ -60,18 +60,20 @@ const GENIE_RULES = [
 ];
 
 // What `rt.uiLanguage` may be before it is written into a Genie's saved instructions: a locale
-// in the pattern the Bot team accepts from a browser (bots-dsh channel.js, the `state`
-// endpoint), at most 35 characters (the tag length BCP 47 asks every implementation to take),
-// or a name the team gives a language it knows (channel.js LANGUAGES). Anything else gets the
-// rule that names no language.
-const LOCALE = /^[a-z]{2,3}(-[\w-]+)?$/i;
+// made of BCP 47-like subtags (a language of 2 or 3 letters, then subtags of 2 to 8 letters or
+// digits; a singleton only when one follows it, and after `x` they may be a single character),
+// at most 35 characters (the tag length BCP 47 asks every implementation to take), with `_`
+// read as `-`; or a name the team gives a language it knows (channel.js LANGUAGES). Anything
+// else gets the rule that names no language.
+const LOCALE = /^[a-z]{2,3}(-([a-z0-9]{2,8}|[a-wyz0-9](?=-[a-z0-9]{2,8})))*(-x(-[a-z0-9]{1,8})+)?$/i;
 const LOCALE_MAX = 35;
 const LANGUAGE_NAMES = new Set(['English', 'Chinese (简体中文)']);
 const interfaceLanguage = (value) => {
   if (typeof value !== 'string') return undefined;
   const known = value.trim();
   if (LANGUAGE_NAMES.has(known)) return known;
-  return known.length <= LOCALE_MAX && LOCALE.test(known) ? known : undefined;
+  const tag = known.replaceAll('_', '-');
+  return tag.length <= LOCALE_MAX && LOCALE.test(tag) ? tag : undefined;
 };
 
 const LANGUAGE_RULE = 'Write in the language the user writes in;';
@@ -335,6 +337,8 @@ export function install(rt) {
   // instructions on every turn (bots-dsh prompt.js), so a held greeting (roster.js `kickoff`)
   // goes out in the language and a Genie that already greeted uses it from its next turn,
   // while the team's update would start a turn of its own to announce the change.
+  // The first language a browser reports stays for good, even a provisional `en` sent before
+  // the locale preference was adopted: a Genie already told a language is not rewritten.
   function nameTheLanguage() {
     if (rt.readOnly() !== undefined) return;
     const language = interfaceLanguage(rt.uiLanguage?.());
@@ -343,7 +347,10 @@ export function install(rt) {
     if (stale.length === 0) return;
     const instructions = genieInstructions(language);
     for (const bot of stale) bot.instructions = instructions;
-    rt.save().catch((error) => rt.warn?.('genie: the interface language was not saved: %s', error?.message ?? error));
+    // Called from the team's live hook, so a save that throws at once is caught here too.
+    Promise.resolve()
+      .then(() => rt.save())
+      .catch((error) => rt.warn?.('genie: the interface language was not saved: %s', error?.message ?? error));
   }
 
   // Genie's own folder starts as a repository; a folder the user picked is never changed.
@@ -658,11 +665,15 @@ export function install(rt) {
     // `errors` becomes `reason`, shown in the team view, so it holds no path; git's words go to the log.
     const errors = [];
     const raw = [];
-    const refused = async (name, tip, error) => {
-      // Nothing is lost when the project's branch already holds the tip.
+    const refused = async (name, tip, error, dropped = false) => {
+      // Nothing is lost when the project's branch already holds the tip, but a wish that only
+      // dropped commits did change the branch, and that change did not come back.
       const held = ['merge-base', '--is-ancestor', tip, `refs/heads/${name}`];
-      if (tip !== null && (await g('fetch-held', held, repo)).ok) return;
-      errors.push(`${name}: not brought back, ${await fetchRefusal(repo, folder, name, tip, g)}`);
+      if (!dropped && tip !== null && (await g('fetch-held', held, repo)).ok) return;
+      const why = dropped
+        ? 'the wish dropped commits the project still has'
+        : await fetchRefusal(repo, folder, name, tip, g);
+      errors.push(`${name}: not brought back, ${why}`);
       raw.push(`${name}: ${error}`);
     };
     const head = await commitOf(folder, `refs/heads/${branch}`, g, 'wish-head');
@@ -687,7 +698,7 @@ export function install(rt) {
       if (back.ok) continue;
       given[name].fetchError = back.error;
       // A branch the wish never changed loses nothing when the project keeps its own.
-      if (start === undefined || tip === null || moved) await refused(name, tip, back.error);
+      if (start === undefined || tip === null || moved) await refused(name, tip, back.error, moved && count === 0);
     }
     if (ahead !== null && ahead > 0) {
       const back = await fetchWishBranch(repo, folder, branch, g);

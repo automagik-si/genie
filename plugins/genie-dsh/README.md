@@ -96,19 +96,41 @@ next idle deadline. It removes a copy only when:
 
 - The copy is an owned, standalone checkout in the wishes root, and the local Git config
   passes a key and value allowlist. Linked worktrees, submodules and an operation stopped
-  half way (a rebase, `am`, merge, cherry-pick, revert or bisect) keep the copy.
-- No running session works in the copy or a folder inside it, no approval is pending, there
-  are no Git locks, and the whole tree,
-  including ignored output and `.git`, has been quiet for at least 30 minutes.
+  half way (a rebase, `am`, merge, cherry-pick, revert or bisect) keep the copy. So does any
+  other Git checkout inside it, tracked or ignored, because its commits are not the copy's; any
+  file in a folder the copy records as another repository, because Git never saves it; and any
+  Git LFS object in the copy's `.git/lfs/objects` that the project's store lacks. A stray
+  `remote.<url>.promisor` or `.partialclonefilter` key, left by a `blob:none` fetch from a URL
+  that is not a remote of the copy, is tolerated only when no object of the wish's own commits
+  (its tips since its base) is missing from the copy, read with lazy fetch off.
+- No running session works in the copy or a folder inside it, no approval is pending, DSH
+  reports nothing still running for its session (a job, a subagent or a schedule), there are no
+  Git locks, and the whole tree, including ignored output and `.git`, has been quiet for at
+  least 30 minutes. The tree is read once more right before removal: any write since the last
+  check keeps the copy.
 - Git reports a clean tree with no untracked files or hidden index entries. The host uses an
   isolated Git environment, so a global excludes file can cause extra files to be reported.
-- The project's local branches or tags retain every local tip and its objects. An unchanged
-  wish base also qualifies, including when the base came from `FETCH_HEAD`. Stash entries
-  keep the copy. Remote-tracking refs alone cannot retain wish work. A tag the copy borrowed
-  from the project at the grant does not count as wish work, even after the project drops it.
+- The project's local branches, tags or `refs/genie/archive/` refs retain every local tip and
+  its objects. An unchanged wish base also qualifies, including when the base came from
+  `FETCH_HEAD`. Stash entries keep the copy. Remote-tracking refs alone cannot retain wish work.
+  A tag the copy borrowed from the project at the grant does not count as wish work, even after
+  the project drops it.
+- A branch or detached HEAD of the copy that the project does not retain yet is first fetched
+  into the project as `refs/genie/archive/<slug>/<branch>` (or `<slug>/HEAD`), never under
+  `refs/heads/` and never pushed anywhere. The wish's base must already be in the project, an
+  archive ref is never rewound (a different one there keeps the copy as `unarchived:<ref>`),
+  and each tip must be reachable from its archive ref afterwards. To bring that work back:
+  `git branch <name> refs/genie/archive/<slug>/<branch>` in the project.
+- Every object the wish's commits added since its base is read in the project with
+  `--missing=print` and lazy fetch off. A `blob:none` partial-clone project qualifies when none
+  is missing; one missing object keeps the copy as `unverifiable`.
 
-Not covered: a file hidden by the copy's own `.git/info/exclude` counts as ignored output,
-and commits reachable only from the copy's reflog are not wish work. A wish whose task could
+**Ignored files are deleted with the copy and are not saved anywhere**: build output, but also a
+`.env`, a report or a bare repository in an ignored folder. A file hidden by the copy's own
+`.git/info/exclude` counts as ignored too. Files a wish
+writes inside the copy's own `.git`, such as a hook, go with it too. Not covered: commits
+reachable only from the copy's reflog or its remote-tracking refs are not wish work, and a process started outside DSH's jobs that still runs in the copy
+does not keep it. A wish whose task could
 not be started after its record was written keeps its copy (and a slot) until it is deleted
 by hand, because the task may have run. Grants and the cleanup need git 2.31 or later.
 
@@ -118,7 +140,8 @@ file sizes. An interrupted or partial removal that leaves a folder requires insp
 excluded from automatic removal while the same folder remains on disk. A turn submitted
 after a recorded copy has been removed finds its working folder missing.
 
-The wishes root admits up to eight recognized copies across projects. Legacy copies without
+The wishes root admits up to eight recognized copies across projects. When it is full, the
+refusal lists every kept copy with its folder, its reason and what a person can do about it. Legacy copies without
 a record in this home are reported as `no-record` and require manual cleanup. Unrelated
 folders are listed separately and do not use a slot. Multiple homes can resolve to the same
 root. Each home removes only its recorded copies, and concurrent grants from different homes
@@ -188,8 +211,9 @@ fake fails on any member that is not in this table, so a new use has to be added
 | `rt.hooks.view` | `src/host/extend.js` | the wishes in the team view |
 | `rt.hooks.live` | `src/host/extend.js` | each browser state answer, the first moment the team knows the interface language |
 | `rt.hooks.endpoint` | `src/host/extend.js` | `genie-create` |
-| `ctx.agents` | DSH (`@deepseek-ai/dsh-agent`, optional at runtime) | live session activity for wish cleanup |
+| `ctx.agents` | DSH (`@deepseek-ai/dsh-agent`, injected) | live session activity for wish cleanup |
 | `ctx.agents.list` | DSH (`dsh-agent/lib/types/index.d.ts:371`, `AgentRegistry.list`) | live agent ID, status and `session.meta.cwd`. DSH's `archive-admission.ts:16` treats a running turn as active while awaiting approval |
+| `ctx.waterfall` | DSH (cordis `Context`) | `workspace/session-activity`, what DSH asks before it archives a session: jobs, subagents and schedules still running |
 | `ctx.on` | DSH (cordis `Context`) | `session/event`, for `turn/start`, `turn/end`, `approval/asked` and `approval/decided` |
 | `ctx.effect` | DSH (cordis `Context`) | plugin-scoped registrations and timer disposal, following bots-dsh's `src/host/groups.js:947` |
 | `ctx.tools.register` | DSH (`@deepseek-ai/dsh-tools`, the `tools` service) | `grant_wish` |
@@ -215,7 +239,8 @@ DSH_HARNESS=/tmp/dsh-0.3.0-rc.2 npm test
 
 `client.js` is committed so git installs need no build. This package has its own gate, like
 `mikro/`: the repository's `bun test` and Biome skip it where noted in `bunfig.toml` and
-`biome.json`.
+`biome.json`. CI runs it in its own `genie-dsh` job on Linux, against the DSH release `ci.yml` pins,
+and the Quality Gate requires it.
 
 ## License
 

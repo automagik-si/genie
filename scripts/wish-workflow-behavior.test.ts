@@ -149,6 +149,7 @@ const reviewResult = (verdict = 'SHIP') => ({
   blocking:
     verdict === 'SHIP' ? [] : [{ claim: 'the test asserts nothing', provenance: 'x:1', whatWouldClose: 'assert' }],
   diffFiles: [...FILES],
+  unchecked: [] as string[],
 });
 
 const publishResult = (checks: Checks, head = HEAD, files = FILES) => ({
@@ -1360,5 +1361,336 @@ describe('explicit offload treatments', () => {
       expect(record.result.ok).toBe(false);
       expect(record.prompts).toEqual({});
     }
+  });
+});
+
+describe('wish.js review inputs and stop point (#3339)', () => {
+  const MERGE_BASE = '1111111111111111111111111111111111111111';
+  const diffPath = (sha: string) => `/repo/.git/worktrees/wish-fixture/wish-review-${sha}.diff`;
+  const gateWithDiff = (sha: string) => ({ ...gateResult(), diffFile: diffPath(sha), diffBase: MERGE_BASE });
+  const unfinished = (verdict: string, unchecked: string[]) => ({
+    ...reviewResult(),
+    verdict,
+    blocking: [],
+    unchecked,
+  });
+  const ITEM = 'criterion: the helper is exported';
+
+  test('the gate writes one diff file per SHA and the review brief starts from it', async () => {
+    const { result, prompts } = await clean(canned('pass', { 'gate:check': gateWithDiff(HEAD) }));
+    expect(result.state).toBe('merge-ready');
+    expect(prompts['gate:check'][0]).toContain(`wish-review-${HEAD}.diff`);
+    const review = prompts['review:diff'][0];
+    expect(review).toContain(`Diff file: ${diffPath(HEAD)}`);
+    expect(review).toContain('first file you read');
+    expect(review).toContain(`Base: ${MERGE_BASE}`);
+    expect(review).toContain(`Head: ${HEAD}`);
+    for (const file of FILES) expect(review).toContain(file);
+    expect(review).toContain(`git diff ${MERGE_BASE} ${HEAD}`);
+    expect(review).not.toContain(`${HEAD}^`);
+    // The reviewer can always check the base it was handed.
+    expect(review).toContain(`git merge-base ${HEAD} origin/dev`);
+    expect(result.report).toContain(`Diff file: ${diffPath(HEAD)}`);
+  });
+
+  test('the diff command the gate is given covers the whole branch and leaves the worktree clean', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wish-diff-'));
+    const env = { ...process.env, HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const sh = (command: string) => {
+      const spawned = Bun.spawnSync(['sh', '-ec', command], { cwd: dir, env });
+      expect(spawned.stderr.toString()).not.toContain('fatal');
+      expect(spawned.exitCode).toBe(0);
+      return spawned.stdout.toString().trim();
+    };
+    try {
+      const identity = '-c user.name=t -c user.email=t@example.invalid';
+      sh(`git init -q repo && git -C repo ${identity} commit -q --allow-empty -m base`);
+      sh('git -C repo worktree add -q -b wish/fixture ../wt');
+      const base = sh('git -C wt rev-parse HEAD');
+      for (const name of ['first', 'repair'])
+        sh(`echo ${name} > wt/${name}.txt && git -C wt add . && git -C wt ${identity} commit -qm ${name}`);
+      const head = sh('git -C wt rev-parse HEAD');
+      const worktree = join(dir, 'wt');
+      const data = canned('pass', {
+        'work:executor': { ...(canned()['work:executor'] as object), worktree, head },
+        'publish:pr': publishResult('pass', head),
+      });
+      const { prompts } = await clean(data);
+      const command = /`(git -C [^`]*diff --no-ext-diff[^`]*)`/.exec(prompts['gate:check'][0])?.[1] ?? '';
+      expect(command).toContain(head);
+      sh(command.replace('<merge-base sha>', base));
+      const gitDir = sh('git -C wt rev-parse --absolute-git-dir');
+      const diff = readFileSync(join(gitDir, `wish-review-${head}.diff`), 'utf8');
+      expect(diff).toContain('+first');
+      expect(diff).toContain('+repair');
+      expect(sh('git -C wt status --porcelain')).toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  for (const [name, gate] of [
+    ['none', gateResult()],
+    ['a file named for another SHA', gateWithDiff(REPAIRED)],
+    ['no base id', { ...gateWithDiff(HEAD), diffBase: '' }],
+    ['a base equal to the head', { ...gateWithDiff(HEAD), diffBase: HEAD }],
+    ['a file inside the reviewed tree', { ...gateWithDiff(HEAD), diffFile: `/w/wish-review-${HEAD}.diff` }],
+  ] as const) {
+    test(`when the gate returns ${name}, the review runs from git diff and says so`, async () => {
+      const { result, prompts } = await clean(canned('pass', { 'gate:check': gate }));
+      expect(result.state).toBe('merge-ready');
+      const review = prompts['review:diff'][0];
+      expect(review).toContain('No diff file was written');
+      expect(review).toContain(`git merge-base ${HEAD} origin/dev`);
+      expect(review).not.toContain('Diff file: /');
+      expect(result.report).toContain('Diff file: none');
+    });
+  }
+
+  test('a repair gets a fresh diff file', async () => {
+    const data = canned('pass', {
+      'gate:check': gateWithDiff(HEAD),
+      'review:diff': reviewResult('FIX-FIRST'),
+      'repair:fix-1': { status: 'fixed', filesTouched: [FILES[1]], head: REPAIRED },
+      'gate:round-1': gateWithDiff(REPAIRED),
+      'review:round-1': reviewResult(),
+      'publish:pr': publishResult('pass', REPAIRED),
+    });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('merge-ready');
+    expect(prompts['gate:round-1'][0]).toContain(`wish-review-${REPAIRED}.diff`);
+    expect(prompts['review:round-1'][0]).toContain(`Diff file: ${diffPath(REPAIRED)}`);
+    expect(prompts['review:round-1'][0]).not.toContain(diffPath(HEAD));
+  });
+
+  test('the review brief states a 60-call hard stop and forbids waiting', async () => {
+    const { prompts } = await clean(canned());
+    const review = prompts['review:diff'][0];
+    expect(review).toContain('60 tool calls is a hard stop');
+    expect(review).toContain('last call kept for');
+    expect(review).toContain('confirmed blocker ends the search');
+    expect(review).toContain('Never sleep');
+    expect(source.match(/^const REVIEW_TOOL_CALLS = 60$/m)).not.toBeNull();
+  });
+
+  for (const verdict of ['BLOCKED', 'SHIP']) {
+    test(`${verdict} with unchecked items gets one second pass, which spends no repair`, async () => {
+      const data = canned('pass', {
+        'review:diff': unfinished(verdict, [ITEM]),
+        'review:unchecked-0': reviewResult(),
+      });
+      const { result, prompts } = await clean(data);
+      expect(result.state).toBe('merge-ready');
+      expect(prompts['review:unchecked-0']).toHaveLength(1);
+      expect(prompts['review:unchecked-0'][0]).toContain(ITEM);
+      expect(prompts['review:unchecked-0'][0]).toContain('60 tool calls is a hard stop');
+      expect(prompts['review:unchecked-0'][0]).not.toContain('genie mikro call review-prep');
+      expect(prompts['repair:fix-1']).toBeUndefined();
+      expect(result.report).toContain('Repairs: 0 of');
+      expect(result.report).toContain('Second pass');
+    });
+  }
+
+  for (const [name, second] of [
+    ['still unchecked (SHIP)', unfinished('SHIP', [ITEM])],
+    ['still unchecked (BLOCKED)', unfinished('BLOCKED', [ITEM])],
+    ['silent', null],
+    ['thrown', new Error('boom')],
+  ] as const) {
+    test(`a second pass that is ${name} never becomes SHIP`, async () => {
+      const data = canned('pass', { 'review:diff': unfinished('SHIP', [ITEM]), 'review:unchecked-0': second });
+      const { result, prompts } = await clean(data);
+      expect({ ok: result.ok, state: result.state }).toEqual({ ok: false, state: 'blocked' });
+      expect(prompts['review:unchecked-0']).toHaveLength(1);
+      expect(prompts['publish:pr']).toBeUndefined();
+      expect(prompts['repair:fix-1']).toBeUndefined();
+      expect(result.report).toContain(ITEM);
+      expect(result.blockedReason).toContain('unchecked');
+      expect((result as unknown as { review: { verdict: string; unchecked: string[] } }).review).toMatchObject({
+        verdict: 'BLOCKED',
+        unchecked: [ITEM],
+      });
+    });
+  }
+
+  test('an answer with no unchecked list is never published', async () => {
+    const { unchecked: _dropped, ...noList } = reviewResult();
+    const record = await runWish(canned('pass', { 'review:diff': noList, 'review:unchecked-0': noList }));
+    expect(record.result.state).toBe('blocked');
+    expect(record.prompts['publish:pr']).toBeUndefined();
+  });
+
+  test('a BLOCKED that names a blocker gets no second pass', async () => {
+    const data = canned('pass', { 'review:diff': { ...reviewResult('BLOCKED'), unchecked: [ITEM] } });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('blocked');
+    expect(prompts['review:unchecked-0']).toBeUndefined();
+  });
+
+  test('a second pass that finds a blocker goes to repair, and the repair review has its own second pass', async () => {
+    const data = canned('pass', {
+      'review:diff': unfinished('BLOCKED', [ITEM]),
+      'review:unchecked-0': reviewResult('FIX-FIRST'),
+      'repair:fix-1': { status: 'fixed', filesTouched: [FILES[1]], head: REPAIRED },
+      'gate:round-1': gateResult(),
+      'review:round-1': unfinished('BLOCKED', [ITEM]),
+      'review:unchecked-1': reviewResult(),
+      'publish:pr': publishResult('pass', REPAIRED),
+    });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('merge-ready');
+    expect(prompts['review:unchecked-1']).toHaveLength(1);
+    expect(result.report).toContain('Repairs: 1 of');
+  });
+
+  type Reviewed = {
+    review: { verdict: string; findings: { severity: string; claim: string }[]; denylistHits: unknown[] };
+  };
+  const reviewed = (result: unknown) => (result as Reviewed).review;
+  const HIT = { path: FILES[0], rule: 'auth, secret and permission surfaces' };
+  const finding = (severity: string, claim: string) => ({ severity, criterion: 'c', claim, provenance: 'x:1' });
+
+  for (const [name, hits] of [
+    ['a reviewer-reported denylist hit', [HIT]],
+    ['a hit with no readable field', [{ path: '', rule: '' }]],
+    ['an entry that is not an object', ['auth']],
+    ['a list that is not a list', 'auth'],
+  ] as const) {
+    test(`${name} blocks the first pass: no second pass, no publish`, async () => {
+      const first = { ...unfinished('BLOCKED', [ITEM]), denylistHits: hits };
+      const record = await runWish(canned('pass', { 'review:diff': first, 'review:unchecked-0': reviewResult() }));
+      expect(record.result.state).toBe('blocked');
+      expect(record.prompts['review:unchecked-0']).toBeUndefined();
+      expect(record.prompts['publish:pr']).toBeUndefined();
+      expect(record.result.blockedReason).toContain('denylisted');
+      expect(record.result.report).toContain('Denylist hits');
+    });
+  }
+
+  test('a SHIP that reports a denylist hit is never published, and the hit is named', async () => {
+    const { result, prompts } = await clean(
+      canned('pass', { 'review:diff': { ...reviewResult(), denylistHits: [HIT] } }),
+    );
+    expect(result.state).toBe('blocked');
+    expect(prompts['publish:pr']).toBeUndefined();
+    expect(result.blockedReason).toContain(`${HIT.path} → ${HIT.rule}`);
+    expect(result.report).toContain(`${HIT.path} — ${HIT.rule}`);
+  });
+
+  test('a denylist hit reported by the second pass blocks', async () => {
+    const data = canned('pass', {
+      'review:diff': unfinished('BLOCKED', [ITEM]),
+      'review:unchecked-0': { ...reviewResult(), denylistHits: [HIT] },
+    });
+    const { result, prompts } = await clean(data);
+    expect(result.state).toBe('blocked');
+    expect(prompts['publish:pr']).toBeUndefined();
+    expect(result.blockedReason).toContain(HIT.rule);
+  });
+
+  test('first-pass findings survive a second pass that does not repeat them, once each', async () => {
+    const minor = finding('minor', 'FIRST-PASS-FINDING');
+    const note = finding('note', 'SECOND-PASS-FINDING');
+    const data = canned('pass', {
+      'review:diff': { ...unfinished('BLOCKED', [ITEM]), findings: [minor, note] },
+      'review:unchecked-0': { ...reviewResult(), findings: [note] },
+    });
+    const { result } = await clean(data);
+    expect(result.state).toBe('merge-ready');
+    expect(reviewed(result).findings.map((f) => f.claim)).toEqual(['FIRST-PASS-FINDING', 'SECOND-PASS-FINDING']);
+    expect(result.report).toContain('FIRST-PASS-FINDING');
+  });
+
+  for (const [name, second] of [
+    ['an empty object', {}],
+    ['not an object', 'SHIP'],
+    ['a verdict outside the enum', { ...reviewResult(), verdict: 'OK' }],
+    ['a SHIP with no findings list', { verdict: 'SHIP', diffFiles: [...FILES], unchecked: [] }],
+    ['a FIX-FIRST with nothing to fix', { ...reviewResult(), verdict: 'FIX-FIRST' }],
+  ] as const) {
+    test(`a second pass that answers ${name} ends blocked with no repair round`, async () => {
+      const data = canned('pass', { 'review:diff': unfinished('SHIP', [ITEM]), 'review:unchecked-0': second });
+      const { result, prompts } = await runWish(data);
+      expect(result.state).toBe('blocked');
+      expect(prompts['repair:fix-1']).toBeUndefined();
+      expect(prompts['publish:pr']).toBeUndefined();
+      expect(result.blockedReason).toContain('unchecked');
+    });
+  }
+
+  for (const severity of ['critical', 'high']) {
+    test(`a finding of severity "${severity}" counts as blocking: no second pass`, async () => {
+      const first = { ...unfinished('BLOCKED', [ITEM]), findings: [finding(severity, 'broken')] };
+      const record = await runWish(canned('pass', { 'review:diff': first, 'review:unchecked-0': reviewResult() }));
+      expect(record.result.state).toBe('blocked');
+      expect(record.prompts['review:unchecked-0']).toBeUndefined();
+      expect(reviewed(record.result).findings[0]?.severity).toBe('blocking');
+    });
+  }
+
+  const repairing = (first: Canned, extra: Canned = {}): Canned => ({
+    'review:diff': first,
+    'repair:fix-1': { status: 'fixed', filesTouched: [FILES[1]], head: REPAIRED },
+    'gate:round-1': gateResult(),
+    'review:round-1': reviewResult(),
+    'publish:pr': publishResult('pass', REPAIRED),
+    ...extra,
+  });
+  const contradictions = [
+    ['a blocking entry', { blocking: [{ claim: 'THE-PROBLEM', provenance: 'x:1', whatWouldClose: 'fix it' }] }],
+    ...['blocking', 'major', 'critical'].map(
+      (severity) => [`a ${severity} finding only`, { findings: [finding(severity, 'THE-PROBLEM')] }] as const,
+    ),
+  ] as const;
+
+  for (const [name, extra] of contradictions) {
+    test(`a SHIP carrying ${name} is FIX-FIRST and the fixer gets the problem`, async () => {
+      const first = { ...reviewResult(), ...extra };
+      const run = await runWish(canned('pass', repairing(first)));
+      expect(run.prompts['repair:fix-1']?.[0]).toContain('THE-PROBLEM');
+      expect(run.result.state).toBe('merge-ready');
+      expect(run.result.report).toContain('Repairs: 1 of');
+    });
+
+    test(`a SHIP carrying ${name} is never published with no repair left`, async () => {
+      const { result, prompts } = await runWish(canned('pass', { 'review:diff': { ...reviewResult(), ...extra } }), {
+        repairBudget: 0,
+      });
+      expect(result.state).toBe('missed');
+      expect(prompts['publish:pr']).toBeUndefined();
+      expect(reviewed(result).verdict).toBe('FIX-FIRST');
+    });
+  }
+
+  test('a second-pass SHIP carrying a major finding goes to repair with it', async () => {
+    const data = canned(
+      'pass',
+      repairing(unfinished('BLOCKED', [ITEM]), {
+        'review:unchecked-0': { ...reviewResult(), findings: [finding('major', 'THE-PROBLEM')] },
+      }),
+    );
+    const { result, prompts } = await clean(data);
+    expect(prompts['repair:fix-1']?.[0]).toContain('THE-PROBLEM');
+    expect(result.state).toBe('merge-ready');
+  });
+
+  for (const severity of ['minor', 'note', '', undefined]) {
+    test(`a SHIP with a finding of severity ${JSON.stringify(severity) ?? 'absent'} publishes`, async () => {
+      const label = severity === undefined ? {} : { severity };
+      const only = { criterion: 'c', claim: 'small', provenance: 'x:1', ...label };
+      const run = await runWish(canned('pass', { 'review:diff': { ...reviewResult(), findings: [only] } }));
+      expect(run.result.state).toBe('merge-ready');
+      expect(run.prompts['repair:fix-1']).toBeUndefined();
+      expect(reviewed(run.result).findings[0]?.severity).toBe(severity || 'note');
+    });
+  }
+
+  test('every severity a review brief names is one the schema accepts', async () => {
+    const { prompts } = await clean(canned());
+    const named = [...prompts['review:diff'][0].matchAll(/severity (\w+)/g)].map((m) => m[1] as string);
+    expect(named.length).toBeGreaterThan(0);
+    for (const severity of named) expect(['blocking', 'major', 'minor', 'note']).toContain(severity);
+    // A SHIP with a major finding goes to repair, so a met criterion must not be labelled as one.
+    expect(prompts['review:diff'][0]).toContain('A criterion the commit meets is a finding of severity note');
   });
 });

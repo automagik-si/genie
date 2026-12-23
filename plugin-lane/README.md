@@ -32,7 +32,7 @@ plugins there and install an older pinned version instead.
   on. The board declares no Bot team peer, so its `base` is `0.0.0`, which every app is at or
   past. It is not left out: Automagik's desktop reader refuses a lane whose `base` it cannot
   compare.
-- The board's `package.json` version is its own line (0.1.0, bumped by the change that moves
+- The board's `package.json` version is its own line (bumped by the change that moves
   the board), independent of Genie's release version; the release payload's copy keeps the
   Genie release version `scripts/build-binary.sh` stamps on it. genie-dsh keeps its own versions.
 

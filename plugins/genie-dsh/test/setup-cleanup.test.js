@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import os, { tmpdir } from 'node:os';
+import os from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { git, initRepo } from '../src/host/git.js';
@@ -12,7 +12,8 @@ import { compose, fakeTeam, grant } from './team.js';
 for (const stage of ['clone', 'branch']) {
   for (const outcome of ['failed', 'uncertain', 'removed']) {
     test(`${stage} set-up failure reports cleanup ${outcome}`, async (t) => {
-      const dir = fs.mkdtempSync(join(tmpdir(), 'genie-dsh-setup-'));
+      // As wish-fixture.js: the plugin refuses a team home under /tmp, a stock Linux temp dir.
+      const dir = fs.mkdtempSync(join(process.env.TMPDIR || '/var/tmp', 'genie-dsh-setup-'));
       const previous = process.env.GENIE_WISHES_DIR;
       process.env.GENIE_WISHES_DIR = join(dir, 'wishes');
       t.after(() => {
