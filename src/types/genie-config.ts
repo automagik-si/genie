@@ -4,7 +4,7 @@ import { z } from 'zod';
  * Genie Configuration Schema v2
  *
  * Stored at ~/.genie/config.json
- * Manages session configuration, and terminal defaults for the genie CLI.
+ * Manages session configuration and terminal defaults for the genie CLI.
  */
 
 // Session configuration
