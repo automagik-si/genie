@@ -11,6 +11,8 @@
 | **Repos touched** | `automagik-si/genie` (consumer surfaces only; requests to `automagik-si/automagik` are read-only cross-repo REQUESTS) |
 | **Design** | _No brainstorm — direct wish_ |
 
+> Note 2026-12-23: the slim v6 update removed `genie metrics`, which overrides D5 and everything this wish planned for `genie metrics export` and `genie metrics learn`. The Rust usage meter, the card costs on the board and `genie-rs usage` are unchanged.
+
 ## Summary
 
 This wish plans how Genie:

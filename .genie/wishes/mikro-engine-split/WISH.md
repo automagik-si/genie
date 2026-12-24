@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | IN_PROGRESS |
+| **Status** | SUPERSEDED |
 | **Slug** | `mikro-engine-split` |
 | **Date** | 2026-10-05 |
 | **Author** | owner-directed coordinator |
@@ -10,6 +10,8 @@
 | **Branch** | `automagik-genie/mikro-engine-split` |
 | **Repos touched** | Genie; clean committed Mikro history imported under `mikro/`; isolated brain fixture snapshots only |
 | **Design** | [DESIGN.md](../../brainstorms/mikro-engine-split/DESIGN.md) |
+
+> Superseded 2026-12-23: mikro is retired and left Genie in the slim v6 update. The code stays in Git history up to v6.261223.3.
 
 Historical review/evidence links below now resolve to immutable commit
 `1b58ca73a1b9e322597a41000cc4ebd897e86bdc`; see the [evidence index](evidence/INDEX.md).

@@ -22,7 +22,6 @@ const CATALOG = join(import.meta.dir, '..', '..', '..', '.claude', 'workflows');
 const EXPECTED_REMOVALS: Record<string, number> = {
   brainstorm: 14,
   council: 0,
-  'observability-review': 0,
   'research-sweep': 4,
   wish: 10,
   'test-simplify': 5,
