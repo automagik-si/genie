@@ -107,7 +107,7 @@ Superpowers, Spec Kit and GSD work the same ground. Each of their rows comes fro
 | [Superpowers](https://github.com/obra/superpowers) | "a complete software development methodology for your coding agents, built on top of a set of composable skills" | brainstorming, writing plans, then executing them with subagents or inline, with code review and test-driven development | installed per harness, "separately for each one" |
 | [Spec Kit](https://github.com/github/spec-kit) | "an open source toolkit that gives AI coding agents structured processes, reusable templates, and documented outcomes" | a constitution once per project, then specify, plan, tasks, implement and converge for each feature | `uv tool install specify-cli` |
 | [GSD](https://github.com/open-gsd/gsd-core) | "a context-engineering and spec-driven development framework" that runs heavy work "in fresh-context subagents" | discuss, plan, execute, verify and ship, one phase at a time | `npx @opengsd/gsd-core@latest` |
-| Genie | skills and saved workflows that keep plans in git, plus a CLI that keeps task state in one SQLite file | brainstorm, wish, work and review, with council beside it and a separate reviewer at each gate | one signed binary that installs the skills into every agent it detects |
+| Genie | skills and saved workflows that keep plans in git, plus a CLI that keeps task state in one SQLite file | brainstorm, wish and review, with council beside it and a separate reviewer at each gate | one signed binary that installs the skills into every agent it detects |
 
 ## Install
 

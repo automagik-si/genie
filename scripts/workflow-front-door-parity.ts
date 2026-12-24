@@ -10,8 +10,8 @@
  *
  * The rule is therefore the PATH, not the name: the project file when the
  * repository carries it, the user-scope file otherwise, passed as the explicit
- * script path. Eight parity tests pin it; this is the single assertion they
- * share, so the rule cannot drift between seven skills and eight tests.
+ * script path. This is the single assertion the parity tests share, so the rule
+ * cannot drift between the skills.
  */
 import { expect } from 'bun:test';
 
@@ -19,8 +19,7 @@ import { expect } from 'bun:test';
  * A phrasing that sends the runtime at a bare name. Matched as a rule, not as
  * a spelling of one skill's sentence: it fails against the pre-2026-09-18 text
  * ("run the native Workflow tool with the saved name `council`") in every
- * front door at once, while prose that merely discusses saved names — workfly's
- * own note that a name has to be free in both namespaces — stays legal.
+ * front door at once, while prose that merely discusses saved names stays legal.
  */
 const BARE_NAME_INSTRUCTION = /\b(?:with|run|running|by|under|using) the saved name\b/;
 
