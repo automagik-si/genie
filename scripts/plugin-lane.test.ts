@@ -671,7 +671,8 @@ describe('plugin lane publish job', () => {
       expect(box.publish('genie-dsh-board', { packed: false }).ok).toBe(false);
       expect(box.publish('genie-dsh')).toEqual({ ok: true, log: '' });
     });
-  });
+    // Four publishes in real Git repositories: about 1 s on Linux, 2 to 5 s on the macOS runners.
+  }, 20_000);
 
   test('a genie-dsh that cannot be published does not hold the board back', () => {
     withDshLane((box) => {
