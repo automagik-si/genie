@@ -144,37 +144,23 @@ The Orca plugin, its adapter, the one-way card mirror and the `genie orca` comma
 the call. Release tarballs keep an empty `plugins/genie/` directory only so earlier binaries can still update; nothing
 reads it. An Orca install of the plugin keeps running the commit Orca pinned, so uninstall it from Orca yourself.
 
-### Standalone Mikro source runtime
+### `genie mikro` removed
 
-The history-preserving `mikro/` package is a separate Node/npm runtime, not a third
-signed-release surface. Genie release tarballs do not embed its source, binary,
-dependencies or Python runtime. `genie install` and `genie update` do not install
-or update it. Build and validate that package separately; see
-[Repository packages](README.md#repository-packages).
+The `genie mikro` commands (`call`, `init`, `fixtures`, `bench`, `coach`) and the copy of the mikro engine in this
+repository are gone, with no replacement command. A script that still calls `genie mikro …` gets `unknown command` and
+exit 1; remove the call. `genie update` also removes the default agents it had installed under
+`~/.genie/templates/mikro/`.
 
-Mikro requires Node 22.19 or newer and the pinned Pi SDK family 1.0.2. RLM remains
-the default engine. Agent configuration now uses `engine: rlm|pi|prime|prime-sdk`;
-the old `backend` field is rejected, not migrated or aliased. Back up a user-owned
-agent file before replacing its `backend` field with the intended `engine`.
-`genie mikro call <agent> --engine pi` overrides that agent's choice for one call.
-Pi needs native tools and `emit_done`, not a legacy RLM Python `TOOLS.md` pack;
-incompatible packs fail before a model request. The optional Prime integrations
-remain separate explicit choices, not automatic fallback.
+Nothing else on your machine is touched: agents you keep in a repository's `.mikro/` folder, the run logs under
+`~/.genie/mikro/` and a separately installed `mikro` stay, and you can delete them when you no longer want them. mikro
+itself is retired: its repository, [automagik-si/mikro](https://github.com/automagik-si/mikro), is archived and
+read-only, and this repository's newer copy of the engine is in its Git history up to release v6.261223.3.
 
-The built-in control reference is `deepseek/deepseek-flash`. An explicit project
-Juice provider uses its configured private origin, literal advertised model IDs
-and project-specific key-file reference; it is not an implicit replacement for
-the control or a source of canonical billing. Partial usage retains only its
-observed subtotal and has no complete numeric footer.
-
-### mikro Phoenix spans are off until you configure them
-
-`genie mikro call` used to post every attempt to `http://127.0.0.1:6006`, project `cc-mikro`, whether or not a
-Phoenix was there. It now posts only when you name both the project and the endpoint:
-`MIKRO_PHOENIX_PROJECT=<your project> PHOENIX_ENDPOINT=<your Phoenix>`. Any Phoenix works, including the self-hosted
-single-command install. A `PHOENIX_*` variable set for another tool no longer turns posting on, and an unconfigured
-host makes no network call. To keep the old behavior, export `MIKRO_PHOENIX_PROJECT=cc-mikro` and
-`PHOENIX_ENDPOINT=http://127.0.0.1:6006`.
+The `wish` workflow no longer starts a mikro agent. Its own scout and reviewer do that reading now, so `offload` and
+`offloadEngine` have no effect, its result has no `scoutMikro` field, and `genie wish report --summary` and
+`genie metrics export` no longer print an offload cost column. The `offload` field in
+`metrics export --out`, `offloadUsd` in its `--json` summary and the `genie.offload.*` attributes sent to Phoenix are
+gone too.
 
 ## Skills
 
@@ -288,6 +274,6 @@ v4 is preserved on the [`v4` branch](https://github.com/automagik-si/genie/tree/
 
 v5 was the deliberate cutover to a lightweight body. The v4 harness — a Postgres backend, pane-based process orchestration, executor registries, the telemetry spine, the full-screen console, and the desktop app — is gone. What remains is the part that always did the work: the skills, the documents, and one SQLite file of state.
 
-v6 is where the product and its documentation finally describe the same thing. It discharges the debt a major exists to discharge: the surfaces that had no implementation behind them are removed rather than left as stubs, the docs describe the commands that exist, and the supported platforms are stated rather than assumed. The `.genie/genie.db` schema migrates itself forward on first open under the new binary; a database at an unbridgeable version still refuses rather than guessing. See the [release notes](https://docs.automagik.dev/genie/release-notes) for what is gone and what to do instead.
+v6 is where the product and its documentation finally describe the same thing. It discharges the debt a major exists to discharge: the surfaces that had no implementation behind them are removed rather than left as stubs, the docs describe the commands that exist, and the supported platforms are stated rather than assumed. The `.genie/genie.db` schema migrates itself forward on first open under the new binary; a database at an unbridgeable version still refuses rather than guessing. See the [release notes](https://docs.automagik.si/genie/release-notes) for what is gone and what to do instead.
 
 > **Channel migration (2026-07):** the `homolog` channel was retired. Configs pinned to `homolog` are migrated to **stable** automatically on next run; `genie update --homolog` no longer exists — use `--stable` or `--dev`.

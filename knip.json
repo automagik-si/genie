@@ -13,6 +13,5 @@
   "ignore": [".docs-vendor/**", "crates/**", "target/**"],
   "ignoreBinaries": ["ldd", "du"],
   "ignoreExportsUsedInFile": true,
-  "ignoreDependencies": ["react", "@deepseek-ai/cordis", "@deepseek-ai/dsh-sandbox-local"],
-  "ignoreWorkspaces": ["mikro"]
+  "ignoreDependencies": ["react", "@deepseek-ai/cordis", "@deepseek-ai/dsh-sandbox-local"]
 }

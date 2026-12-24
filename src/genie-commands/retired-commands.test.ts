@@ -24,12 +24,15 @@ function cli(...args: string[]): { code: number; stdout: string; stderr: string 
   return { code: result.exitCode ?? -1, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 
-// Both were one-release retirement stubs of the removed Orca integration. They
+// `orca` and `--orchestration-mode` were one-release retirement stubs of the removed
+// Orca integration; `mikro` was the microagent runtime, removed with no stub. They
 // no longer parse: Commander's own refusal answers, and nothing is written.
 describe('retired commands are gone', () => {
   test.each([
     [['orca'], "unknown command 'orca'"],
     [['orca', 'mirror', '--to', 'SHIPPED', '--evidence', 'x'], "unknown command 'orca'"],
+    [['mikro'], "unknown command 'mikro'"],
+    [['mikro', 'call', 'wish-context', '--prompt', 'x'], "unknown command 'mikro'"],
     [['setup', '--orchestration-mode', 'standalone'], "unknown option '--orchestration-mode'"],
     [['setup', '--orchestration-mode', 'orca'], "unknown option '--orchestration-mode'"],
   ])('%p is refused by the parser and writes nothing', (args, refusal) => {
@@ -41,9 +44,9 @@ describe('retired commands are gone', () => {
     expect(readdirSync(cwd)).toEqual([]);
   });
 
-  test('--help lists no orca command', () => {
+  test('--help lists no orca and no mikro command', () => {
     const result = cli('--help');
     expect(result.code).toBe(0);
-    expect(result.stdout).not.toMatch(/^ {2}orca\b/m);
+    expect(result.stdout).not.toMatch(/^ {2}(orca|mikro)\b/m);
   });
 });

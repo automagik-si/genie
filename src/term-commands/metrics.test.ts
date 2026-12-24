@@ -169,34 +169,6 @@ describe('genie metrics', () => {
     expect(statSync(path).mode & 0o777).toBe(0o600);
   }, 60_000);
 
-  test.skipIf(process.getuid?.() === 0)(
-    'export: an unreadable mikro ledger reports the offload unknown, never 0 (installed .15 regression)',
-    () => {
-      expect(run(['metrics', 'enable']).code).toBe(0);
-      const id = run(['task', 'create', '--title', 'probe']).stdout.match(/Created task (\S+)/)?.[1] as string;
-      expect(run(['task', 'comment', id, 'one'], { CLAUDE_CODE_SESSION_ID: 's' }).code).toBe(0);
-      expect(run(['task', 'comment', id, 'two'], { CLAUDE_CODE_SESSION_ID: 's' }).code).toBe(0);
-      const ledger = join(repo, '.mikro', 'runs', 'wish-context.jsonl');
-      execFileSync('mkdir', ['-p', join(repo, '.mikro', 'runs')]);
-      writeFileSync(ledger, '');
-      chmodSync(ledger, 0o000);
-      const out = join(root, 'intervals.jsonl');
-      try {
-        const exported = run(['metrics', 'export', '--out', out]);
-        expect(exported.code).toBe(0);
-        const [interval] = readFileSync(out, 'utf8')
-          .trim()
-          .split('\n')
-          .map((l) => JSON.parse(l));
-        expect(interval.offload).toBeNull();
-        expect(exported.stdout).toMatch(/comment→comment\t1\t.*\t-$/m);
-      } finally {
-        chmodSync(ledger, 0o600);
-      }
-    },
-    60_000,
-  );
-
   test('export reads no runtime session log and no price table; prices update and status still answer', () => {
     // The opening session's own log sits where the pre-cutover export read it, with one call INSIDE the
     // interval: that export summed it (meanTokens 424242 in the summary, usage.input in --out). Tokens are
@@ -226,7 +198,7 @@ describe('genie metrics', () => {
     expect(readable).not.toContain('424242');
     expect(readFileSync(out, 'utf8')).not.toContain('424242');
     const summary = JSON.parse(readable).summary;
-    expect(Object.keys(summary[0])).toEqual(['transition', 'n', 'p50Minutes', 'p90Minutes', 'offloadUsd']);
+    expect(Object.keys(summary[0])).toEqual(['transition', 'n', 'p50Minutes', 'p90Minutes']);
 
     // Unreadable session-log homes change nothing: export never opens them.
     if (process.getuid?.() !== 0) {

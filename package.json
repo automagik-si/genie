@@ -1,7 +1,7 @@
 {
   "name": "@automagik/genie",
   "version": "6.261223.3",
-  "description": "Collaborative terminal toolkit for human + AI workflows. NOTE: npm distribution discontinued 2026-05-09 — install via `curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash` (cosign + SLSA verified). See https://docs.automagik.dev/genie/security",
+  "description": "Collaborative terminal toolkit for human + AI workflows. NOTE: npm distribution discontinued 2026-05-09 — install via `curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash` (cosign + SLSA verified). See https://docs.automagik.si/genie/security",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
@@ -21,7 +21,7 @@
     "test": "bun test",
     "test:cargo": "bash scripts/cargo-gate.sh",
     "test:residue": "bun run scripts/undefined-residue.ts",
-    "test:node-floor": "bun test --path-ignore-patterns 'mikro/**' ./plugins/dsh-prepare-node-floor.test.ts",
+    "test:node-floor": "bun test --path-ignore-patterns 'plugins/genie-dsh/**' ./plugins/dsh-prepare-node-floor.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p plugins/dsh-genie-board/tsconfig.json && tsc --noEmit -p plugins/dsh-workflow-loader/tsconfig.json && tsc --noEmit -p plugins/tsconfig.node-floor.json",
     "dead-code": "bunx knip",
     "skills:lint": "bun run scripts/skills-lint.ts",

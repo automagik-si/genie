@@ -13,7 +13,6 @@ Browse real-world Genie patterns contributed by the community: search by problem
 
 - **Registry:** read `references/catalog.md` (relative to this skill directory) before answering any list, search, show or help request. It holds every hack (problem, solution, code, benefit, when to use) and the category table. Never invent a hack that is not in it.
 - **Contribute mechanics:** read `references/contributing.md` when running `contribute`; it has the exact fork, branch and PR commands and the offline fallback.
-- Published page: https://docs.automagik.dev/genie/hacks (source `genie/hacks.mdx` in automagik-si/docs).
 
 ## Commands
 

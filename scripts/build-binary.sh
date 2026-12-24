@@ -109,28 +109,9 @@ rm -rf "${STAGE}/plugins/genie-rs"
 mkdir -p "${STAGE}/plugins/genie-rs/bin"
 install -m 0755 "${GENIE_RS_BUILT}" "${STAGE}/plugins/genie-rs/bin/genie-rs"
 
-# The default mikro agents ship INSIDE templates/, which already converges to
-# <GENIE_HOME>/templates on install and update. They are staged from the one
-# tracked copy in .mikro/agents rather than duplicated in the repository, and
-# the top-level member set below stays frozen. Only the two files the runtime
-# reads are staged: EVIDENCE.md is a bench record, not a payload.
-#
-# mikro-coach is here and is NOT one of the agents `genie mikro init` seeds
-# (SEEDED_AGENTS, scripts/mikro/init.ts): it is a TOOL that reads another agent's
-# prompt and evidence, so `genie mikro coach` must resolve it on a host whose
-# repository never carried it, while a repository specializes only the two
-# workers. scripts/release-docs.test.ts pins both lists against each other.
-SHIPPED_AGENTS=(wish-context review-prep mikro-coach)
-for agent in "${SHIPPED_AGENTS[@]}"; do
-  src="${REPO_ROOT}/.mikro/agents/${agent}"
-  dest="${STAGE}/templates/mikro/agents/${agent}"
-  mkdir -p "${dest}"
-  for file in agent.yaml SYSTEM.md; do
-    [[ -f "${src}/${file}" ]] || { echo "error: shipped mikro agent missing ${agent}/${file}" >&2; exit 1; }
-    cp "${src}/${file}" "${dest}/${file}"
-  done
-done
-# The workflow catalog ships inside templates/ for the same reason, and whole
+# The workflow catalog ships inside templates/, which converges to
+# <GENIE_HOME>/templates on install and update while the top-level member set
+# stays frozen, and it ships whole
 # (decision 13): a filter would be a second list to keep in parity, and a
 # workflow with no front-door skill is still invocable by path. Only top-level
 # *.js is staged -- README.md is documentation, never a delivered workflow --
@@ -207,12 +188,6 @@ bun "${REPO_ROOT}/scripts/release-payload-version.ts" --stamp "${STAGE}" "${VERS
 
 for required in \
   "LICENSE" \
-  "templates/mikro/agents/wish-context/agent.yaml" \
-  "templates/mikro/agents/wish-context/SYSTEM.md" \
-  "templates/mikro/agents/review-prep/agent.yaml" \
-  "templates/mikro/agents/review-prep/SYSTEM.md" \
-  "templates/mikro/agents/mikro-coach/agent.yaml" \
-  "templates/mikro/agents/mikro-coach/SYSTEM.md" \
   "templates/workflows/wish.js" \
   "templates/workflows/council.js" \
   "plugins/dsh-genie-board/package.json" \
