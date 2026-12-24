@@ -1,11 +1,6 @@
----
-name: work
-description: "Execute an approved wish in dependency order with scoped workers, independent review, bounded repairs, and verified completion."
-category: lifecycle
-mutates: repo
----
+# Execute an approved plan
 
-# Work
+Loaded by `wish` when a `WISH.md` is `APPROVED`, or `IN_PROGRESS` and resumed.
 
 Read the wish and require persisted `APPROVED`, or `IN_PROGRESS` for a resume. The coordinator sets `IN_PROGRESS` before execution and owns task completion and review evidence. Documents remain the instruction source.
 
@@ -19,7 +14,7 @@ Delegate each independent group through the active runtime’s native surface, u
 
 Give each worker its goal, deliverables, criteria, validation, dependencies, owned files, relevant context, and stop conditions. Include task identifiers when available. Keep doing independent coordination/integration work while workers run.
 
-Parallel writers need disjoint file ownership or dedicated worktrees; otherwise sequence them. Shared-workspace workers do not change repo-level git state (`checkout`, `switch`, `reset`, `stash`, `rebase`) or commit: only the coordinator moves HEAD and arranges isolation. Reviewers remain read-only. Reuse or steer a live worker rather than spawning a duplicate. When the coordinator commits out of a shared or dirty checkout it commits the exact reviewed pathset and never a sweep of the whole tree, and it never discards, reverts or sets aside uncommitted work it did not write; `references/exact-path-commit.md` carries that procedure and its preservation gates.
+Parallel writers need disjoint file ownership or dedicated worktrees; otherwise sequence them. Shared-workspace workers do not change repo-level git state (`checkout`, `switch`, `reset`, `stash`, `rebase`) or commit: only the coordinator moves HEAD and arranges isolation. Reviewers remain read-only. Reuse or steer a live worker rather than spawning a duplicate. When the coordinator commits out of a shared or dirty checkout it commits the exact reviewed pathset and never a sweep of the whole tree, and it never discards, reverts or sets aside uncommitted work it did not write; `exact-path-commit.md`, beside this file, carries that procedure and its preservation gates.
 
 ## Standalone claims
 

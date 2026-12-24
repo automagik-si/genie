@@ -131,7 +131,6 @@ describe('CLAUDE.md path-scoped rules drift guard', () => {
       '.claude/rules/release-pipeline.md': 'verifies a public release with NO GitHub credential',
       '.claude/rules/cli-commands.md': 'The product MCP server, the UI bridge',
       '.claude/rules/state-engine.md': '`tasks.wish` is a lifecycle slug',
-      '.claude/rules/metrics.md': 'never an agent-called span API',
     };
     for (const [file, anchor] of Object.entries(anchors)) {
       expect(readFileSync(join(ROOT, file), 'utf8')).toContain(anchor);

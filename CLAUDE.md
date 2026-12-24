@@ -32,7 +32,7 @@ Stable is declared for Linux and macOS, and CI checks both. Windows is not a tar
 
 ## CLI Commands
 
-Seventeen top-level commands (run `genie <command> --help` for detail):
+Sixteen top-level commands (run `genie <command> --help` for detail):
 
 | Command | Purpose |
 |---------|---------|
@@ -44,7 +44,6 @@ Seventeen top-level commands (run `genie <command> --help` for detail):
 | `config` | Read the resolved global config; `budgets.maxEscalationsPerGroup` is the repair budget the `fix` skill reads |
 | `desktop` | Open the Automagik desktop app with Genie preloaded |
 | `context` | Resolve a wish or group branch and its base SHA |
-| `metrics` | Opt-in lifecycle capture and export; off by default |
 | `setup` | Configure Genie |
 | `shortcuts` | Manage tmux keyboard shortcuts |
 | `task` | Task state (SQLite, no daemon) |
@@ -68,7 +67,6 @@ genie task done <id>                  # orchestrator only, after review
 
 - `GENIE_HOME` moves all global state away from `~/.genie`. Tests set it to a temporary directory.
 - `GENIE_AGENT_NAME`, then `GENIE_AGENT_ID`, name the worker for task claims; without them it is `cli`.
-- `GENIE_METRICS=off` disables capture for one process.
 - `GENIE_WORKTREES_DIR` overrides `<GENIE_HOME>/worktrees`.
 
 ## Tests and style
@@ -92,12 +90,10 @@ A session that only searches loads no rule file, so the rules it must never miss
 - `.claude/rules/release-pipeline.md` (paths: `src/genie-commands/update*.ts`, `src/lib/delivery-evidence-verify*.ts`, `.github/workflows/version.yml`, `.github/workflows/release.yml`, `.github/workflows/release-publish.yml`, `.github/workflows/sign-attest.yml`, `scripts/reconcile-channel-manifests.sh`) — offline-first release verification, the orphaned dev tag, the gate-free release chain (no approval, admit, guard, security gate or smokes since 2026-11-05), argv-only post-delivery convergence, the frozen pre-rename manifest pair beside `.well-known/v2/`.
 - `.claude/rules/cli-commands.md` (paths: `src/term-commands/**`, `src/genie-commands/**`, `src/genie.ts`, `src/lib/codex-*.ts`) — what each command promises, all task subcommands, and what is retired.
 - `.claude/rules/state-engine.md` (paths: `src/lib/v5/**`, `src/lib/genie-config*.ts`, `src/types/genie-config.ts`, `src/lib/genie-home*.ts`, `src/genie-commands/doctor*.ts`, `src/term-commands/v5-*.ts`) — state files, the one database, card identity, budgets and the doctor's output.
-- `.claude/rules/metrics.md` (paths: `src/lib/metrics-*.ts`, `src/term-commands/metrics*.ts`) — capture, session matching and export.
 
 - **One `genie.db`, and a machine-scope path that must stay empty** — Genie writes only the per-repo `.genie/genie.db`, shared by all worktrees. Never write `~/.genie/genie.db`.
 - **Wish state is persisted by the orchestrator, never the reviewer** — a reviewer returns SHIP, FIX-FIRST or BLOCKED as evidence. The orchestrator appends it and sets the WISH status: `DRAFT`, `FIX-FIRST`, `APPROVED`, `IN_PROGRESS`, `BLOCKED`, `SHIPPED` or `SUPERSEDED`.
 - **No daemon** — every command starts, works and exits.
 - **The release tarball keeps an empty `plugins/genie/`** — older versions refuse to update without it, and its eight top-level members are fixed.
 - **`genie update` never crosses a major version** — only `genie upgrade` does.
-- **Lifecycle metrics are opt-in** — no card event is recorded or sent without `genie metrics enable`, and a session id never goes into the published `roadmap.json`.
 - **A budget is read from the config** — `genie config get budgets.maxEscalationsPerGroup`, never a number repeated in prose; configuration cannot go past the built-in ceiling.

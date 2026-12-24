@@ -27,7 +27,7 @@ Review active work across the workspace.
 Based on workspace state, suggest the next most valuable action:
 - **Empty workspace** → "Start with /brainstorm to explore an idea"
 - **Has brainstorm, no wish** → "Ready to structure this? Run /wish"
-- **Has wish, no workers** → "Dispatch workers with /work"
+- **Has wish, no workers** → "Dispatch workers with /wish"
 - **Work complete** → "Time to review: /review"
 - **Review passed** → "Ship it — merge the PR"
 - **Agents from other systems** → "I can analyze your agents — want a compatibility report?"

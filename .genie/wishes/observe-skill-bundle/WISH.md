@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | APPROVED |
+| **Status** | SUPERSEDED |
 | **Slug** | `observe-skill-bundle` |
 | **Date** | 2026-09-17 |
 | **Author** | genie (operator: Felipe) |
@@ -12,6 +12,8 @@
 | **Design** | _No brainstorm — direct wish_ |
 
 > **Truth (2026-09-19):** The one live wish with real open work: not one of the five groups has executed (`skills/observe` does not exist and `observe` is absent from `SHIPPED_SKILLS` in `scripts/release-docs.test.ts`), and it edits the shipped skill roster, so it lands after the stable cut and ahead of the wish-v7 program.
+
+> Superseded 2026-12-23: the slim v6 update removed the Phoenix scripts this wish would have repaired and shipped as a skill. None of its groups had started. Its cards on the board are left as they were.
 
 ## Summary
 

@@ -5,7 +5,7 @@
  * genie's runtime, the release workflows or CI renders a card; `scripts/skill-card-images.test.ts`
  * reads the cards as text.
  *
- *   bun scripts/skill-card-images.ts                   the six README cards, .github/assets/skill-<name>.svg
+ *   bun scripts/skill-card-images.ts                   the five README cards, .github/assets/skill-<name>.svg
  *   bun scripts/skill-card-images.ts --docs            every shipped skill's card, docs/images/skills/<name>.svg
  *   bun scripts/skill-card-images.ts [--docs] --check  compare in memory with the files on disk, write nothing
  *
@@ -28,7 +28,7 @@ import {
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-export const CORE_SKILLS = ['brainstorm', 'wish', 'work', 'review', 'council', 'fix'] as const;
+export const CORE_SKILLS = ['brainstorm', 'wish', 'review', 'council', 'fix'] as const;
 
 /** A refusal: a value the card cannot hold, or a target the write cannot use. The CLI exits 1. */
 export class SkillCardError extends Error {}
@@ -94,7 +94,7 @@ const DOLLAR_STYLE: TextStyle = { fill: CYAN, family: MONO_STACK, size: 30, weig
 const ASSET_DIR = join('scripts', 'skill-card-images');
 const USAGE = [
   'usage: bun scripts/skill-card-images.ts [--docs] [--check]',
-  '  (no flag)  write the six README cards to .github/assets/skill-<name>.svg',
+  '  (no flag)  write the five README cards to .github/assets/skill-<name>.svg',
   "  --docs     write every shipped skill's card to docs/images/skills/<name>.svg",
   '  --check    compare the cards in memory with the files on disk; write nothing',
 ].join('\n');

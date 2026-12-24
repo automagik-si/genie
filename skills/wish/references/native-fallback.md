@@ -83,7 +83,7 @@ The judge sees only the frozen brief, scout output, computed size and full denyl
 | Route | Admission fact |
 | --- | --- |
 | `proceed` | One bounded deliverable, known cause, settled decisions, complete safe contract. |
-| `report` | Cause is unknown; investigate rather than guess a fix. |
+| `report` | Cause is unknown; `fix` finds it, rather than guessing a repair. |
 | `brainstorm` | Product decision remains open, conflicting work requires a decision, or required design preflight is absent/failed. |
 | `plan` | Over-maximum estimate or trust-boundary change. |
 
