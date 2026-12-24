@@ -39,12 +39,12 @@ Genie:  Review: SHIP. Checks: pass. The PR is open and its remote head matches t
 
 Designs and plans stay in your repository as markdown, with the reviews that approved them, so the next agent you use reads the same context. Each step is a skill. One decided task goes straight to **wish**. Anything bigger takes the whole loop, where every gate is run by an agent that did not do the work:
 
-**brainstorm** → design review → **wish** → plan review → **work** → implementation review → PR
+**brainstorm** → design review → **wish** → plan review → **wish** again → implementation review → PR
 
 - **brainstorm** settles an idea into a `DESIGN.md`. A design review approves it before any plan is written.
 - **wish** delivers one task end to end and returns a pull request ready for you to merge. Work bigger than one task becomes a `WISH.md` with execution groups, and a plan review approves it before anything is built.
-- **work** runs the approved groups in dependency order, each with its own scoped worker, and ends at an implementation review.
-- **review** runs those reviews. After **work**, it checks the result against the plan's criteria and returns SHIP, FIX-FIRST or BLOCKED. **fix** repairs the blocking gaps with bounded retries and a fresh reviewer.
+  Once approved, **wish** runs the groups in dependency order, each with its own scoped worker, and ends at an implementation review.
+- **review** runs those reviews. After the build, it checks the result against the plan's criteria and returns SHIP, FIX-FIRST or BLOCKED. **fix** finds the cause of a failure and repairs blocking gaps with bounded retries and a fresh reviewer.
 - **council** sits beside the loop. It pressure-tests a decision through independent lenses and changes nothing.
 
 Designs, plans and verdicts land in git under `.genie/brainstorms/<slug>/` and `.genie/wishes/<slug>/`. Task state lives in one SQLite file per repository, `.genie/genie.db`, and `genie board` shows it as a kanban. Genie is built with Genie: this repository's own designs and plans are in [`.genie/brainstorms`](.genie/brainstorms) and [`.genie/wishes`](.genie/wishes).
@@ -52,54 +52,39 @@ Designs, plans and verdicts land in git under `.genie/brainstorms/<slug>/` and `
 ## Skills
 
 <p align="center"><img src=".github/assets/skill-brainstorm.svg" width="400" alt="brainstorm"> <img src=".github/assets/skill-wish.svg" width="400" alt="wish"></p>
-<p align="center"><img src=".github/assets/skill-work.svg" width="400" alt="work"> <img src=".github/assets/skill-review.svg" width="400" alt="review"></p>
-<p align="center"><img src=".github/assets/skill-council.svg" width="400" alt="council"> <img src=".github/assets/skill-fix.svg" width="400" alt="fix"></p>
+<p align="center"><img src=".github/assets/skill-review.svg" width="400" alt="review"> <img src=".github/assets/skill-council.svg" width="400" alt="council"></p>
+<p align="center"><img src=".github/assets/skill-fix.svg" width="400" alt="fix"></p>
 
-Genie ships 18 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.si/genie/skills) say which one to use for which job.
+Genie ships 10 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.si/genie/skills) say which one to use for which job.
 
 <details>
-<summary>All 18 skills</summary>
+<summary>All 10 skills</summary>
 
-- `authoring`: Write a Genie skill that passes the shipped contract
 - `brainstorm`: Settle an idea into a reviewed design
 - `council`: Pressure-test decisions through independent lenses
 - `deslop`: Clean up scoped prose, code or interface without losing meaning
-- `docs`: Audit docs and DX against the live product; write on request
-- `fix`: Repair review gaps with bounded retries
+- `fix`: Find a failure's cause and repair review gaps
 - `genie`: Route or resume work only where Genie adds value
-- `genie-hacks`: Find grounded Genie workflow patterns and recipes
 - `merge`: Resolve a merge or rebase by intent, then re-run the gate
-- `refine`: Improve prompts for OpenAI or Claude
-- `report`: Diagnose a failure to root cause; file issues on request
 - `research`: Investigate against primary sources and cite every claim
 - `review`: Assess plans, code, PRs, and repository quality
-- `skill-audit`: Audit the skill catalogue for overlap, staleness, drift
 - `verify`: Prove completion with fresh gate, diff, and check output
-- `wish`: Deliver one task end to end, or plan a multi-group wish
-- `work`: Execute approved wishes with evidence
-- `workfly`: Build a saved workflow from a procedure
+- `wish`: Deliver one task end to end, or plan and run a big one
 
 </details>
 
 ## Workflows
 
-A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie ships 12. The [Workflows docs](https://docs.automagik.si/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `docs`, `research`, `skill-audit`, `workfly`) run the same stages by hand.
+A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie ships 5. The [Workflows docs](https://docs.automagik.si/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `research`) run the same stages by hand.
 
 <details>
-<summary>All 12 saved workflows</summary>
+<summary>All 5 saved workflows</summary>
 
 - `brainstorm`: runs one round of a brainstorm whose state lives in `DRAFT.md`, so you answer between rounds, and ends in a reviewed `DESIGN.md`
 - `council`: architecture, delivery, product, security and dissent lenses, then a synthesis; assess only
-- `docs-audit`: audits every documentation surface against the live product and ranks the drift; assess only
-- `evidence-gate`: verifies a frozen contract of files, commands and claims against the artifact it covers; its only write is the report
-- `observability-review`: reviews traced Claude Code sessions in Phoenix and proposes rule changes, each tied to cited evidence; proposal only
-- `pm-ledger-verify`: adversarial lenses over uncommitted wish ledger edits
 - `research-sweep`: investigates a frozen question against a frozen source list and keeps every claim cited; read only
-- `skill-audit-sweep`: sweeps the shipped skills into a keep, improve, update, merge or retire table; assess only
-- `skill-intake`: assesses candidate skills from outside the catalog and assigns each exactly one disposition; mutates nothing
 - `test-simplify`: audits every test file in scope and proposes batches of tests to delete or consolidate; deletes nothing
 - `wish`: the engine behind the `wish` skill: admission, one executor in a worktree, a gate, an independent review, bounded repair and a PR; merging stays with you
-- `workfly`: discovers a procedure and builds its saved workflow, checked by a static test and refuters
 
 </details>
 
@@ -149,10 +134,10 @@ Every release is cosign-signed with SLSA provenance, and `genie update` verifies
 
 ## Commands
 
-Genie has 16 CLI commands. Nothing runs in the background: every command does its work and exits. Run `genie --help` for the full list, or read the [CLI reference](https://docs.automagik.si/genie/cli-reference).
+Genie has 15 CLI commands. Nothing runs in the background: every command does its work and exits. Run `genie --help` for the full list, or read the [CLI reference](https://docs.automagik.si/genie/cli-reference).
 
 <details>
-<summary>All 16 commands</summary>
+<summary>All 15 commands</summary>
 
 | Command | What it does |
 |---------|-------------|
@@ -165,7 +150,6 @@ Genie has 16 CLI commands. Nothing runs in the background: every command does it
 | `genie idea` | Capture an idea into the roadmap board's Idea lane |
 | `genie init` | Set up per-repository state and remove Genie's own historical MCP entries, backup first |
 | `genie install` | Finish a verified install and deliver the skills under the consent scope you chose |
-| `genie metrics` | Opt-in lifecycle capture, off until `metrics enable`: a machine-local ledger of card events with the runtime session they ran in; `metrics export` reports time per lifecycle transition and each task's tokens and USD from the usage meter (`usagemeter`, through `genie-rs usage`; `–` when the meter cannot answer, never 0) and, with `--phoenix`, sends the intervals to a Phoenix you name; `metrics prices update` still stores an optional LiteLLM price table, which nothing prices with since the meter cutover |
 | `genie setup` | Configure Genie |
 | `genie task` | Inspect and drive task state |
 | `genie uninstall` | Remove the Genie CLI, its `~/.genie` home (backups and a non-empty `worktrees/` folder kept), its client plugin registrations and the skills, workflows and Herdr mod files it recorded |

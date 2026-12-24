@@ -46,7 +46,7 @@ chosen version cannot read or will change:
 A failed update or rollback leaves the prior configuration unchanged.
 `genie uninstall` removes only ownership-proven Genie artifacts and registrations.
 It keeps a non-empty `~/.genie/worktrees` folder whole, without inspecting it, and names it.
-It deletes the rest of `~/.genie`, including `config.json`, the metrics ledger (`metrics/events.jsonl`) and the task
+It deletes the rest of `~/.genie`, including `config.json`, the run ledgers under `metrics/` and the task
 export (`tasks.jsonl`); `state-backups/` stays. Each repository's `.genie/` folder, with its wishes and task database,
 is not touched. A recorded skill, workflow or Herdr mod file that no longer matches is preserved, and `~/.genie` then
 stays until you deal with it. Review the command's backup/recovery output before removing any retained files manually.
@@ -157,10 +157,39 @@ itself is retired: its repository, [automagik-si/mikro](https://github.com/autom
 read-only, and this repository's newer copy of the engine is in its Git history up to release v6.261223.3.
 
 The `wish` workflow no longer starts a mikro agent. Its own scout and reviewer do that reading now, so `offload` and
-`offloadEngine` have no effect, its result has no `scoutMikro` field, and `genie wish report --summary` and
-`genie metrics export` no longer print an offload cost column. The `offload` field in
-`metrics export --out`, `offloadUsd` in its `--json` summary and the `genie.offload.*` attributes sent to Phoenix are
-gone too.
+`offloadEngine` have no effect, its result has no `scoutMikro` field, and `genie wish report --summary` no longer prints
+an offload cost column.
+
+### `genie metrics`, Phoenix and the benchmark scripts removed
+
+`genie metrics` (`enable`, `disable`, `status`, `export`, `prices`, `learn`) is gone, with its Phoenix export and the
+`GENIE_METRICS` variable. A script that still calls it gets `unknown command` and exit 1. If you had switched capture
+on, it stops; the files it wrote under `~/.genie/metrics/` stay until you delete them or uninstall. The
+`observability-review` workflow, which read Phoenix, is no longer delivered, and `genie update` moves the copy it
+had installed into `~/.genie/state-backups/`; a copy you edited stays where it is.
+
+One thing has no replacement: the export's clock time for each stage of a card. Costs do not disappear. The Tasks board
+still shows each card's tokens and cost from the usage meter, `genie-rs usage --json` still answers per task, and
+`genie wish report` still reports the tokens and time of one run.
+
+### Eight skills and six workflows removed
+
+Genie now ships ten skills: `brainstorm`, `council`, `deslop`, `fix`, `genie`, `merge`, `research`, `review`, `verify`
+and `wish`.
+
+| Gone | Use instead |
+|------|-------------|
+| `work` | `wish`: with an approved plan it runs the groups the way `work` did |
+| `report` | `fix`: it finds the cause first, and stops there when that is all you asked for |
+| `authoring`, `docs`, `genie-hacks`, `refine`, `skill-audit`, `workfly` | nothing; ask your agent directly |
+
+The saved workflows `docs-audit`, `evidence-gate`, `pm-ledger-verify`, `skill-audit-sweep`, `skill-intake` and `workfly`
+are no longer delivered either.
+
+`genie update` moves the copies it installed into `~/.genie/state-backups/`; a copy you edited stays where it is. If you
+installed the skills by hand with `npx skills add`, delete the eight folders yourself. To keep one for good, copy
+its whole folder from the newest `skills-retirement-…` folder in `~/.genie/state-backups/` into your agent's own skills
+folder, under a name of your own.
 
 ### `genie shortcuts` removed, and `genie setup` asks nothing
 

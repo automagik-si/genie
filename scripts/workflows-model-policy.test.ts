@@ -5,15 +5,14 @@ import { join } from 'node:path';
 // Model policy for the saved-workflow catalog (issue #2921, DESIGN.md decision 6): a
 // script never pins a default model. `model` is whatever the caller passed — empty by
 // default — and it reaches an agent() options object only through a conditional spread,
-// so an unpinned run inherits the session model. This file also pins workfly's
-// maxRepairs clamp, which the same issue tightened to an integer in [0, 3].
+// so an unpinned run inherits the session model.
 
 const ROOT = join(import.meta.dir, '..');
 const CATALOG = join(ROOT, '.claude', 'workflows');
 const SCRIPTS = readdirSync(CATALOG)
   .filter((name) => name.endsWith('.js'))
   .sort();
-const CALLER_PINNED = ['workfly.js', 'docs-audit.js', 'research-sweep.js', 'skill-audit-sweep.js', 'skill-intake.js'];
+const CALLER_PINNED = ['research-sweep.js'];
 const SPREAD = '...(MODEL ? { model: MODEL } : {})';
 // wish.js goes further than one caller-pinned model: its two MECHANICAL stages (the gate, which
 // runs the repository check and reads an exit code, and the publisher, which runs an allowlisted
@@ -127,31 +126,4 @@ describe('the stage-pinned scripts keep one caller key per stage group', () => {
       }
     });
   }
-});
-
-describe('workfly clamps maxRepairs to an integer in [0, 3]', () => {
-  const code = read('workfly.js');
-
-  test('the clamp call names the bounds 0 and MAX_REPAIRS, and MAX_REPAIRS is 3', () => {
-    expect(code).toMatch(/^const MAX_REPAIRS = 3$/m);
-    expect(code).toMatch(/maxRepairs: clampInt\(input\.maxRepairs, 0, MAX_REPAIRS, DEFAULT_MAX_REPAIRS\),/);
-  });
-
-  test('the clamp helper behaves: caps at max, floors at min, replaces a non-integer', () => {
-    const line = /^const clampInt = .*$/m.exec(code);
-    if (!line) throw new Error('workfly.js: clampInt helper not found');
-    const clampInt = new Function(`${line[0]}; return clampInt`)() as (
-      value: unknown,
-      min: number,
-      max: number,
-      fallback: number,
-    ) => number;
-    expect(clampInt(10, 0, 3, 2)).toBe(3);
-    expect(clampInt(-1, 0, 3, 2)).toBe(0);
-    expect(clampInt(1.5, 0, 3, 2)).toBe(2);
-    expect(clampInt('3', 0, 3, 2)).toBe(2);
-    expect(clampInt(undefined, 0, 3, 2)).toBe(2);
-    expect(clampInt(3, 0, 3, 2)).toBe(3);
-    expect(clampInt(0, 0, 3, 2)).toBe(0);
-  });
 });

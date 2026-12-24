@@ -290,7 +290,7 @@ bun run check && bun test plugins/dsh-workflow-loader && bun run wishes:lint
 
 _What must be verified on dev after merge. The QA agent tests each criterion._
 
-- [ ] Functional: on a DSH body, a catalog rooted at a genie checkout lists `council` and `pm-ledger-verify` from `.claude/workflows/` — the panel route `/api/genie-board/workflows` returns both, and the loader resolves them by name.
+- [ ] Functional: on a DSH body, a catalog rooted at a genie checkout lists `council` and `test-simplify` from `.claude/workflows/` — the panel route `/api/genie-board/workflows` returns both, and the loader resolves them by name.
 - [ ] Integration: `workflow_run({"name": "council", "args": {"decision": "..."}})` on a DSH body returns a report in the same shape as the native run recorded in `workflows-catalog`, with the full value in the run's journal.
 - [ ] Regression: the loader refuses `budget()`, `workflow()`, `isolation` and a name carried by both roots with a line number or both paths, rather than running a weaker script.
 

@@ -5,7 +5,7 @@ responsible scope.
 
 ## Workflow
 
-Use `brainstorm` to clarify uncertain ideas, `wish` to define approved scope and acceptance criteria, `work` to
+Use `brainstorm` to clarify uncertain ideas, `wish` to define approved scope and acceptance criteria and to
 execute, `review` to judge evidence independently, and `learn` to capture concise reusable knowledge for the next run.
 
 Genie v5 is task-backed and zero-daemon by default:

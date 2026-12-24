@@ -8,7 +8,7 @@ Documentation is judged by use, not existence, and comes in four kinds: tutorial
 - The live interface as truth: every command's real `--help`, actual routes or exports. Every doc table is a claim to diff against it; quote both sides of each mismatch.
 - The contributor test: the written onboarding path followed verbatim to the first passing check, with each divergence logged; hold the repo to its own stated bar.
 - Realistic failure invocations: exit code, message, and whether each says what failed, why, and what to do next.
-- In Genie repos, the lifecycle skills are user-facing surface: `wish` must consume what `brainstorm` produces and `review` must validate what `work` emits.
+- In Genie repos, the lifecycle skills are user-facing surface: `wish` must consume what `brainstorm` produces and `review` must validate what executing a wish emits.
 
 ## Traps
 

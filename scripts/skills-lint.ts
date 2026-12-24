@@ -36,19 +36,11 @@ const ROOT = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 // the repo's own skills/ directory.
 const SKILLS_DIR = process.env.SKILLS_LINT_DIR ?? join(ROOT, 'skills');
 
-// Resource-shipping allowlist: catalog/recipe content is allowed to show
-// repo-root command recipes verbatim (they are illustrative, not runtime
-// instructions). Matched by the first path segment under the scanned skills
-// dir. The top-level README is contributor documentation and may name repo
-// scripts; executable skill prose must address resources relative to the
-// loaded SKILL.md, not a repo root or a host-specific environment variable.
-const RESOURCE_ALLOWLIST_SEGMENTS = new Set(['genie-hacks']);
-
+// The top-level README is contributor documentation and may name repo scripts;
+// executable skill prose must address resources relative to the loaded SKILL.md,
+// not a repo root or a host-specific environment variable.
 export function isResourceAllowlisted(file: string, skillsDir: string = SKILLS_DIR): boolean {
-  const rel = relative(skillsDir, file);
-  if (rel === 'README.md') return true;
-  const first = rel.split(sep)[0];
-  return RESOURCE_ALLOWLIST_SEGMENTS.has(first);
+  return relative(skillsDir, file) === 'README.md';
 }
 
 /**
@@ -59,7 +51,7 @@ export function isResourceAllowlisted(file: string, skillsDir: string = SKILLS_D
  * content an agent reads and acts on.
  *
  * Two properties are deliberate and must not be relaxed:
- *   - There is NO allowlist. `RESOURCE_ALLOWLIST_SEGMENTS` and the README
+ *   - There is NO allowlist. The README
  *     exemption are scoped to the resource-path rule only: a hack recipe naming
  *     a deleted agent profile misleads exactly as much as an executable skill
  *     does, because a recipe is copied, not read.
