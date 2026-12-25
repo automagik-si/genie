@@ -71,11 +71,9 @@ evidence):
      wraps a body) before it is returned. A transform nobody can compile is a
      refusal, never a half-rewrite.
 
-   This distinction is not cosmetic: `workfly.js` defines `effort: enumOf([...])`
-   and `effort: str` as **schema fields**, and `docs-audit.js` carries `effort` on
-   every `SURFACES` entry. Those are data the run depends on. Across the nine
-   catalog files the transform removes 35 options (7 files) and preserves every
-   data occurrence.
+   This distinction is not cosmetic: a script may define `effort` as a **schema
+   field** or carry it in a table of its own. Those are data the run depends on,
+   and the transform preserves every one of them.
 
 Absent hooks (`budget()`, `workflow()`, `isolation`, `agentType`) are refused with
 a line number. None is used by the current catalog, so the refusal is a guard for

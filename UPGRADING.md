@@ -172,6 +172,25 @@ One thing has no replacement: the export's clock time for each stage of a card. 
 still shows each card's tokens and cost from the usage meter, `genie-rs usage --json` still answers per task, and
 `genie wish report` still reports the tokens and time of one run.
 
+### Eight skills and six workflows removed
+
+Genie now ships ten skills: `brainstorm`, `council`, `deslop`, `fix`, `genie`, `merge`, `research`, `review`, `verify`
+and `wish`.
+
+| Gone | Use instead |
+|------|-------------|
+| `work` | `wish`: with an approved plan it runs the groups the way `work` did |
+| `report` | `fix`: it finds the cause first, and stops there when that is all you asked for |
+| `authoring`, `docs`, `genie-hacks`, `refine`, `skill-audit`, `workfly` | nothing; ask your agent directly |
+
+The saved workflows `docs-audit`, `evidence-gate`, `pm-ledger-verify`, `skill-audit-sweep`, `skill-intake` and `workfly`
+are no longer delivered either.
+
+`genie update` moves the copies it installed into `~/.genie/state-backups/`; a copy you edited stays where it is. If you
+installed the skills by hand with `npx skills add`, delete the eight folders yourself. To keep one for good, copy
+its whole folder from the newest `skills-retirement-…` folder in `~/.genie/state-backups/` into your agent's own skills
+folder, under a name of your own.
+
 ## Skills
 
 ### Where the skills land

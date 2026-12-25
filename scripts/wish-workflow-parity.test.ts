@@ -102,7 +102,7 @@ describe('wish skill fronts the wish workflow', () => {
       ],
       ['skills/fix/SKILL.md', 'default 2 when the key is unset', /const DEFAULT_REPAIR_BUDGET = 2\b/],
       [
-        'skills/work/SKILL.md',
+        'skills/wish/references/execute-plan.md',
         'a worker notification is not delivery evidence by itself.',
         /never an inferred green|checks: 'pending'|'pending'/,
       ],
@@ -121,7 +121,7 @@ describe('wish skill fronts the wish workflow', () => {
       'Parallel writers need disjoint file ownership or dedicated worktrees; otherwise sequence them.',
       'preserve repository-required aggregate gates',
     ];
-    const work = normalize(read('skills/work/SKILL.md'));
+    const work = normalize(read('skills/wish/references/execute-plan.md'));
     for (const clause of pins) {
       expect(work).toContain(clause);
       expect(normalize(skill)).toContain(clause);

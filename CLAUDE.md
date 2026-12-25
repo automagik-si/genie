@@ -63,7 +63,7 @@ src/lib/v5/                     v5 state engine — SQLite, zero-daemon ("lightw
   TAXONOMY.md                   The docs-in-git / state-in-SQLite contract
 src/lib/skills-installer.ts     The skills.sh channel — pinned CLI, local delivered source, install record
 src/term-commands/              CLI command handlers (board, context, init, shortcuts, task, ...)
-skills/                         Skill prompt files (brainstorm, wish, work, review, etc.)
+skills/                         Skill prompt files (brainstorm, wish, review, fix, etc.)
 .genie/                         Per-repo state: git-tracked wishes/INDEX.md/brainstorms/*/DESIGN.md; brainstorm notes + genie.db gitignored
 ```
 

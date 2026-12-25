@@ -432,7 +432,7 @@ describe('lane-grouped render', () => {
         '── Brainstorm → /wish (0 cards) ──',
         '  (empty)',
         '',
-        '── Wish → /work (0 cards) ──',
+        '── Wish → /wish (0 cards) ──',
         '  (empty)',
         '',
         '── Work → /review (0 cards) ──',
@@ -462,7 +462,7 @@ describe('lane-grouped render', () => {
     // Lane-header action hints render (substring, not eyeball).
     expect(r.stdout).toContain('Idea → /brainstorm');
     expect(r.stdout).toContain('Brainstorm → /wish');
-    expect(r.stdout).toContain('Wish → /work');
+    expect(r.stdout).toContain('Wish → /wish');
     expect(r.stdout).toContain('Work → /review');
     // Review/Done carry no advancing action → no arrow hint on their headers.
     expect(r.stdout).toMatch(/── Review \(\d+ cards?\) ──/);
@@ -470,6 +470,20 @@ describe('lane-grouped render', () => {
     // The card moved into Brainstorm; that lane header reports one card.
     expect(r.stdout).toContain('Brainstorm → /wish (1 card)');
     expect(r.stdout).toContain('lane card');
+  });
+
+  test('a board stored before /work was removed points its Wish lane at /wish', async () => {
+    const db = openDb({ cwd: repo });
+    const lanes = DEFAULT_LIFECYCLE_LANES.map((l) => (l.name === 'Wish' ? { ...l, action: '/work' } : l));
+    createBoard(db, 'roadmap', lanes);
+    db.close();
+
+    const text = await board(repo, '--board', 'roadmap');
+    expect(text.stdout).toContain('Wish → /wish');
+    expect(text.stdout).not.toContain('/work');
+    const json = await board(repo, '--board', 'roadmap', '--json');
+    expect(json.stdout).toContain('"/wish"');
+    expect(json.stdout).not.toContain('"/work"');
   });
 
   test('a NULL-lane card lands in the first lane (Idea)', async () => {

@@ -120,7 +120,7 @@ export interface BoardRow {
 export const DEFAULT_LIFECYCLE_LANES: Lane[] = [
   { name: 'Idea', action: '/brainstorm' },
   { name: 'Brainstorm', action: '/wish' },
-  { name: 'Wish', action: '/work' },
+  { name: 'Wish', action: '/wish' },
   { name: 'Work', action: '/review' },
   { name: 'Review' },
   { name: 'Done' },

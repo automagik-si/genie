@@ -1,11 +1,13 @@
 ---
 name: fix
-description: "Resolve blocking review gaps through bounded repairs and independent re-review; diagnose stalled attempts without expanding scope."
+description: "Find the root cause of a failure, and resolve blocking review gaps through bounded repairs and independent re-review, without expanding scope."
 category: lifecycle
 mutates: repo
 ---
 
 # Fix
+
+When a failure has no known cause, or the request is to investigate or report a bug, load `references/find-cause.md` relative to this loaded `SKILL.md` first. A request for the cause alone ends with that diagnosis; nothing is edited.
 
 Given a FIX-FIRST review, the original criteria, and validation commands, dispatch a fixer for the blocking gaps and a different reviewer for the result, briefed with the diff file the `review` skill names. The fixer changes only the assigned scope. Reuse the existing worker context when appropriate; a reviewer never reviews its own edits.
 

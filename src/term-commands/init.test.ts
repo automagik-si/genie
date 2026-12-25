@@ -110,7 +110,8 @@ describe('genie init', () => {
     expect(stdout).toContain('brainstorm');
     expect(stdout).toContain('$genie:brainstorm');
     expect(stdout).toContain('$genie:review');
-    expect(stdout.indexOf('$genie:review')).toBeLessThan(stdout.indexOf('$genie:work'));
+    expect(stdout.indexOf('$genie:review')).toBeLessThan(stdout.lastIndexOf('$genie:wish'));
+    expect(stdout).not.toContain('genie:work');
     expect(stdout).toContain('genie board');
   }, 20_000);
 

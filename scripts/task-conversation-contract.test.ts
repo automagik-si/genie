@@ -7,11 +7,13 @@ import { join } from 'node:path';
 // reviewer never writes to the card, and every example passes --worker and `--`.
 
 const ROOT = join(import.meta.dir, '..');
-const skill = (name: string) => readFileSync(join(ROOT, 'skills', name, 'SKILL.md'), 'utf8');
+const read = (path: string) => readFileSync(join(ROOT, 'skills', path), 'utf8');
+const skill = (name: string) => read(`${name}/SKILL.md`);
+const executePlan = () => read('wish/references/execute-plan.md');
 
 describe('card conversation contract in the skills', () => {
   test('work briefs open with checkout and close with one attributed report', () => {
-    const work = skill('work');
+    const work = executePlan();
     expect(work).toMatch(/genie task checkout <task-id> --worker <name>/);
     expect(work).toMatch(/genie task report <task-id> --worker <name> -- '/);
     expect(work).toContain('at most one report per claim-to-handoff span and one comment per gate');
@@ -22,7 +24,7 @@ describe('card conversation contract in the skills', () => {
   });
 
   test('the orchestrator relays every gate as a comment before task done', () => {
-    const work = skill('work');
+    const work = executePlan();
     const done = work.indexOf('genie task done <task-id>\n```');
     const relay = work.indexOf("genie task comment <task-id> --worker orchestrator -- 'review: SHIP");
     expect(relay).toBeGreaterThan(-1);
@@ -43,7 +45,7 @@ describe('card conversation contract in the skills', () => {
   });
 
   test('the worker reports its rulings and keeps a plan-identified ledger', () => {
-    const work = skill('work');
+    const work = executePlan();
     expect(work).toContain('Ruling: <what was decided> — <why> — <cost if wrong>');
     expect(work).toMatch(/genie task report <task-id> --worker <name> -- '[^\n]*Ruling: /);
     expect(work).toContain('Its first line is the plan identity');
@@ -68,8 +70,8 @@ describe('card conversation contract in the skills', () => {
   });
 
   test('every comment/report example in skills passes --worker and separates text with --', () => {
-    for (const name of ['work', 'review', 'fix', 'genie']) {
-      const text = skill(name);
+    for (const name of ['wish/references/execute-plan.md', 'review/SKILL.md', 'fix/SKILL.md', 'genie/SKILL.md']) {
+      const text = read(name);
       for (const line of text.split('\n')) {
         if (!/genie task (comment|report) /.test(line)) continue;
         expect(line, `${name}: ${line}`).toMatch(/--worker/);

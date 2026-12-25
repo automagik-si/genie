@@ -170,7 +170,7 @@ describe('wrapLine', () => {
 });
 
 describe('renderSkillCard', () => {
-  test("the six core cards carry each skill's title, line, /name and $name as text nodes", () => {
+  test("the five core cards carry each skill's title, line, /name and $name as text nodes", () => {
     const root = tempRoot();
     for (const name of CORE_SKILLS) {
       const fields = readInterface(root, name);
@@ -286,8 +286,8 @@ describe('renderSkillCard', () => {
     expect(() => readSkillCardText(root, 'abcdefghijklm')).toThrow('is 13 characters');
     setInterface(root, 'fix', { short_description: '  ' });
     expect(() => readSkillCardText(root, 'fix')).toThrow('interface.short_description is missing or empty');
-    setInterface(root, 'work', { display_name: 'Work\nNow' });
-    expect(() => readSkillCardText(root, 'work')).toThrow('interface.display_name holds U+000A');
+    setInterface(root, 'review', { display_name: 'Review\nNow' });
+    expect(() => readSkillCardText(root, 'review')).toThrow('interface.display_name holds U+000A');
   });
 
   test('refuses U+FFFE, a non-character outside the XML 1.0 Char production', () => {
@@ -308,7 +308,7 @@ describe('renderSkillCard', () => {
 });
 
 describe('writeSkillCards and checkSkillCards', () => {
-  test('writes the six README cards and nothing else, byte-identical on a second run', () => {
+  test('writes the five README cards and nothing else, byte-identical on a second run', () => {
     const root = tempRoot();
     const before = snapshot(root);
     const written = writeSkillCards(root);
@@ -509,7 +509,7 @@ describe('write safety', () => {
 });
 
 describe('main', () => {
-  test('no flag writes the six README cards and exits 0', async () => {
+  test('no flag writes the five README cards and exits 0', async () => {
     const root = tempRoot();
     expect(await main([], root)).toBe(0);
     expect(stdout).toEqual(CORE_SKILLS.map((name) => `wrote ${join('.github', 'assets', `skill-${name}.svg`)}`));
@@ -537,11 +537,11 @@ describe('main', () => {
 
   test('a refusal exits 1, names the YAML field and writes nothing', async () => {
     const root = tempRoot();
-    setInterface(root, 'work', { short_description: 'x'.repeat(69) });
+    setInterface(root, 'review', { short_description: 'x'.repeat(69) });
     const before = snapshot(root);
     expect(await main([], root)).toBe(1);
     expect(stderr).toEqual([
-      'skill-card-images: skills/work/agents/openai.yaml: interface.short_description: line is 69 characters; a card holds at most 68',
+      'skill-card-images: skills/review/agents/openai.yaml: interface.short_description: line is 69 characters; a card holds at most 68',
     ]);
     expect(snapshot(root)).toEqual(before);
   });
@@ -631,7 +631,7 @@ describe('the committed README cards', () => {
     });
   }
 
-  test('checkSkillCards finds the six committed cards current with their skills', () => {
+  test('checkSkillCards finds the five committed cards current with their skills', () => {
     expect(checkSkillCards(REPO)).toEqual({ ok: true, differing: [] });
   });
 });
