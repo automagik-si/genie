@@ -103,6 +103,8 @@ const RATE_LIMITED = JSON.stringify({ message: 'API rate limit exceeded for 203.
 interface Answers {
   cdn?: string;
   api?: string;
+  /** What the CDN and the API answer for the dev branch; without it both branches answer alike. */
+  onDev?: { cdn?: string; api?: string };
 }
 
 function fetchLatest(
@@ -113,11 +115,22 @@ function fetchLatest(
   const argvLog = join(dir, 'argv.log');
   // `curl -fsSL` exits non-zero on an HTTP error and prints nothing; an absent answer
   // here is that case, which is what an offline host or a spent API budget looks like.
+  const say = (body: string | undefined): string =>
+    body === undefined ? 'exit 22' : `printf '%s' ${JSON.stringify(body)}; exit 0`;
+  const onDev = answers.onDev ?? answers;
   writeFileSync(
     join(dir, 'curl'),
-    `#!/bin/bash\nprintf '%s\\n' "$*" >> '${argvLog}'\nfor a in "$@"; do case "$a" in *api.github.com*) ${
-      answers.api === undefined ? 'exit 22' : `printf '%s' ${JSON.stringify(answers.api)}; exit 0`
-    } ;; esac; done\n${answers.cdn === undefined ? 'exit 22' : `printf '%s' ${JSON.stringify(answers.cdn)}; exit 0`}\n`,
+    [
+      '#!/bin/bash',
+      `printf '%s\\n' "$*" >> '${argvLog}'`,
+      'case "$*" in',
+      `  *api.github.com*ref=dev) ${say(onDev.api)} ;;`,
+      `  *api.github.com*) ${say(answers.api)} ;;`,
+      `  */genie/dev/*) ${say(onDev.cdn)} ;;`,
+      `  *) ${say(answers.cdn)} ;;`,
+      'esac',
+      '',
+    ].join('\n'),
     { mode: 0o755 },
   );
   const run = Bun.spawnSync(['bash', '-c', 'source "$1"; fetch_latest dev', 'bash', INSTALL_SH], {
@@ -177,19 +190,49 @@ describe('install.sh fetch_latest dual-source manifest edges (#2950)', () => {
   );
 
   test.skipIf(!HAS_JQ)(
-    'the API is asked for the file its own bytes, on main, and the CDN is asked without that header',
+    'the API is asked for the file its own bytes, on both branches, and the CDN is asked without that header',
     () => {
       const r = fetchLatest({ cdn: manifest('5.260918.2'), api: manifest('5.260918.4') });
       const lines = r.argv.trim().split('\n');
-      const apiCall = lines.find((l) => l.includes('api.github.com')) ?? '';
-      const cdnCall = lines.find((l) => l.includes('raw.githubusercontent.com')) ?? '';
-      expect(apiCall).toContain('Accept: application/vnd.github.raw');
-      expect(apiCall).toContain('/contents/.well-known/v2/dev.json?ref=main');
-      // Without the header the API answers with the envelope the test above rejects.
-      expect(cdnCall).not.toContain('Accept:');
-      expect(cdnCall).toContain('/main/.well-known/v2/dev.json');
+      const apiCalls = lines.filter((l) => l.includes('api.github.com'));
+      const cdnCalls = lines.filter((l) => l.includes('raw.githubusercontent.com'));
+      expect(apiCalls).toHaveLength(2);
+      expect(cdnCalls).toHaveLength(2);
+      for (const [index, branch] of ['dev', 'main'].entries()) {
+        expect(apiCalls[index]).toContain('Accept: application/vnd.github.raw');
+        expect(apiCalls[index]).toContain(`/contents/.well-known/v2/dev.json?ref=${branch}`);
+        // Without the header the API answers with the envelope the test above rejects.
+        expect(cdnCalls[index]).not.toContain('Accept:');
+        expect(cdnCalls[index]).toContain(`/automagik-si/genie/${branch}/.well-known/v2/dev.json`);
+      }
     },
   );
+
+  // Releases are announced on main until it is retired, and on dev from then on.
+  for (const withJq of [true, false]) {
+    test.skipIf(withJq && !HAS_JQ)(`${withJq ? 'with' : 'without'} jq the branch with the newer version wins`, () => {
+      const older = manifest('5.260918.9');
+      const newer = manifest('5.260918.10');
+      for (const answers of [
+        { cdn: older, onDev: { cdn: newer } },
+        { cdn: newer, onDev: { cdn: older } },
+        { cdn: newer, onDev: {} },
+        { onDev: { cdn: newer } },
+        // A file for another channel on one branch does not take the other one down.
+        { cdn: newer, onDev: { cdn: manifest('9.9.9', 'stable') } },
+      ]) {
+        const r = fetchLatest(answers, { withJq });
+        expect(r.code).toBe(0);
+        expect(r.out).toContain('5.260918.10');
+      }
+    });
+  }
+
+  test.skipIf(!HAS_JQ)('a fresher API copy of either branch beats both CDN copies', () => {
+    const stale = manifest('5.260918.2');
+    const r = fetchLatest({ cdn: stale, api: stale, onDev: { cdn: stale, api: manifest('5.260918.4') } });
+    expect(r.out).toContain('5.260918.4');
+  });
 });
 
 // `manifest_get` has two parsers: jq, and — where jq is absent — a `sed` line match that

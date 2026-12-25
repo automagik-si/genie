@@ -39,7 +39,7 @@ const OWNER_ID = '245047546';
 const REPOSITORY_ID_OID = Buffer.from('2B0601040183BF30010F', 'hex');
 const OWNER_ID_OID = Buffer.from('2B0601040183BF300111', 'hex');
 const CURRENT_IDENTITY =
-  '^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$';
+  '^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/(main|dev)$';
 const PRE_RENAME_IDENTITY =
   '^https://github\\.com/automagik-dev/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$';
 const ISSUER = 'https://token.actions.githubusercontent.com';
@@ -434,13 +434,21 @@ describe('install.sh — cosign verification', () => {
     const accepted = (value: string) => patterns.filter((pattern) => new RegExp(pattern).test(value)).length;
 
     expect(accepted(identity('automagik-si'))).toBe(1);
+    expect(accepted(identity('automagik-si', 'sign-attest.yml', 'refs/heads/dev'))).toBe(1);
     expect(accepted(identity('automagik-dev'))).toBe(1);
     for (const refused of [
       identity('automagik-other'),
       identity('automagik-si-team'),
       identity('automagik-si', 'release-publish.yml'),
       identity('automagik-dev', 'another.yml'),
-      identity('automagik-si', 'sign-attest.yml', 'refs/heads/dev'),
+      identity('automagik-si', 'release-publish.yml', 'refs/heads/dev'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/heads/dev-evil'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/heads/feat/dev'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/heads/v7'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/tags/dev'),
+      identity('automagik-other', 'sign-attest.yml', 'refs/heads/dev'),
+      // The name before the rename was only ever signed from main.
+      identity('automagik-dev', 'sign-attest.yml', 'refs/heads/dev'),
       identity('automagik-dev', 'sign-attest.yml', 'refs/tags/v1'),
       `${identity('automagik-si')}-suffix`,
       `prefix-${identity('automagik-dev')}`,

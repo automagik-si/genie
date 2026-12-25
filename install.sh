@@ -6,10 +6,11 @@
 #
 # Trust anchor (cosign keyless OIDC). There is no long-lived public key to pin.
 # A release is installed only when its verified certificate carries the OIDC
-# issuer below, the signing workflow at refs/heads/main under one of the two
-# spellings of this repository's name, AND both of GitHub's numeric ids for this
-# repository and for its owner. A rename changes the name and neither id.
-# certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
+# issuer below, the signing workflow at refs/heads/main or refs/heads/dev of this
+# repository (at refs/heads/main only under the name it had before the 2026-11
+# rename), AND both of GitHub's numeric ids for this repository and for its
+# owner. A rename changes the name and neither id.
+# certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/(main|dev)$
 # certificate-identity-regexp (pre-rename releases): ^https://github\.com/automagik-dev/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
 # certificate-oidc-issuer:     https://token.actions.githubusercontent.com
 # provenance source-uri:       github.com/automagik-si/genie
@@ -178,13 +179,17 @@ release_certificate_carries_pinned_ids() {
 # <<< release-certificate-ids
 
 # Per-channel manifest URL: stable → latest.json, others → <channel>.json, in
-# .well-known/v2/. The pair one level up (.well-known/latest.json, dev.json) is
-# what a genie released before the 2026-11 repository rename reads; it is frozen
-# on the last releases such a genie can verify and is not read here.
+# .well-known/v2/. Releases are announced on main until it is retired and on dev
+# from then on, and the branch that is not in use keeps an older copy, so both
+# are read and the newer version wins. The pair one level up
+# (.well-known/latest.json, dev.json) is what a genie released before the
+# 2026-11 repository rename reads; it is frozen on the last releases such a
+# genie can verify and is not read here.
 # Resolved at runtime in resolve_manifest_url after the channel is known so
 # `GENIE_CHANNEL=dev curl ... | bash` reads .well-known/v2/dev.json. See wish
 # release-channel-dev (2026-05-11) for the producer-side wiring.
-MANIFEST_BASE="https://raw.githubusercontent.com/${REPO}/main/.well-known/v2"
+MANIFEST_BRANCHES=(dev main)
+MANIFEST_BASE="https://raw.githubusercontent.com/${REPO}"
 # The same manifest through the public, credential-free contents API. The CDN
 # copy above caches for ~5 minutes, so a fresh install inside that window used to
 # land the PREVIOUS release (issue #2950); the API copy is roughly a minute deep.
@@ -194,9 +199,12 @@ MANIFEST_API_BASE="https://api.github.com/repositories/${EXPECTED_REPOSITORY_ID}
 EXPECTED_COSIGN_ISSUER="https://token.actions.githubusercontent.com"
 
 # The signing workflow's certificate identity under one spelling of the
-# repository name, as an anchored regular expression.
+# repository name, as an anchored regular expression. The old spelling was only
+# ever signed from main.
 cosign_identity_for_repo() {
-  printf '^https://github\\.com/%s/\\.github/workflows/sign-attest\\.yml@refs/heads/main$\n' "$1"
+  local branch='(main|dev)'
+  if [[ "$1" == "$PRE_RENAME_REPO" ]]; then branch=main; fi
+  printf '^https://github\\.com/%s/\\.github/workflows/sign-attest\\.yml@refs/heads/%s$\n' "$1" "$branch"
 }
 EXPECTED_COSIGN_IDENTITY="$(cosign_identity_for_repo "$REPO")"
 
@@ -587,7 +595,7 @@ resolve_channel() {
   esac
 }
 
-# Resolve the .well-known/v2 manifest URL for the given channel.
+# Resolve the .well-known/v2 manifest URL for the given channel and branch.
 # stable → latest.json (kept for back-compat with the v1 manifest layout).
 # Everything else → <channel>.json. The producer side
 # (release-publish.yml) writes whichever filename matches the channel passed
@@ -597,13 +605,13 @@ manifest_file_for_channel() {
 }
 
 resolve_manifest_url() {
-  echo "${MANIFEST_BASE}/$(manifest_file_for_channel "$1")"
+  echo "${MANIFEST_BASE}/${2}/.well-known/v2/$(manifest_file_for_channel "$1")"
 }
 
-# The same channel file through the contents API, pinned to main. Same
-# channel→filename rule as resolve_manifest_url, by construction.
+# The same channel file through the contents API. Same channel→filename rule as
+# resolve_manifest_url, by construction.
 resolve_manifest_api_url() {
-  echo "${MANIFEST_API_BASE}/$(manifest_file_for_channel "$1")?ref=main"
+  echo "${MANIFEST_API_BASE}/$(manifest_file_for_channel "$1")?ref=${2}"
 }
 
 # True when $1 is strictly newer than $2, comparing each dotted component as a
@@ -647,19 +655,38 @@ current_name_tarball_base() {
   esac
 }
 
-# Read the channel manifest from BOTH published sources and return the NEWER
-# answer. The raw CDN stays the authority: it is the only source that can fail
-# the install, and a tie or an unparsable API version keeps its bytes. The API
-# read is strictly optional — unreachable, timed out, rate-limited (403/429 under
-# curl -f), empty or envelope-shaped answers all degrade silently to the CDN
-# copy. Mirrors fetchLatestManifest in src/genie-commands/update.ts.
-fetch_latest() {
-  local channel="$1" url api_url payload api_payload="" cdn_version api_version
-  url="$(resolve_manifest_url "$channel")"
-  api_url="$(resolve_manifest_api_url "$channel")"
-  log "manifest=${url##*/}"
+# The newer of two manifests; a tie keeps the first, an empty one never wins.
+newer_manifest() {
+  if [ -z "$1" ]; then
+    printf '%s\n' "$2"
+  elif [ -n "$2" ] && version_is_newer "$(manifest_get "$2" version)" "$(manifest_get "$1" version)"; then
+    printf '%s\n' "$2"
+  else
+    printf '%s\n' "$1"
+  fi
+}
 
-  payload="$(curl -fsSL "$url")" || payload=""
+# Read the channel manifest from BOTH published sources, on every branch that can
+# carry it, and return the NEWEST answer. The raw CDN stays the authority: it is
+# the only source that can fail the install, and a tie or an unparsable API
+# version keeps its bytes. The API read is strictly optional — unreachable, timed
+# out, rate-limited (403/429 under curl -f), empty or envelope-shaped answers all
+# degrade silently to the CDN copy. Mirrors fetchLatestManifest in
+# src/genie-commands/update.ts.
+fetch_latest() {
+  local channel="$1" branch url answer foreign="" payload="" api_payload="" cdn_version api_version
+  log "manifest=$(manifest_file_for_channel "$channel")"
+
+  for branch in "${MANIFEST_BRANCHES[@]}"; do
+    url="$(resolve_manifest_url "$channel" "$branch")"
+    answer="$(curl -fsSL "$url")" || answer=""
+    if [ -z "$answer" ]; then continue; fi
+    if manifest_channel_matches "$answer" "$channel"; then
+      payload="$(newer_manifest "$payload" "$answer")"
+    else
+      foreign=1
+    fi
+  done
 
   # `Accept: application/vnd.github.raw` asks the API for the file's own bytes
   # rather than the base64 JSON envelope; an envelope (or any other body) simply
@@ -670,27 +697,29 @@ fetch_latest() {
   # Only where the answer can be validated STRICTLY, though: without jq,
   # manifest_get falls back to a `sed` line match that reads "channel" and
   # "version" from anywhere in the body — nested inside an error object, or out
-  # of text that is not JSON at all. With one source that was harmless, because
-  # there was nothing to out-rank; with two, a garbled or crafted second answer
-  # out-ranks the real manifest. Verified against this file: on a jq-free host an
-  # error body carrying a higher version and a foreign tarball_base won. The
-  # second source is an optimisation, never a requirement, so a jq-free host
-  # reads the CDN alone and keeps exactly its pre-#2950 behaviour.
+  # of text that is not JSON at all. From the CDN that is harmless: under `-f` it
+  # answers with a file of this repository or not at all. From the API it is not:
+  # a garbled or crafted answer out-ranks the real manifest. Verified against this
+  # file: on a jq-free host an error body carrying a higher version and a foreign
+  # tarball_base won. The second source is an optimisation, never a requirement,
+  # so a jq-free host reads the CDN alone.
   if api_source_usable; then
-    api_payload="$(curl -fsSL --max-time 5 -H 'Accept: application/vnd.github.raw' "$api_url" 2>/dev/null)" || api_payload=""
-  fi
-  if [ -n "$api_payload" ] && ! manifest_channel_matches "$api_payload" "$channel"; then
-    api_payload=""
+    for branch in "${MANIFEST_BRANCHES[@]}"; do
+      url="$(resolve_manifest_api_url "$channel" "$branch")"
+      answer="$(curl -fsSL --max-time 5 -H 'Accept: application/vnd.github.raw' "$url" 2>/dev/null)" || answer=""
+      if [ -n "$answer" ] && manifest_channel_matches "$answer" "$channel"; then
+        api_payload="$(newer_manifest "$api_payload" "$answer")"
+      fi
+    done
   fi
 
   if [ -z "$payload" ]; then
-    [ -n "$api_payload" ] || die "could not fetch $url" 5
+    [ -z "$foreign" ] || die "manifest channel mismatch (wanted $channel)" 1
+    [ -n "$api_payload" ] || die "could not fetch $(resolve_manifest_url "$channel" main)" 5
     warn "manifest: the CDN did not answer; using api.github.com"
     printf '%s\n' "$api_payload"
     return 0
   fi
-
-  manifest_channel_matches "$payload" "$channel" || die "manifest channel mismatch (wanted $channel)" 1
 
   if [ -n "$api_payload" ]; then
     cdn_version="$(manifest_get "$payload" version)"
