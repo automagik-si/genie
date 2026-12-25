@@ -4,7 +4,8 @@
 #   - a force push without a lease (a pre-push hook does not receive the push flags)
 #   - moving or deleting main, master or dev through the GitHub API, and a push aimed at main/master
 #
-# `gh pr merge` is not judged: an agent merges when the owner said yes (AGENTS.md, Merging).
+# `gh pr merge` passes, except with --admin: an agent merges when the owner said yes (AGENTS.md,
+# Merging), and a hook cannot hear that yes.
 #
 # This is a guard against accidents, not a security boundary. It matches text, so an alias, a
 # variable or a name split across quotes gets past it. The real enforcement is the pre-push hook,
@@ -36,7 +37,7 @@ runnable=$(echo "$runnable" | sed -E 's/[[:space:]][0-9]*>&[0-9-]+//g; s/[[:spac
 # inert, so it always goes. In a double-quoted one the shell runs `$(…)` and a bare backtick, so a
 # value that carries one stays: `git commit -m "$(git push --force)"` is a push. A value with
 # exactly one `$(…)` loses its prose and keeps the substitution.
-TEXTFLAG='(-m|--message|--body|--title|--description|--search|-S)'
+TEXTFLAG='(-m|--message|--body|--title|--subject|--description|--search|-S)'
 FIELDFLAG='(-f|-F|--field|--raw-field)[[:space:]]*(body|message|title|description|comment)'
 runnable=$(echo "$runnable" |
   sed -E "s/(^|[[:space:]])${TEXTFLAG}[[:space:]]*=?[[:space:]]*\\\$?'[^']*'/\1\2 TEXT/g" |
@@ -77,6 +78,12 @@ GH_API_PROTECTED='/merges?([[:space:]/?"'"'"']|$)|/merge-upstream|/pulls/[^[:spa
 if { has "${GH}api\b" && has "$GH_API_MUTATION" && has "$GH_API_PROTECTED"; } ||
   { has "${GH}api[[:space:]]+graphql" && has 'merge(PullRequest|Branch|Queue)'; }; then
   block "this moves a protected ref through the API. To merge a pull request the owner said yes to, use: gh pr merge <number> --merge --match-head-commit <reviewed sha>"
+fi
+
+# The owner's yes covers the merge, not skipping the checks, and GitHub lets an admin bypass them.
+MERGE_SEGMENT=$(segment "${GH}pr[[:space:]]+merge\b")
+if in_segment '(^|[[:space:]])--admin([^[:alnum:]-]|$)' "$MERGE_SEGMENT"; then
+  block "--admin merges past the required checks. Wait for them to be green, then merge without it."
 fi
 
 # --- Turning the git hooks off -----------------------------------------------------------------
