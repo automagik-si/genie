@@ -310,15 +310,16 @@ jobs:
           SHORT_SHA="${TRIGGER_SHA:0:7}"
           if ! push_output=$(git push --atomic origin "HEAD:refs/heads/dev" "refs/tags/v${VERSION}" 2>&1); then
             printf '%s\n' "$push_output" >&2
-            # A branch rule that does not except the App is no race either.
-            if printf '%s' "$push_output" | grep -q 'GH013'; then
-              echo "::error ::release-version.push_refused a repository rule refused the version push to dev"
-              exit 1
-            fi
             # A tag collision is a version-derivation defect, not a race: exiting
             # 0 here would drop the release with a green run and no diagnosis.
             if printf '%s' "$push_output" | grep -qiE 'already exists|cannot lock ref|tag .* exists'; then
               echo "::error ::release-version.tag-collision v${VERSION} already exists; version derivation picked a used build number"
+              exit 1
+            fi
+            # Only git's own word that dev moved on is the race. Everything else, such as
+            # a branch rule that does not except the App, would drop releases unseen.
+            if ! printf '%s' "$push_output" | grep -qE '\((fetch first|non-fast-forward)\)'; then
+              echo "::error ::release-version.push_refused v${VERSION} was not pushed to dev, and not because dev moved on"
               exit 1
             fi
             echo "::notice ::release-race.next-tag-pin-skipped.detected dev advanced past triggering SHA ${SHORT_SHA}; tag push skipped — next merge will republish"

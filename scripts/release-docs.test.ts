@@ -129,7 +129,6 @@ describe('Group E release and documentation contracts', () => {
     const committed = workflow.indexOf('git commit --no-verify');
     expect(workflow.indexOf('uses: actions/create-github-app-token@')).toBeGreaterThan(committed);
     expect(workflow.indexOf('GH_TOKEN: ')).toBeGreaterThan(committed);
-    expect(push).toMatch(/grep -q 'GH013'; then\n\s+echo "::error [^\n]+\n\s+exit 1/);
     // Without this the App's own version commit would release itself again.
     expect(workflow).toContain(
       "!startsWith(github.event.workflow_run.head_commit.message, 'chore(version): bump to ')",
