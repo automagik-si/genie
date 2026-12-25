@@ -60,8 +60,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write        # commit + push version bump + tag
-      actions: write         # gh workflow run ci.yml at the version-child tag
+      contents: write        # push the promotion tag
+    # Holds the key of the release App, the one actor that may push to a
+    # protected dev. Its branch policy lets only a run on main read it.
+    environment: release-manifests
     outputs:
       release_ready: ${{ steps.commit_and_tag.outputs.release_ready || steps.promoted_tag.outputs.release_ready }}
       version: ${{ steps.commit_and_tag.outputs.version || steps.promoted_tag.outputs.version }}
@@ -272,14 +274,27 @@ jobs:
           git tag "v${VERSION}"
           echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      # This is the only dev-bump step that receives a credential. All source
+      # GITHUB_TOKEN cannot be excepted from a branch rule: it is the same actor
+      # for every workflow on every branch. The App is, as on main.
+      - name: Mint a short-lived App token for the version push
+        if: steps.context.outputs.should_bump == 'true'
+        id: version_app_token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v3.2.0
+        with:
+          app-id: ${{ secrets.RELEASE_MANIFESTS_APP_ID }}
+          private-key: ${{ secrets.RELEASE_MANIFESTS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
+      # These two are the only dev-bump steps that touch a credential. All source
       # data has already been rewritten and committed by trusted inline control;
       # no source-controlled executable runs after authentication is installed.
       - name: Atomically push the CI-bound dev release identity
         if: steps.context.outputs.should_bump == 'true'
         id: commit_and_tag
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.version_app_token.outputs.token }}
           VERSION: ${{ steps.version.outputs.version }}
           SOURCE_SHA: ${{ steps.version_child.outputs.source_sha }}
           SOURCE_CI_RUN_ID: ${{ github.event.workflow_run.id }}
@@ -295,6 +310,11 @@ jobs:
           SHORT_SHA="${TRIGGER_SHA:0:7}"
           if ! push_output=$(git push --atomic origin "HEAD:refs/heads/dev" "refs/tags/v${VERSION}" 2>&1); then
             printf '%s\n' "$push_output" >&2
+            # A branch rule that does not except the App is no race either.
+            if printf '%s' "$push_output" | grep -q 'GH013'; then
+              echo "::error ::release-version.push_refused a repository rule refused the version push to dev"
+              exit 1
+            fi
             # A tag collision is a version-derivation defect, not a race: exiting
             # 0 here would drop the release with a green run and no diagnosis.
             if printf '%s' "$push_output" | grep -qiE 'already exists|cannot lock ref|tag .* exists'; then
@@ -305,13 +325,9 @@ jobs:
             exit 0
           fi
           echo "tag_pushed=true" >> "$GITHUB_OUTPUT"
-          # GITHUB_TOKEN-authored pushes do not trigger CI recursively. Run the
-          # read-only gate at the immutable tag (never moving dev) so the exact
-          # version child receives the Quality Gate required for promotion.
-          if ! gh workflow run ci.yml --repo "${GITHUB_REPOSITORY}" --ref "v${VERSION}"; then
-            echo "::error ::release-trigger.child_ci_dispatch_failed CI dispatch failed for exact child v${VERSION}"
-            exit 1
-          fi
+          # A push by the App starts CI on dev by itself, so the version child
+          # gets its Quality Gate. That run does not come back here: the job
+          # condition above skips a commit that starts with the bump message.
           echo "release_ready=true" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "channel=dev" >> "$GITHUB_OUTPUT"
