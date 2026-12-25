@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
   "channel": "dev",
-  "version": "6.261223.3",
-  "released_at": "2026-12-23T00:00:00Z",
-  "tarball_base": "https://github.com/automagik-si/genie/releases/download/v6.261223.3",
+  "version": "6.261225.2",
+  "released_at": "2026-12-25T00:00:00Z",
+  "tarball_base": "https://github.com/automagik-si/genie/releases/download/v6.261225.2",
   "platforms": [
     "linux-x64-glibc",
     "linux-x64-musl",
