@@ -4,7 +4,7 @@ remote="$1"
 while read local_ref local_oid remote_ref remote_oid; do
   if echo "$remote_ref" | grep -qE 'refs/heads/(main|master)$'; then
     echo "BLOCKED: push to $remote_ref is forbidden."
-    echo "Main is production — human merges the rolling PR."
+    echo "Main is production: it changes only by merging a pull request the owner said yes to."
     exit 1
   fi
 done

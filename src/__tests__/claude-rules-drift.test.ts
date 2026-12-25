@@ -5,7 +5,7 @@ import { join } from 'node:path';
 /**
  * Drift guard for the path-scoped rules half of the contributor contract (issue #2967).
  *
- * CLAUDE.md `## Gotchas` is now an always-on floor plus a rules index; the subsystem
+ * CLAUDE.md is an always-on floor plus a rules index (`## Rule files`); the subsystem
  * deep-dives live in `.claude/rules/*.md`, each carried by `paths:` frontmatter globs.
  * The claude-md-drift guard checks the two contract files; this one checks the seam
  * between them, because a scoped rule that never loads is indistinguishable from a
@@ -20,7 +20,7 @@ const ROOT = join(import.meta.dir, '..', '..');
 const RULES_DIR = join(ROOT, '.claude', 'rules');
 const CLAUDE_MD = readFileSync(join(ROOT, 'CLAUDE.md'), 'utf8');
 
-/** The rules index bullets inside CLAUDE.md `## Gotchas`: file → its backticked globs. */
+/** The rules index bullets inside CLAUDE.md `## Rule files`: file → its backticked globs. */
 function indexEntries(): Map<string, string[]> {
   const entries = new Map<string, string[]>();
   for (const match of CLAUDE_MD.matchAll(/^- `(\.claude\/rules\/[\w.-]+\.md)` \(paths: ([^)]+)\) — /gm)) {

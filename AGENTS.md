@@ -1,90 +1,75 @@
 # Genie repository contract
 
-This is the runtime-neutral contributor contract for Claude Code, Codex, and human contributors. Client-specific overlays may add syntax, but they must not contradict this file.
+This is the runtime-neutral contributor contract, for every agent and for people. It says what the code cannot tell you.
 
-## Validate changes
+## Check your work
 
 ```bash
 bun install --frozen-lockfile
-bun run check
+bun run check                    # everything; needs cargo
+bun run check:fast               # the same without tests
 bun test path/to/file.test.ts
 ```
 
-The full gate runs type checking, Biome, dead-code analysis, skill/wish/council linting, tests, a residue check that fails when `git status`, ignored entries included, lists a path with a component named `undefined` (`bun run test:residue`), and `cargo test --locked` (fails, never skips, without cargo). Tests use `bun:test`; fixtures belong under a temporary directory and must isolate `GENIE_HOME` when touching global state.
+Tests use real git repositories in temporary directories, and set `GENIE_HOME` there when they touch global state. `bun run dead-code` prints known false positives for biome, commitlint and husky.
 
-## Architecture
+## Map
 
-- `src/genie.ts` is the Commander CLI entry point.
-- `src/lib/v5/` owns SQLite state. The per-repo `.genie/genie.db` stores task state and is the only database genie writes; the machine-scope `~/.genie/genie.db` path carries no genie state in v6, and the per-repo opener refuses it so the two can never merge.
-- `src/term-commands/` owns `init`, `context`, MCP, task, and board commands.
-- `plugins/genie/` is retired with the Orca integration: the source tree carries none, and release tarballs keep an empty `plugins/genie/` compat directory only because earlier binaries' update path requires it. The `genie orca` command is gone.
-- `skills/` is shared runtime-neutral workflow guidance, delivered to every agent home by the skills channel. `genie install`/`genie update` run the pinned skills.sh CLI over the local delivered tree and record the result in `<GENIE_HOME>/skills-install.json`; without the Genie binary the same skills install with `npx skills add automagik-si/genie`, which serves the repository's default branch rather than a release.
-- `.genie/` contains git-tracked wishes, reviewed designs (`brainstorms/*/DESIGN.md`) and the index, plus gitignored brainstorm working notes and operational SQLite files.
-- Brand: brand/ is a byte copy of Automagik's (the skill's SOURCE.json names the commit). Never edit it; change it in automagik and copy again. Agents use the automagik-brand skill for colours, type and logos.
+- `src/genie.ts`: CLI entry. `src/genie-commands/` holds install, update, upgrade, uninstall, doctor and setup; `src/term-commands/` the rest.
+- `src/lib/v5/`: SQLite state. `TAXONOMY.md` there is its contract.
+- `skills/`: the shipped skills, delivered to every agent home by the skills channel. Without the binary, `npx skills add automagik-si/genie` installs them from `main`.
+- `.claude/workflows/`: the shipped workflows. `crates/`: genie-rs. `plugins/`: the DSH packages and the Herdr mod.
+- `.genie/`: wishes, reviewed designs, `INDEX.md` and `roadmap.json` are in git; `genie.db` is not.
+- `brand/`: a byte copy from automagik. Change it there and copy again.
+- `docs/`: points into the `.docs-vendor` submodule. Merge a docs change there first and move the pointer after, or fresh clones fail. The public site is built from `automagik-si/kbase`.
 
-Genie is zero-daemon: every command is fork-and-exit and there is no resident process, optional or otherwise. Do not use telemetry presence as integration health.
+`.claude/rules/` holds the traps of each area, and `CLAUDE.md` lists which paths each file covers. Claude Code loads them by itself; with another agent, read the one for the path you change.
 
-## Engineering rules
+## Merging
 
-- KISS is a release gate, not a preference. Start with the simplest complete design that satisfies current user stories. Caches, deltas, sharding, background coordination, configurable policy, and other stateful machinery require a present contractual need or measured threshold; hypothetical future scale is not evidence. Prefer bounding data and separating history from current state before adding synchronization protocols.
-- Define type and error boundaries before implementation.
-- Preserve user-owned config and unrelated dirty-worktree changes.
-- Config migrations are narrow, backup-first, idempotent, and covered by fixtures.
-- Every new CLI surface tests success, error exit code, stderr, and idempotency.
-- Shared skills use roles and native delegation language, never a hardcoded client tool name.
-- Subagents share a workspace unless the client explicitly guarantees otherwise. Parallel writers must have disjoint file ownership or dedicated worktrees; otherwise sequence them. Shared-workspace subagents never mutate repo-level git state (no `checkout`/`switch`/`reset`/`stash`/`rebase`) — **only the orchestrator moves HEAD**; work needing repo-level mutation gets an isolated worktree arranged by the orchestrator (client-provided worktrees or explicit `git worktree add` plumbing) or gets sequenced. `git worktree add/remove/prune` on snapshot/lane paths is orchestrator-side plumbing and permitted. Genie task claims own shared-workspace scope; the orchestrator arranges worktree isolation.
-- Reviewer and engineer are different roles. Never accept self-review as independent evidence.
-- Codex agents inherit the active model; do not hardcode unstable model identifiers.
-- Workspace trust remains an explicit user decision. Genie installs no lifecycle hooks into any runtime.
-- The shared-workspace git-state freeze is operator policy carried in briefs and in this file, enforced by nothing client-side; that half of [#2705](https://github.com/automagik-si/genie/issues/2705) stands. Merging is now guarded, but only as a guardrail: since 2026-09-17 `.claude/hooks/git-safety.sh` refuses the ordinary spellings of an API merge or protected-ref move and of a push aimed at `main`/`master`, and since 2026-09-19 it refuses `gh pr merge` by the PR's BASE rather than by the verb: the guard reads the base from the remote and refuses a merge into a protected branch — the operator's space-separated `GIT_SAFETY_PROTECTED_BRANCHES`, default `main master` — so an agent that reaches for a promotion is stopped and reports merge-ready, while a merge into `dev` that the operator asked for goes through. Only a top-level `gh [-R owner/repo] pr merge <number|url|branch>` whose every word the guard can decompose is judged that way, and the base is asked for from the directory the command will run in (the hook payload's `cwd`) or from the `--repo` it names; a merge inside a wrapper, one with no selector, a quoted or computed selector, a `#` (bash would drop the rest as a comment), a flag spelling the parser does not know (`-R=x`, `-Rx`, a short cluster such as `-db`), a `cd`/`GH_REPO` beside it, or a base that could not be read is refused. The hook decides what a merge may TARGET, never whether to merge: that stays the operator's call, and the wish workflow still stops at merge-ready. It matches text, so it is not a boundary: an alias, a token list handed to another interpreter, or a name split across quotes gets past it. The enforcement remains what it was — server-side protection on `main`, and the repository's own pre-push hook, which receives the refs a push updates rather than parsing a command line and refuses `main`/`master` for every `git push` spelling, once `bun install` has materialised it. The hook's most load-bearing rules are therefore the ones that keep those git hooks alive (`--no-verify`, `HUSKY=`, `core.hooksPath`). Two exceptions to the delegation, both verified: `git send-pack` is refused outright, because it pushes without the pre-push hook ever seeing the refs, and a direct write to `.git/config` is refused because that is where `core.hooksPath` lives. Ordinary pushes to `dev` are deliberately not guarded. One known asymmetry in the guard: a forbidden form quoted inside a message, body or title is prose and passes, but the same text inside a `sed` or `perl` script argument is judged, because a script argument is a program the tool runs, not prose — so rewriting these very sentences through a shell is refused, and the editor is the path.
+An agent may merge into any branch, `main` included, when the owner has said yes to that change in words. Merge exactly the reviewed commit, with the checks green, and say afterwards what you did:
 
-### Flip conditions for the shared-workspace contract
+```bash
+gh pr merge <number> --merge --match-head-commit <reviewed sha>
+```
 
-The two-mode contract plus git-state freeze is the current answer, not a permanent one. Any of the following flips it (council 2026-07-27, adapting PR #2594):
+Without that yes, stop at the ready pull request and ask. Tell the owner what the merge publishes:
 
-(i) the isolation guard's ergonomics tolerate real engineering command patterns (compound commands, cwd-relative git) — the one remaining gap; probe 2026-07-27 confirmed the raw capability exists, placement is already gitignored, and shared task-state access is by-design (`genie-db.ts` common-dir resolution) → flip to isolation-by-default for parallel writers, confirming task claim/done in the pilot;
-(ii) recorded corruption between disjoint-scope writers with no git-state mutation → the freeze is the wrong abstraction; go full isolation + native-placement engineering;
-(iii) first orphaned-lane or wrong-order merge incident → land the full integration-worktree protocol from PR #2594;
-(iv) 3+ file-scope collision incidents → the disjoint-scope mode dies.
+- `dev`: once CI is green, a dev release goes out by itself to everyone on the dev channel.
+- `main`: `install.sh`, `npx skills add` and the release workflows are live at once. A promotion of `dev` also tags a stable version. The stable release is started by hand, has no approval step after that, and needs its own yes.
 
-Open investigations feeding these conditions: [#2706](https://github.com/automagik-si/genie/issues/2706) pilots native `isolation: "worktree"` on one real execution group and closes (i)'s remaining gap; [#2705](https://github.com/automagik-si/genie/issues/2705) asks whether the freeze can be enforced mechanically at dispatch — a recorded infeasibility there is itself evidence toward (i).
+`main` changes only through a pull request, and GitHub accepts only merge commits there. Leave the git hooks on.
 
-## Integrity rules (hidden-downgrade prevention)
+## How we build
 
-- Never report success for an action whose result you did not check. Check SDK, subprocess, and RPC return values; many return errors instead of throwing.
-- Never swallow an error into an empty success (an empty catch block followed by exit 0 or a green message). Propagate errors to callers, exit codes, and UI views.
-- Never fall back silently across a cost, privacy, security, or capability boundary (requested model or tier to another, batch discount to full price, verified to unverified). Fail visibly or refuse.
-- Record the actual outcome, model, and tier from execution results, not the request; write limits and timeouts with explicit units and boundary tests.
-- Safety, spend, and verification guards default to ON. Do not add bypass flags (`INSECURE=1`, `continue-on-error: true`, or unverified fallbacks).
-- Never weaken, delete, skip, xfail, deselect, or mock a check to make a run pass. Prove every new test or guard fails on the broken code first in a separate test commit.
-- Reachability over existence: a passing unit test or helper is not proof a mechanism is wired; trace the `file:line` call chain from real CLI, MCP, ACP, and plugin entry points.
-- Report suite results (`bun run check` and plugin test suites) only from clean checkouts with exact counts, and never claim "done" or "tests pass" without fresh session tool output.
+- Start with the simplest complete design. A cache, a background process or a new setting needs a present need, not a future one.
+- Genie has no daemon: every command starts, works and exits. Do not use telemetry presence as integration health.
+- Genie installs no lifecycle hooks into any runtime, and trusting a workspace stays the user's decision.
+- Keep the user's config and uncommitted work. A config migration is narrow, makes a backup first and can run twice.
+- A new command is tested for success, failure exit code, stderr and a second run.
+- Shipped skills name roles, not one client's tools or model names.
+- Agents that share a checkout edit different files, and only the orchestrator moves HEAD (checkout, reset, stash, rebase): it moves for everyone. Other parallel work gets its own worktree.
+- The author of a change does not count as its reviewer.
+
+## Integrity
+
+- Report what you checked, from fresh output, with exact counts. Many calls return an error instead of throwing.
+- An error reaches the caller, the exit code and the screen. It never becomes an empty success.
+- No silent fallback across cost, privacy, security or capability: another model, a higher price, verified to unverified. Refuse, or say so.
+- Record the model, tier and result that really ran, not the ones asked for.
+- Guards on safety, spending and verification are on by default and get no bypass flag.
+- Do not weaken, delete, skip or mock a check to pass it. See a new test fail on the broken code first, in its own commit.
+- A passing unit test does not prove a feature is connected. Follow the call from the real entry point.
 
 ## Owner approvals
 
-An answer settles only the question it answers. Nothing rides along: a change the owner was not asked about, including any edit to something they already approved, goes in its own question. An approved decision is reopened only by a question that quotes it and shows old → new. Moves that add scrutiny may be taken and announced; moves that reduce what the owner sees, or change what they approved, wait for their answer.
+Spending money, deleting what cannot be restored, publishing, and anything that reaches customers need the owner's yes.
 
-## Code style
+An answer settles only the question it answers. A change the owner was not asked about, including any edit to something they already approved, goes in its own question. An approved decision is reopened only by a question that quotes it and shows old → new. Adding scrutiny can be done and announced; showing the owner less, or changing what they approved, must wait for their answer.
 
-Biome enforces single quotes, two-space indentation, 120-column lines, and trailing commas. Use conventional commits. A cognitive-complexity score above 25 requires architectural review; do not extract meaningless helpers only to game the score.
+## Traps outside one path
 
-## Skills channel and release gotchas
-
-The full incident narratives are path-scoped for Claude Code in `.claude/rules/*.md` (loaded when a matching file is read); the always-on floor and the rules index live in CLAUDE.md `## Gotchas`. For every other runtime they are plain in-repo files — read the one that names the path you are about to touch. The invariants that bind every runtime:
-
-- The one skills channel: `genie install` / `genie update` run the pinned skills.sh CLI over the local delivered tree, never a GitHub ref, and retire what a release drops BEFORE the install pass, backup-first (`.claude/rules/skills-installer.md`).
-- `skills-install.json` is the one record and `genie uninstall`'s removal authority; an unreadable record fails closed, and a vanished recorded agent dir is kept in the record, never dropped.
-- Pre-record genie leftovers are proven by retired skill descriptions (`legacy-skills-catalog.ts`), never by name alone. `~/.agents/skills` is also the DSH body's skill source, so no DSH-side skills provider is ever added (`.claude/rules/dsh-skills-source.md`).
-- A `state-backups/` root is an archive: nothing genie writes there is removed by a later run.
-- `genie update` verifies a public release from its signed delivery evidence with NO GitHub credential (`gh attestation verify` is advisory only); a dev release that failed after its tag was pushed is republished only by the next merge to dev; post-delivery convergence is an argv-only handoff (`update --post-delivery-converge`), never an environment variable (`.claude/rules/release-pipeline.md`).
-- Since the 2026-11 repository rename a release is accepted only when its verified certificate carries repository id `1030039430` and owner id `245047546`, under either spelling of the name. Fixed binaries read `.well-known/v2/{latest,dev}.json`; the pair one directory up is frozen on `v6.261108.1` / `v6.261109.9` for binaries from before the fix, and nothing in the pipeline writes it again (`.claude/rules/release-pipeline.md`).
-
-## Release contract
-
-Release tarballs contain the binary, the `plugins/dsh-genie-board` and `plugins/dsh-workflow-loader` DSH payloads, an empty `plugins/genie/` compat directory, `skills/`, `templates/`, and `VERSION`. Staging stamps the immutable candidate into `VERSION`, every plugin package, and the DSH package compatibility floor; the DSH Host bundle is built with the same candidate. Source, git and plugin-lane builds of the board Host enforce the `minimumGenieVersion` its `package.json` declares. Stable is the default channel; dev requires explicit selection. Build and verify every supported release tarball before promotion.
-
-## Runtime-specific notes
-
-- Claude invokes Genie skills as slash commands and may load the `CLAUDE.md` overlay.
-- Codex invokes `$skill` or natural language and discovers skills from the shared global skills home (`~/.agents/skills`) that the skills channel writes. Genie ships no Codex plugin and no hooks, so there is no plugin manifest to discover and no hook-review step.
-- `/level-up` stays Claude-only because it evaluates Claude Code mastery.
+- `.well-known/latest.json` and `.well-known/dev.json` are frozen for binaries from before the repository rename. The live pair is in `.well-known/v2/`.
+- The release tarball keeps an empty `plugins/genie/`, and its eight top-level members are fixed: older versions refuse to update otherwise.
+- `<GENIE_HOME>/skills-install.json` decides what `genie uninstall` may delete. A new field is optional, or every record on disk becomes invalid.
+- Nothing removes an old `<GENIE_HOME>/state-backups/` folder: it can hold a user's only copy.
