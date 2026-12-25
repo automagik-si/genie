@@ -380,6 +380,8 @@ describe('git-safety hook guards the surfaces the wish publisher is forbidden', 
       // core.hooksPath lives in .git/config; editing the file is the same act as `git config`.
       "sed -i '' 's|.*|hooksPath|' .git/config",
       'perl -i -pe s/hooksPath/x/ .git/config',
+      'echo x >> .git/config',
+      'cp /tmp/config .git/config',
       // Redirects the first pass missed: &> and < also separate the tokens a rule needs adjacent.
       'gh api -X &> /tmp/x PUT repos/o/r/pulls/1/merge',
       'gh api -X < /dev/null PUT repos/o/r/pulls/1/merge',
