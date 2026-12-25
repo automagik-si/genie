@@ -281,6 +281,25 @@ describe('git-safety hook guards the surfaces the wish publisher is forbidden', 
     }
   }, 20_000);
 
+  test('refuses gh pr merge --admin, which skips the required checks', () => {
+    for (const command of [
+      'gh pr merge 2996 --merge --admin',
+      'gh pr merge --admin 2996 --merge --match-head-commit 0123abc',
+      'gh -R automagik-si/genie pr merge 2996 --admin=true',
+      'cd /tmp/wt && gh pr merge 2996 --merge --admin 2>&1 | tail -2',
+      'bash -c "gh pr merge 2996 --merge --admin"',
+    ]) {
+      expect([command, probe(command)]).toEqual([command, 2]);
+    }
+    for (const command of [
+      'gh pr merge 2996 --merge --subject "never use --admin"',
+      'git commit -m "docs: gh pr merge --admin is refused"',
+      'gh pr merge 2996 --merge && gh api repos/o/r/collaborators?permission=admin',
+    ]) {
+      expect([command, probe(command)]).toEqual([command, 0]);
+    }
+  }, 20_000);
+
   test('blocks API ref moves, hook bypasses, force pushes and direct refspecs to protected branches', () => {
     for (const command of [
       'gh api -X PUT repos/o/r/pulls/1/merge',
