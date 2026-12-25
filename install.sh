@@ -207,8 +207,8 @@ MANIFEST_API_BASE="https://api.github.com/repositories/${EXPECTED_REPOSITORY_ID}
 EXPECTED_COSIGN_ISSUER="https://token.actions.githubusercontent.com"
 
 # The signing workflow's certificate identity under one spelling of the
-# repository name, as an anchored regular expression. The old spelling was only
-# ever signed from main.
+# repository name, as an anchored regular expression. Nothing under the
+# old spelling was signed from dev.
 cosign_identity_for_repo() {
   local branch='(main|dev)'
   if [[ "$1" == "$PRE_RENAME_REPO" ]]; then branch=main; fi
@@ -227,8 +227,10 @@ attestation_predicate_type_for_repo() {
   printf 'https://github.com/%s/release-tarballs/v1\n' "$1"
 }
 # What `gh attestation verify --format json` must show for EVERY attestation it
-# verified: both pinned ids, read from the certificate gh just checked.
-GH_ATTESTATION_IDS_JQ="if (length > 0) and all(.[]; .verificationResult.signature.certificate.sourceRepositoryIdentifier == \"${EXPECTED_REPOSITORY_ID}\" and .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == \"${EXPECTED_REPOSITORY_OWNER_ID}\") then \"ok\" else \"refused\" end"
+# verified: both pinned ids and a release branch as the ref that ran the
+# workflow (see release-certificate-ids above), read from the certificate gh
+# just checked.
+GH_ATTESTATION_IDS_JQ="if (length > 0) and all(.[]; .verificationResult.signature.certificate.sourceRepositoryIdentifier == \"${EXPECTED_REPOSITORY_ID}\" and .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == \"${EXPECTED_REPOSITORY_OWNER_ID}\" and (.verificationResult.signature.certificate.sourceRepositoryRef | . == \"refs/heads/main\" or . == \"refs/heads/dev\")) then \"ok\" else \"refused\" end"
 COSIGN_VERSION="v2.4.1"
 # `gh attestation verify` is the PRIMARY provenance verifier (cosign verify-blob
 # is the fallback). gh is therefore a verification prerequisite: when the system
@@ -709,7 +711,7 @@ fetch_latest() {
     answered=""
     url="$(resolve_manifest_url "$channel" "$branch")"
     status=0
-    answer="$(manifest_answer "$channel" "$url")" || status=$?
+    answer="$(manifest_answer "$channel" --max-time 20 "$url")" || status=$?
     if [ "$status" -eq 0 ]; then
       answered=1
       payload="$(newer_manifest "$payload" "$answer")"
@@ -852,7 +854,7 @@ verify_with_gh_attestation() {
   local tarball="$1" platform="$2" repo answer
   ensure_gh_verifier "$platform" || return 1
   for repo in "${ACCEPTED_REPOS[@]}"; do
-    log "verifying via gh attestation (repo=${repo}, identity and repository ids pinned)"
+    log "verifying via gh attestation (repo=${repo}, identity, repository ids and branch pinned)"
     answer="$("$GH_BIN" attestation verify "$tarball" \
       --repo "$repo" \
       --predicate-type "$(attestation_predicate_type_for_repo "$repo")" \
@@ -862,7 +864,7 @@ verify_with_gh_attestation() {
     if [[ "$answer" == "ok" ]]; then
       return 0
     fi
-    warn "gh attestation: the certificate under ${repo} does not carry the pinned repository ids"
+    warn "gh attestation: the certificate under ${repo} does not carry the pinned repository ids and a release branch"
   done
   return 1
 }

@@ -1105,6 +1105,32 @@ describe('fetchLatestManifest (G5)', () => {
     }
   });
 
+  // Through the real fetcher: if a 404 ever became "no answer", deleting main would
+  // stop updates on every installed host, and nothing could repair that from here.
+  test('only a 404 says that a branch has no such file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genie-manifest-fetch-'));
+    const path = process.env.PATH;
+    const good = manifestJson('4.260509.5');
+    const whenMainSays = async (status: number, body: string) => {
+      writeFileSync(
+        join(dir, 'curl'),
+        `#!/bin/sh\ncase "$*" in */genie/dev/*|*ref=dev) printf '%s\\n200' '${good}';; *) printf '%s\\n${status}' '${body}';; esac\n`,
+        { mode: 0o755 },
+      );
+      return (await fetchLatestManifest('stable'))?.manifestBytes ?? null;
+    };
+    process.env.PATH = `${dir}:${path}`;
+    try {
+      expect(await whenMainSays(404, '404: Not Found')).toBe(good);
+      expect(await whenMainSays(200, manifestJson('4.260509.4'))).toBe(good);
+      for (const status of [200, 204, 304, 403, 429, 500, 503]) expect(await whenMainSays(status, '')).toBeNull();
+      expect(await whenMainSays(403, manifestJson('4.260509.9'))).toBeNull();
+    } finally {
+      process.env.PATH = path;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('one source is enough for each branch, and both sources of both branches are asked', async () => {
     const manifest = await fetchLatestManifest('stable', {
       fetcher: async (url) => {

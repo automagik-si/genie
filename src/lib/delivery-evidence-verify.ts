@@ -71,8 +71,8 @@ export type DeliveryEvidenceSignerBranch = 'main' | 'dev';
 /**
  * The branches a release of `repository` may be signed from. `main` signs every
  * release so far; `dev` takes over when `main` is retired, and a binary has to
- * accept it before that day to follow. The old name was only ever signed from
- * `main`, so it gains nothing.
+ * accept it before that day to follow. No evidence under the old name was signed
+ * from `dev`, so it gains nothing.
  */
 export function deliveryEvidenceSignerBranches(
   repository: DeliveryEvidenceRepository,

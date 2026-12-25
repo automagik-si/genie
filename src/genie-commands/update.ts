@@ -725,7 +725,8 @@ function parseManifest(raw: string, channel: ReleaseChannel): LatestManifest | n
 
 async function defaultManifestFetcher(url: string): Promise<string | null> {
   const answer = await fetchUpgradeSource(url);
-  if (answer?.status === 200) return answer.body;
+  // An empty file is not "no such file": '' is what a 404 answers.
+  if (answer?.status === 200) return answer.body || null;
   return answer?.status === 404 ? '' : null;
 }
 
@@ -2130,7 +2131,7 @@ function announceUpdatePlanOrExit(
   log(`Platform: ${platform}`);
   if (!latestVersion) {
     log(
-      `Channel manifest unavailable (${MANIFEST_DIRECTORY}/${channel === 'stable' ? 'latest' : channel}.json missing)`,
+      `Channel manifest unavailable (${MANIFEST_DIRECTORY}/${channel === 'stable' ? 'latest' : channel}.json missing or not reachable)`,
     );
     error(`Cannot resolve target version for channel "${channel}". Aborting.`);
     process.exit(1);

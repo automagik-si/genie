@@ -210,6 +210,8 @@ describe('install.sh fetch_latest dual-source manifest edges (#2950)', () => {
         expect(apiCalls[index]).toContain(`/contents/.well-known/v2/dev.json?ref=${branch}`);
         // Without the header the API answers with the envelope the test above rejects.
         expect(cdnCalls[index]).not.toContain('Accept:');
+        // A source that hangs must not hold the install up without end.
+        for (const call of [apiCalls[index], cdnCalls[index]]) expect(call).toMatch(/--max-time \d+ /);
         expect(cdnCalls[index]).toContain(`/automagik-si/genie/${branch}/.well-known/v2/dev.json`);
       }
     },
@@ -238,7 +240,7 @@ describe('install.sh fetch_latest dual-source manifest edges (#2950)', () => {
   for (const withJq of [true, false]) {
     test.skipIf(withJq && !HAS_JQ)(`${withJq ? 'with' : 'without'} jq a branch without a usable answer ends it`, () => {
       const good = manifest('5.260918.9');
-      for (const bad of [undefined, manifest('garbage')]) {
+      for (const bad of [undefined, '', manifest('garbage')]) {
         const noDev = fetchLatest({ cdn: good, onDev: { cdn: bad } }, { withJq });
         expect(noDev.code).toBe(5);
         expect(noDev.out).toBe('');

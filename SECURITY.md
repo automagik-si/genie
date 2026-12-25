@@ -163,11 +163,11 @@ The canonical verification entry point is `scripts/verify-release.sh`, which wra
 ```bash
 # End-to-end: downloads release assets from GitHub, verifies cosign signature
 # + SLSA provenance against the pinned identity.
-scripts/verify-release.sh v5.260715.1
+scripts/verify-release.sh v6.261225.6
 
 # If you already downloaded one tarball and its adjacent .bundle and
 # .intoto.jsonl sidecars:
-scripts/verify-release.sh --local /path/to/genie-5.260715.1-darwin-arm64.tar.gz
+scripts/verify-release.sh --local /path/to/genie-6.261225.6-darwin-arm64.tar.gz
 ```
 
 If you cannot run the wrapper — for example, a locked-down incident-response host — the underlying cosign invocation is the ground truth:
@@ -180,17 +180,17 @@ If you cannot run the wrapper — for example, a locked-down incident-response h
 cosign verify-blob \
   --certificate-identity-regexp "^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/(main|dev)$" \
   --certificate-oidc-issuer     "https://token.actions.githubusercontent.com" \
-  --bundle genie-5.260715.1-darwin-arm64.tar.gz.bundle \
-  genie-5.260715.1-darwin-arm64.tar.gz
+  --bundle genie-6.261225.6-darwin-arm64.tar.gz.bundle \
+  genie-6.261225.6-darwin-arm64.tar.gz
 
 # SLSA provenance verification.
-slsa-verifier verify-artifact genie-5.260715.1-darwin-arm64.tar.gz \
-  --provenance-path genie-5.260715.1-darwin-arm64.tar.gz.intoto.jsonl \
+slsa-verifier verify-artifact genie-6.261225.6-darwin-arm64.tar.gz \
+  --provenance-path genie-6.261225.6-darwin-arm64.tar.gz.intoto.jsonl \
   --source-uri github.com/automagik-si/genie
 
 # The two repository ids on the certificate cosign just verified, and the
 # branch that ran the workflow (exit 0 only when all three are right).
-scripts/release-certificate-ids.sh genie-5.260715.1-darwin-arm64.tar.gz.bundle
+scripts/release-certificate-ids.sh genie-6.261225.6-darwin-arm64.tar.gz.bundle
 ```
 
 Exit codes:
