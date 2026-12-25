@@ -15,6 +15,7 @@ import {
   type DeliveryEvidenceSignerBranch,
   FULCIO_SOURCE_REPOSITORY_ID_OID,
   FULCIO_SOURCE_REPOSITORY_OWNER_ID_OID,
+  FULCIO_SOURCE_REPOSITORY_REF_OID,
   type VerifyDeliveryEvidenceArtifactInput,
   assertPinnedDeliveryEvidenceSigner,
   deliveryEvidencePredicateType,
@@ -664,6 +665,33 @@ describe('a release signed from dev', () => {
     );
     expect(() => verify('stable', 'dev', signedFrom('dev', { issuer: 'https://issuer.example' }))).toThrow(
       'issuer is not the pinned OIDC issuer',
+    );
+  });
+
+  // Any branch of this repository can call the release workflow of main or dev;
+  // the identity then names main or dev, and only the ref names the caller.
+  test.each(['main', 'dev'] as const)('a run of another ref is refused although %s signed the identity', (branch) => {
+    const good = signedFrom(branch);
+    const others = good.extensions.filter((extension) => extension.oid !== FULCIO_SOURCE_REPOSITORY_REF_OID);
+    const other = branch === 'main' ? 'dev' : 'main';
+    for (const ref of [
+      'refs/heads/evil',
+      `refs/heads/${other}`,
+      `refs/heads/${branch}2`,
+      `refs/tags/${branch}`,
+      branch,
+    ]) {
+      const extensions = [...others, testCertificateExtension(FULCIO_SOURCE_REPOSITORY_REF_OID, ref)];
+      expect(() => verify('stable', branch, signedFrom(branch, { extensions })), ref).toThrow(
+        `source repository ref (1.3.6.1.4.1.57264.1.14) is not refs/heads/${branch}`,
+      );
+    }
+    expect(() => verify('stable', branch, signedFrom(branch, { extensions: others }))).toThrow(
+      'has no source repository ref',
+    );
+    const twice = [...good.extensions, testCertificateExtension(FULCIO_SOURCE_REPOSITORY_REF_OID, 'refs/heads/evil')];
+    expect(() => verify('stable', branch, signedFrom(branch, { extensions: twice }))).toThrow(
+      'repeats its source repository ref',
     );
   });
 

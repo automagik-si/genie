@@ -55,6 +55,8 @@ export const DELIVERY_EVIDENCE_REPOSITORY_ID = '1030039430';
 export const DELIVERY_EVIDENCE_REPOSITORY_OWNER_ID = '245047546';
 /** Fulcio "Source Repository Identifier": a DER UTF8String holding the decimal id. */
 export const FULCIO_SOURCE_REPOSITORY_ID_OID = '1.3.6.1.4.1.57264.1.15';
+/** Fulcio "Source Repository Ref": a DER UTF8String holding the ref the workflow run belongs to. */
+export const FULCIO_SOURCE_REPOSITORY_REF_OID = '1.3.6.1.4.1.57264.1.14';
 /** Fulcio "Source Repository Owner Identifier": a DER UTF8String holding the decimal id. */
 export const FULCIO_SOURCE_REPOSITORY_OWNER_ID_OID = '1.3.6.1.4.1.57264.1.17';
 
@@ -626,7 +628,10 @@ const PINNED_REPOSITORY_ID_EXTENSIONS = [
  *   - the OIDC issuer is GitHub Actions';
  *   - the certificate carries exactly one Source Repository Identifier and
  *     exactly one Source Repository Owner Identifier, each a DER UTF8String
- *     whose bytes are the pinned decimal id.
+ *     whose bytes are the pinned decimal id;
+ *   - its one Source Repository Ref is that signer branch. The subject names the
+ *     branch the workflow FILE came from, and any branch of this repository can
+ *     call that file as a reusable workflow; this names the branch that RAN it.
  *
  * The ids come from the certificate alone. Nothing the signed payload says
  * (descriptor, manifest, predicate) can supply or replace them.
@@ -649,26 +654,32 @@ export function assertPinnedDeliveryEvidenceSigner(
   if (signer.issuer !== DELIVERY_EVIDENCE_OIDC_ISSUER) {
     throw new Error('delivery evidence certificate issuer is not the pinned OIDC issuer');
   }
-  for (const pinned of PINNED_REPOSITORY_ID_EXTENSIONS) {
-    const found = signer.extensions.filter((extension) => extension.oid === pinned.oid);
-    if (found.length === 0) {
-      throw new Error(`delivery evidence certificate has no ${pinned.label} (${pinned.oid})`);
-    }
-    if (found.length !== 1) {
-      throw new Error(`delivery evidence certificate repeats its ${pinned.label} (${pinned.oid})`);
-    }
-    if (!Buffer.from(found[0].value).equals(derUtf8String(pinned.value))) {
-      throw new Error(`delivery evidence certificate ${pinned.label} (${pinned.oid}) is not the pinned id`);
+  for (const { oid, label, value } of PINNED_REPOSITORY_ID_EXTENSIONS) {
+    if (!soleExtension(signer, oid, label).equals(derUtf8String(value))) {
+      throw new Error(`delivery evidence certificate ${label} (${oid}) is not the pinned id`);
     }
   }
+  const refLabel = 'source repository ref';
+  const ref = `refs/heads/${signerBranch}`;
+  if (!soleExtension(signer, FULCIO_SOURCE_REPOSITORY_REF_OID, refLabel).equals(derUtf8String(ref))) {
+    throw new Error(`delivery evidence certificate ${refLabel} (${FULCIO_SOURCE_REPOSITORY_REF_OID}) is not ${ref}`);
+  }
   return signerBranch;
+}
+
+/** The bytes of the one extension `oid`; none or several is a refusal. */
+function soleExtension(signer: DeliveryEvidenceSigner, oid: string, label: string): Buffer {
+  const found = signer.extensions.filter((extension) => extension.oid === oid);
+  if (found.length === 0) throw new Error(`delivery evidence certificate has no ${label} (${oid})`);
+  if (found.length !== 1) throw new Error(`delivery evidence certificate repeats its ${label} (${oid})`);
+  return Buffer.from(found[0].value);
 }
 
 /** DER UTF8String (tag 0x0C, short-form length) of an ASCII value shorter than 128 bytes. */
 function derUtf8String(value: string): Buffer {
   const bytes = Buffer.from(value, 'ascii');
   if (bytes.length === 0 || bytes.length > 127)
-    throw new Error('delivery evidence pinned id has an unsupported length');
+    throw new Error('delivery evidence pinned value has an unsupported length');
   return Buffer.concat([Buffer.from([0x0c, bytes.length]), bytes]);
 }
 

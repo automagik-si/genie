@@ -38,6 +38,7 @@ const REPOSITORY_ID = '1030039430';
 const OWNER_ID = '245047546';
 const REPOSITORY_ID_OID = Buffer.from('2B0601040183BF30010F', 'hex');
 const OWNER_ID_OID = Buffer.from('2B0601040183BF300111', 'hex');
+const REPOSITORY_REF_OID = Buffer.from('2B0601040183BF30010E', 'hex');
 const CURRENT_IDENTITY =
   '^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/(main|dev)$';
 const PRE_RENAME_IDENTITY =
@@ -181,6 +182,22 @@ const MUTATIONS: Mutation[] = [
         Buffer.concat([Buffer.from([0x13, REPOSITORY_ID.length]), Buffer.from(REPOSITORY_ID)]),
       ),
     says: `Source Repository Identifier is not ${REPOSITORY_ID}`,
+  },
+  // The identity still names the workflow on main: another branch only called it.
+  {
+    name: 'another branch as its ref',
+    mutate: (der) => replaceOnce(der, utf8String('refs/heads/main'), utf8String('refs/heads/evil')),
+    says: 'Source Repository Ref is neither refs/heads/main nor refs/heads/dev',
+  },
+  {
+    name: 'a tag as its ref',
+    mutate: (der) => replaceOnce(der, utf8String('refs/heads/main'), utf8String('refs/tags/v9.99')),
+    says: 'Source Repository Ref is neither refs/heads/main nor refs/heads/dev',
+  },
+  {
+    name: 'no ref extension',
+    mutate: (der) => replaceOnce(der, REPOSITORY_REF_OID, Buffer.from('2B0601040183BF300163', 'hex')),
+    says: 'no single Source Repository Ref',
   },
   {
     name: 'a truncated certificate',

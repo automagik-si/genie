@@ -43,9 +43,13 @@ ACCEPTED_REPOS=("$REPO" "$PRE_RENAME_REPO")
 # token into every certificate it issues, as two extensions:
 #   1.3.6.1.4.1.57264.1.15  Source Repository Identifier
 #   1.3.6.1.4.1.57264.1.17  Source Repository Owner Identifier
-# each a DER UTF8String holding the decimal id.
+# each a DER UTF8String holding the decimal id. A third one, in the same form,
+#   1.3.6.1.4.1.57264.1.14  Source Repository Ref
+# names the branch that RAN the workflow. The certificate identity names only the
+# branch the workflow FILE came from, and any branch can call that file.
 EXPECTED_REPOSITORY_ID="1030039430"
 EXPECTED_REPOSITORY_OWNER_ID="245047546"
+FULCIO_REPOSITORY_REF_OID_HEX="2B0601040183BF30010E"
 FULCIO_REPOSITORY_ID_OID_HEX="2B0601040183BF30010F"
 FULCIO_REPOSITORY_OWNER_ID_OID_HEX="2B0601040183BF300111"
 
@@ -139,17 +143,16 @@ certificate_extension_value_hex() {
   printf '%s\n' "$found"
 }
 
-# The DER UTF8String (hex) of a decimal id: tag 0C, one length byte, the digits.
-certificate_expected_id_hex() {
-  local id="$1"
-  case "$id" in ''|*[!0-9]*) return 1 ;; esac
-  [ "${#id}" -le 127 ] || return 1
-  printf '0C%02X%s\n' "${#id}" "$(printf '%s' "$id" | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')"
+# The DER UTF8String (hex) of a short ASCII value: tag 0C, one length byte, the bytes.
+certificate_expected_value_hex() {
+  local value="$1"
+  [ -n "$value" ] && [ "${#value}" -le 127 ] || return 1
+  printf '0C%02X%s\n' "${#value}" "$(printf '%s' "$value" | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')"
 }
 
 # Succeeds only when the certificate in cosign bundle $1 carries BOTH pinned
-# ids, each exactly once and each exactly the expected encoding. Call it only
-# after cosign has verified that bundle: the ids are read from the certificate
+# ids and a release branch as its ref, each exactly once and each exactly the
+# expected encoding. Call it only after cosign has verified that bundle: they are read from the certificate
 # cosign just accepted, never from anything else. Any doubt is a refusal.
 release_certificate_carries_pinned_ids() {
   local bundle="$1" work hex value expected status=1 tool
@@ -164,12 +167,17 @@ release_certificate_carries_pinned_ids() {
     certificate_ids_note "could not read the certificate from ${bundle##*/} — refusing"
   elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_ID_OID_HEX")"; then
     certificate_ids_note "no single Source Repository Identifier (1.3.6.1.4.1.57264.1.15) — refusing"
-  elif ! expected="$(certificate_expected_id_hex "$EXPECTED_REPOSITORY_ID")" || [ "$value" != "$expected" ]; then
+  elif ! expected="$(certificate_expected_value_hex "$EXPECTED_REPOSITORY_ID")" || [ "$value" != "$expected" ]; then
     certificate_ids_note "Source Repository Identifier is not ${EXPECTED_REPOSITORY_ID} — refusing"
   elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_OWNER_ID_OID_HEX")"; then
     certificate_ids_note "no single Source Repository Owner Identifier (1.3.6.1.4.1.57264.1.17) — refusing"
-  elif ! expected="$(certificate_expected_id_hex "$EXPECTED_REPOSITORY_OWNER_ID")" || [ "$value" != "$expected" ]; then
+  elif ! expected="$(certificate_expected_value_hex "$EXPECTED_REPOSITORY_OWNER_ID")" || [ "$value" != "$expected" ]; then
     certificate_ids_note "Source Repository Owner Identifier is not ${EXPECTED_REPOSITORY_OWNER_ID} — refusing"
+  elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_REF_OID_HEX")"; then
+    certificate_ids_note "no single Source Repository Ref (1.3.6.1.4.1.57264.1.14) — refusing"
+  elif [ "$value" != "$(certificate_expected_value_hex refs/heads/main)" ] &&
+    [ "$value" != "$(certificate_expected_value_hex refs/heads/dev)" ]; then
+    certificate_ids_note "Source Repository Ref is neither refs/heads/main nor refs/heads/dev — refusing"
   else
     status=0
   fi
@@ -666,55 +674,78 @@ newer_manifest() {
   fi
 }
 
+# Ask one source for one branch's manifest: $1 is the channel, the rest goes to
+# curl. Exit 0 when the branch answered, with its manifest or, on a 404, with
+# nothing: it carries no such file. 2 when the file is for another channel, 1
+# for everything else, which is no answer.
+manifest_answer() {
+  local channel="$1" answer
+  shift
+  if answer="$(curl -fsSL -w '\n%{http_code}' "$@")"; then
+    answer="${answer%$'\n'???}"
+    [ -n "$answer" ] || return 1
+    manifest_channel_matches "$answer" "$channel" || return 2
+    case "$(manifest_get "$answer" version)" in ''|*[!0-9.]*) return 1 ;; esac
+    printf '%s\n' "$answer"
+  else
+    [ "${answer##*$'\n'}" = 404 ]
+  fi
+}
+
 # Read the channel manifest from BOTH published sources, on every branch that can
-# carry it, and return the NEWEST answer. The raw CDN stays the authority: it is
-# the only source that can fail the install, and a tie or an unparsable API
-# version keeps its bytes. The API read is strictly optional — unreachable, timed
-# out, rate-limited (403/429 under curl -f), empty or envelope-shaped answers all
-# degrade silently to the CDN copy. Mirrors fetchLatestManifest in
+# carry it, and return the NEWEST answer. A tie keeps the raw CDN's bytes. One
+# source is enough for a branch, so an API that is unreachable, timed out,
+# rate-limited (403/429 under curl -f) or answers with anything but the file
+# changes nothing while the CDN answers. A branch that NO source answered for
+# ends the install: the other one may hold an old copy, and an old version must
+# not pass for the newest one. Mirrors fetchLatestManifest in
 # src/genie-commands/update.ts.
 fetch_latest() {
-  local channel="$1" branch url answer foreign="" payload="" api_payload="" cdn_version api_version
+  local channel="$1" branch url answer status answered silent="" foreign="" payload="" api_payload=""
+  local cdn_version api_version
   log "manifest=$(manifest_file_for_channel "$channel")"
 
   for branch in "${MANIFEST_BRANCHES[@]}"; do
+    answered=""
     url="$(resolve_manifest_url "$channel" "$branch")"
-    answer="$(curl -fsSL "$url")" || answer=""
-    if [ -z "$answer" ]; then continue; fi
-    if manifest_channel_matches "$answer" "$channel"; then
+    status=0
+    answer="$(manifest_answer "$channel" "$url")" || status=$?
+    if [ "$status" -eq 0 ]; then
+      answered=1
       payload="$(newer_manifest "$payload" "$answer")"
-    else
-      foreign=1
     fi
-  done
 
-  # `Accept: application/vnd.github.raw` asks the API for the file's own bytes
-  # rather than the base64 JSON envelope; an envelope (or any other body) simply
-  # fails manifest_channel_matches below and is discarded, so no base64/jq
-  # decoder is needed and the prerequisite list is unchanged. --max-time bounds
-  # this optional read so a hung API can never stall an install the CDN serves.
-  #
-  # Only where the answer can be validated STRICTLY, though: without jq,
-  # manifest_get falls back to a `sed` line match that reads "channel" and
-  # "version" from anywhere in the body — nested inside an error object, or out
-  # of text that is not JSON at all. From the CDN that is harmless: under `-f` it
-  # answers with a file of this repository or not at all. From the API it is not:
-  # a garbled or crafted answer out-ranks the real manifest. Verified against this
-  # file: on a jq-free host an error body carrying a higher version and a foreign
-  # tarball_base won. The second source is an optimisation, never a requirement,
-  # so a jq-free host reads the CDN alone.
-  if api_source_usable; then
-    for branch in "${MANIFEST_BRANCHES[@]}"; do
+    # `Accept: application/vnd.github.raw` asks the API for the file's own bytes
+    # rather than the base64 JSON envelope; an envelope (or any other body) simply
+    # fails manifest_channel_matches and is discarded, so no base64/jq decoder is
+    # needed and the prerequisite list is unchanged. --max-time bounds this
+    # optional read so a hung API can never stall an install the CDN serves.
+    #
+    # Only where the answer can be validated STRICTLY, though: without jq,
+    # manifest_get falls back to a `sed` line match that reads "channel" and
+    # "version" from anywhere in the body — nested inside an error object, or out
+    # of text that is not JSON at all. From the CDN that is harmless: under `-f` it
+    # answers with a file of this repository or not at all. From the API it is not:
+    # a garbled or crafted answer out-ranks the real manifest. Verified against this
+    # file: on a jq-free host an error body carrying a higher version and a foreign
+    # tarball_base won. The second source is an optimisation, never a requirement,
+    # so a jq-free host reads the CDN alone.
+    if api_source_usable; then
       url="$(resolve_manifest_api_url "$channel" "$branch")"
-      answer="$(curl -fsSL --max-time 5 -H 'Accept: application/vnd.github.raw' "$url" 2>/dev/null)" || answer=""
-      if [ -n "$answer" ] && manifest_channel_matches "$answer" "$channel"; then
+      if answer="$(manifest_answer "$channel" --max-time 5 -H 'Accept: application/vnd.github.raw' "$url" 2>/dev/null)"; then
+        answered=1
         api_payload="$(newer_manifest "$api_payload" "$answer")"
       fi
-    done
-  fi
+    fi
+    if [ -n "$answered" ]; then continue; fi
+    silent="$silent $branch"
+    if [ "$status" -eq 2 ]; then foreign=1; fi
+  done
+
+  [ -z "$foreign" ] || die "manifest channel mismatch (wanted $channel) on branch$silent" 1
+  [ -z "$silent" ] || die "could not fetch the $channel manifest of branch$silent, which may hold a newer version; try again" 5
 
   if [ -z "$payload" ]; then
-    [ -z "$foreign" ] || die "manifest channel mismatch (wanted $channel)" 1
     [ -n "$api_payload" ] || die "could not fetch $(resolve_manifest_url "$channel" main)" 5
     warn "manifest: the CDN did not answer; using api.github.com"
     printf '%s\n' "$api_payload"

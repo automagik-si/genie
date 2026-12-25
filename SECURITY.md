@@ -139,8 +139,8 @@ A v7 release on those manifests must pass every check:
 | Check | If it fails, a v6 host |
 |---|---|
 | Version is `MAJOR.YYMMDD.N` (`7.0.0` is not accepted) | refuses before installing |
-| Signed `sourceBranch` is `main` for stable, `main` or `dev` for dev (the signed label is checked, not the commit) | refuses before installing |
-| Signed by `release-publish.yml@refs/heads/main` in this repository; see "Signed from `dev`" below | refuses before installing |
+| Signed `sourceBranch` is `main` for stable, `main` or `dev` for dev (the signed label is checked, not the commit); see "Signed from `dev`" below | refuses before installing |
+| Signed by `release-publish.yml@refs/heads/main` in this repository, in a run on `main`; see "Signed from `dev`" below | refuses before installing |
 | Manifest and delivery descriptor keep exactly the schema-v1 fields, with version 1 | refuses before installing |
 | Manifest lists the host's platform and no platform v6 does not know | refuses before installing |
 | Release is tagged `v<version>` in this repository, `tarball_base` names it, and it carries the tarball and the channel's `.delivery.json` and `.sigstore.json` | refuses before installing |
@@ -148,13 +148,13 @@ A v7 release on those manifests must pass every check:
 | Tarball has exactly the v6 top-level members, and still has `plugins/genie/` | refuses before installing |
 | New binary accepts `update --post-delivery-converge` and exits 0 (2 means "action required") | installs v7, then reports failed convergence and exits 1 |
 
-**Signed from `dev`.** `main` is being retired as a branch. A v6 host whose release already carries this paragraph also accepts `release-publish.yml@refs/heads/dev`, with the same two repository ids, and then requires `sourceBranch` `dev` on both channels: `main` cannot sign a stable release built from `dev`, nor `dev` one built from `main`. Such a host reads the manifests on `dev` and on `main` and takes the newer version. An older v6 host knows only `main`, so it needs a release signed from `main` that carries this rule before it can follow.
+**Signed from `dev`.** `main` is being retired as a branch. A v6 host whose release already carries this paragraph also accepts `release-publish.yml@refs/heads/dev`, with the same two repository ids and a run on `dev`, and then requires `sourceBranch` `dev` on both channels: `main` cannot sign a stable release built from `dev`, nor `dev` one built from `main`. Such a host reads the manifests on `dev` and on `main` and takes the newer version; if one of the two branches does not answer, it changes nothing. An older v6 host knows only `main`, so it needs a release signed from `main` that carries this rule before it can follow.
 
 A refused update still records the selected channel in `config.json`.
 
 While those manifests name a v7 stable, no v6 release can be published on either channel: `release-publish.yml` refuses a version older than the committed stable. Manifest reconciliation also never moves a channel back.
 
-Publishing v7 under a different manifest path avoids all of the above: `genie update` in v6 reads only `.well-known/v2/latest.json` and `dev.json`, so v6 hosts stay on v6 until someone runs `genie upgrade`. A v6 hotfix then still needs `main` to publish it: `release-publish.yml@refs/heads/main` has to keep producing schema-v1 releases with `sourceBranch` `main` for stable. v6 also tells users to run `install.sh` from `main`, so that file has to keep installing from these two manifests.
+Publishing v7 under a different manifest path avoids all of the above: `genie update` in v6 reads only `.well-known/v2/latest.json` and `dev.json`, so v6 hosts stay on v6 until someone runs `genie upgrade`. A v6 hotfix for a host that knows only `main` then still needs `main` to publish it: `release-publish.yml@refs/heads/main` has to keep producing schema-v1 releases with `sourceBranch` `main` for stable. v6 also tells users to run `install.sh` from `main`, so that file has to keep installing from these two manifests.
 
 ### Verify a release locally
 
@@ -188,8 +188,8 @@ slsa-verifier verify-artifact genie-5.260715.1-darwin-arm64.tar.gz \
   --provenance-path genie-5.260715.1-darwin-arm64.tar.gz.intoto.jsonl \
   --source-uri github.com/automagik-si/genie
 
-# The two repository ids on the certificate cosign just verified
-# (exit 0 only when it carries both).
+# The two repository ids on the certificate cosign just verified, and the
+# branch that ran the workflow (exit 0 only when all three are right).
 scripts/release-certificate-ids.sh genie-5.260715.1-darwin-arm64.tar.gz.bundle
 ```
 

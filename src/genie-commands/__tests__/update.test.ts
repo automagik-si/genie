@@ -1081,11 +1081,40 @@ describe('fetchLatestManifest (G5)', () => {
     }
   });
 
-  test('either branch alone still answers, from either source', async () => {
+  test('a branch that has no such file leaves the decision to the other one', async () => {
     const only = manifestJson('4.260509.5');
-    for (const fetcher of [byBranch(only, null), byBranch(null, only), byBranch('<html>', only)]) {
+    for (const fetcher of [byBranch(only, ''), byBranch('', only)]) {
       expect((await fetchLatestManifest('stable', { fetcher }))?.manifestBytes).toBe(only);
     }
+    expect(await fetchLatestManifest('stable', { fetcher: byBranch('', '') })).toBeNull();
+  });
+
+  // One of the two copies is old at any time. If the branch with the new one is
+  // silent, the old version must not become a downgrade or an "up to date".
+  test('a branch without a usable answer ends it, and is named', async () => {
+    const good = manifestJson('4.260509.5');
+    for (const bad of [null, '<html>', JSON.stringify({ message: 'API rate limit exceeded' })]) {
+      for (const [branch, fetcher] of [
+        ['dev', byBranch(bad, good)],
+        ['main', byBranch(good, bad)],
+      ] as const) {
+        const notes: string[] = [];
+        expect(await fetchLatestManifest('stable', { fetcher, onNote: (m) => notes.push(m) })).toBeNull();
+        expect(notes).toEqual([`manifest: no usable answer for branch ${branch}, which may hold a newer version`]);
+      }
+    }
+  });
+
+  test('one source is enough for each branch, and both sources of both branches are asked', async () => {
+    const manifest = await fetchLatestManifest('stable', {
+      fetcher: async (url) => {
+        const onDev = /\/genie\/dev\/|ref=dev$/.test(url);
+        const fromApi = url.startsWith('https://api.github.com/');
+        if (onDev === fromApi) return null;
+        return manifestJson(onDev ? '4.260509.5' : '4.260509.6');
+      },
+    });
+    expect(manifest?.version).toBe('4.260509.6');
     const asked: string[] = [];
     await fetchLatestManifest('stable', {
       fetcher: async (url) => {

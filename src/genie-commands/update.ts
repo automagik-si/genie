@@ -572,9 +572,18 @@ export function ensureCanonicalInstall(): string {
   );
 }
 
+/** The file's bytes, `''` when the branch answers that it has no such file, or null when nothing answered. */
+type ManifestFetcher = (url: string) => Promise<string | null>;
+
+/** What one source said about one branch. A body that is not a manifest is no answer. */
+interface ManifestAnswer {
+  manifest: LatestManifest | null;
+  answered: boolean;
+}
+
 interface FetchManifestOptions {
   /** Test seam: replaces the network round-trip with a synchronous stub. */
-  fetcher?: (url: string) => Promise<string | null>;
+  fetcher?: ManifestFetcher;
   timeoutMs?: number;
   /**
    * Called when the two sources did not simply agree. Without it the fix is
@@ -587,8 +596,10 @@ interface FetchManifestOptions {
 
 /**
  * Fetch + parse `.well-known/v2/<channel>.json`. Returns `null` on any failure
- * (network, parse error, schema mismatch). Caller decides whether to proceed
- * defensively or surface the error.
+ * (network, parse error, schema mismatch), and also when one of the branches did
+ * not answer: the other may hold an old copy, and an old version must not pass
+ * for the newest one. Caller decides whether to proceed defensively or surface
+ * the error.
  */
 export async function fetchLatestManifest(
   channel: ReleaseChannel,
@@ -599,13 +610,21 @@ export async function fetchLatestManifest(
   // Both sources publish the same file; the CDN copy can be minutes stale, so a
   // stale-but-valid answer must not win over a fresher one. One seam serves every
   // URL, so a test that stubs `fetcher` never reaches the network for any.
-  const newestOf = async (urlFor: typeof manifestUrlForChannel): Promise<LatestManifest | null> => {
-    const answers = await Promise.all(
+  const ask = (urlFor: typeof manifestUrlForChannel): Promise<ManifestAnswer[]> =>
+    Promise.all(
       MANIFEST_BRANCHES.map((branch) => fetchManifestFrom(urlFor(channel, branch), channel, fetcher, timeoutMs)),
     );
-    return answers.reduce(newerManifest, null);
-  };
-  const [cdn, api] = await Promise.all([newestOf(manifestUrlForChannel), newestOf(manifestApiUrlForChannel)]);
+  const [cdnAnswers, apiAnswers] = await Promise.all([ask(manifestUrlForChannel), ask(manifestApiUrlForChannel)]);
+  const newest = (answers: ManifestAnswer[]) => answers.map((answer) => answer.manifest).reduce(newerManifest, null);
+  const cdn = newest(cdnAnswers);
+  const api = newest(apiAnswers);
+  const silent = MANIFEST_BRANCHES.filter((_, index) => !cdnAnswers[index].answered && !apiAnswers[index].answered);
+  if (silent.length > 0) {
+    if (cdn || api) {
+      opts.onNote?.(`manifest: no usable answer for branch ${silent.join(', ')}, which may hold a newer version`);
+    }
+    return null;
+  }
   const chosen = newerManifest(cdn, api);
   if (opts.onNote) noteManifestSources(cdn, api, chosen, opts.onNote);
   return chosen;
@@ -656,9 +675,9 @@ function newerManifest(first: LatestManifest | null, second: LatestManifest | nu
 async function fetchManifestFrom(
   url: string,
   channel: ReleaseChannel,
-  fetcher: (url: string) => Promise<string | null>,
+  fetcher: ManifestFetcher,
   timeoutMs: number,
-): Promise<LatestManifest | null> {
+): Promise<ManifestAnswer> {
   let raw: string | null = null;
   try {
     raw = await Promise.race([
@@ -666,10 +685,10 @@ async function fetchManifestFrom(
       new Promise<string | null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
     ]);
   } catch {
-    return null;
+    // Same as no answer.
   }
-  if (!raw) return null;
-  return parseManifest(raw, channel);
+  const manifest = raw ? parseManifest(raw, channel) : null;
+  return { manifest, answered: raw === '' || manifest !== null };
 }
 
 /** Validate the fetched bytes and bind the digest to them, before any reconstruction. */
@@ -705,16 +724,26 @@ function parseManifest(raw: string, channel: ReleaseChannel): LatestManifest | n
 }
 
 async function defaultManifestFetcher(url: string): Promise<string | null> {
+  const answer = await fetchUpgradeSource(url);
+  if (answer?.status === 200) return answer.body;
+  return answer?.status === 404 ? '' : null;
+}
+
+/** What one source said: its HTTP status and exact bytes, or null when it did not answer. */
+export type UpgradeSourceResponse = { status: number; body: string } | null;
+
+export async function fetchUpgradeSource(url: string): Promise<UpgradeSourceResponse> {
   // Use curl rather than fetch for parity with install.sh and to keep the
-  // network surface obvious in offline-debugging traces (single -fsSL call).
+  // network surface obvious in offline-debugging traces.
   // The API needs one header to answer with the file's own bytes; without it
   // the response is a JSON envelope whose digest is not the manifest's.
-  const args = url.startsWith(`${API_BASE_URL}/`)
-    ? ['-fsSL', '--max-time', '5', '-H', 'Accept: application/vnd.github.raw', url]
-    : ['-fsSL', '--max-time', '5', url];
+  // No `-f`: a 404 is an answer ("no such file"), not a failure to reach anyone.
+  const header = url.startsWith(`${API_BASE_URL}/`) ? ['-H', 'Accept: application/vnd.github.raw'] : [];
+  const args = ['-sSL', '--max-time', '5', ...header, '-w', '\n%{http_code}', url];
   const result = await runCommandSilent('curl', args, undefined, FETCH_LATEST_TIMEOUT_MS);
   if (!result.success) return null;
-  return result.output;
+  const cut = result.output.lastIndexOf('\n');
+  return { status: Number(result.output.slice(cut + 1)), body: result.output.slice(0, cut) };
 }
 
 interface DownloadAndVerifyOptions {
@@ -2745,19 +2774,6 @@ const upgradeManifestUrls = (branch: ManifestBranch): string[] => [
   `${RAW_BASE_URL}/${RELEASES_SLUG}/${branch}/${UPGRADE_MANIFEST_PATH}`,
   `${API_BASE_URL}/repositories/${DELIVERY_EVIDENCE_REPOSITORY_ID}/contents/${UPGRADE_MANIFEST_PATH}?ref=${branch}`,
 ];
-
-/** What one source said: its HTTP status and exact bytes, or null when it did not answer. */
-export type UpgradeSourceResponse = { status: number; body: string } | null;
-
-export async function fetchUpgradeSource(url: string): Promise<UpgradeSourceResponse> {
-  // No `-f`: a 404 is an answer ("not released"), not a failure to reach anyone.
-  const header = url.startsWith(`${API_BASE_URL}/`) ? ['-H', 'Accept: application/vnd.github.raw'] : [];
-  const args = ['-sSL', '--max-time', '5', ...header, '-w', '\n%{http_code}', url];
-  const result = await runCommandSilent('curl', args, undefined, FETCH_LATEST_TIMEOUT_MS);
-  if (!result.success) return null;
-  const cut = result.output.lastIndexOf('\n');
-  return { status: Number(result.output.slice(cut + 1)), body: result.output.slice(0, cut) };
-}
 
 type UpgradeManifest =
   | { kind: 'found'; manifest: LatestManifest }

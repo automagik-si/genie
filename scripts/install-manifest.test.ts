@@ -100,6 +100,9 @@ const envelope = (inner: string): string =>
 
 const RATE_LIMITED = JSON.stringify({ message: 'API rate limit exceeded for 203.0.113.7.', status: '403' });
 
+/** The branch answers, and says that it has no such file. */
+const ABSENT = '404';
+
 interface Answers {
   cdn?: string;
   api?: string;
@@ -116,7 +119,11 @@ function fetchLatest(
   // `curl -fsSL` exits non-zero on an HTTP error and prints nothing; an absent answer
   // here is that case, which is what an offline host or a spent API budget looks like.
   const say = (body: string | undefined): string =>
-    body === undefined ? 'exit 22' : `printf '%s' ${JSON.stringify(body)}; exit 0`;
+    body === undefined
+      ? 'exit 22'
+      : body === ABSENT
+        ? "printf '\\n404'; exit 22"
+        : `printf '%s' ${JSON.stringify(body)}; exit 0`;
   const onDev = answers.onDev ?? answers;
   writeFileSync(
     join(dir, 'curl'),
@@ -216,10 +223,8 @@ describe('install.sh fetch_latest dual-source manifest edges (#2950)', () => {
       for (const answers of [
         { cdn: older, onDev: { cdn: newer } },
         { cdn: newer, onDev: { cdn: older } },
-        { cdn: newer, onDev: {} },
-        { onDev: { cdn: newer } },
-        // A file for another channel on one branch does not take the other one down.
-        { cdn: newer, onDev: { cdn: manifest('9.9.9', 'stable') } },
+        { cdn: newer, onDev: { cdn: ABSENT } },
+        { cdn: ABSENT, onDev: { cdn: newer } },
       ]) {
         const r = fetchLatest(answers, { withJq });
         expect(r.code).toBe(0);
@@ -227,6 +232,43 @@ describe('install.sh fetch_latest dual-source manifest edges (#2950)', () => {
       }
     });
   }
+
+  // One of the two copies is old at any time. If the branch with the new one is
+  // silent, the old version must not be installed as if it were the newest.
+  for (const withJq of [true, false]) {
+    test.skipIf(withJq && !HAS_JQ)(`${withJq ? 'with' : 'without'} jq a branch without a usable answer ends it`, () => {
+      const good = manifest('5.260918.9');
+      for (const bad of [undefined, manifest('garbage')]) {
+        const noDev = fetchLatest({ cdn: good, onDev: { cdn: bad } }, { withJq });
+        expect(noDev.code).toBe(5);
+        expect(noDev.out).toBe('');
+        expect(noDev.err).toContain('manifest of branch dev, which may hold a newer version');
+        const noMain = fetchLatest({ cdn: bad, onDev: { cdn: good } }, { withJq });
+        expect(noMain.code).toBe(5);
+        expect(noMain.err).toContain('manifest of branch main, which may hold a newer version');
+      }
+      for (const foreign of ['<html>', manifest('9.9.9', 'stable')]) {
+        const r = fetchLatest({ cdn: good, onDev: { cdn: foreign } }, { withJq });
+        expect(r.code).toBe(1);
+        expect(r.err).toContain('manifest channel mismatch (wanted dev) on branch dev');
+      }
+    });
+  }
+
+  test.skipIf(!HAS_JQ)('the API answers for a branch whose CDN copy is missing or unusable', () => {
+    const good = manifest('5.260918.9');
+    for (const cdn of [undefined, ABSENT, manifest('garbage'), manifest('9.9.9', 'stable')]) {
+      const r = fetchLatest({ api: good, onDev: { cdn, api: manifest('5.260918.2') } });
+      expect(r.code).toBe(0);
+      expect(r.out).toContain('5.260918.9');
+    }
+  });
+
+  test('no branch having the file is the old failure, not an empty install', () => {
+    const r = fetchLatest({ cdn: ABSENT, api: ABSENT });
+    expect(r.code).toBe(5);
+    expect(r.err).toContain('could not fetch https://');
+  });
 
   test.skipIf(!HAS_JQ)('a fresher API copy of either branch beats both CDN copies', () => {
     const stale = manifest('5.260918.2');
