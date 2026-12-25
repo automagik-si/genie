@@ -8,9 +8,10 @@
  * ({@link historyRevisions}) or an explicitly proven Genie archive and is no
  * longer delivered, plus every frontmatter `description` any Genie skill shipped
  * under any name that NO currently shipped skill carries. "Currently shipped"
- * is the union of HEAD, exact origin/dev and exact origin/main read through git
- * ({@link currentSkills}), never the working tree: a skill live on a release
- * branch but absent from HEAD is not retired (#3141). A retired description
+ * is HEAD plus what exact origin/dev and exact origin/main ship that HEAD's history
+ * never carried, read through git ({@link currentSkills}), never the working tree:
+ * a skill live on a release branch that has not reached HEAD is not retired (#3141),
+ * one HEAD removed is, so the change that retires a skill also writes this catalog. A retired description
  * under a genie name proves a directory is genie's own pre-record install — a
  * third party does not copy genie's description verbatim, and a user's fork of a
  * CURRENT skill keeps a current description, which is deliberately absent here.
@@ -181,27 +182,56 @@ export interface CurrentSkills {
 }
 
 /**
- * What ships right now: the union of HEAD, exact origin/dev and exact origin/main,
- * read through git (ls-tree / cat-file), never the working tree. A revision that
+ * Every skill name and `SKILL.md` blob HEAD's own history ever carried under `skills/`.
+ * Side histories count (`--full-history`): a promotion squashed onto main may not hide them.
+ */
+function carriedByHead(root: string): { names: Set<string>; blobs: Set<string> } {
+  const names = new Set<string>();
+  const blobs = new Set<string>();
+  const log = ['log', '--full-history', '--raw', '--no-abbrev', '--no-renames', '--format=', '-z', 'HEAD'];
+  const fields = gitIn(root, ...log, '--', 'skills/').split('\0');
+  // Each change is two fields: `:<mode> <mode> <old blob> <new blob> <status>`, then the path.
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const name = /^skills\/([^/]+)\/SKILL\.md$/.exec(fields[index + 1] as string)?.[1];
+    if (name === undefined) continue;
+    names.add(name);
+    for (const blob of (fields[index] as string).trim().split(' ').slice(2, 4)) blobs.add(blob);
+  }
+  return { names, blobs };
+}
+
+/**
+ * What ships right now: HEAD, plus what exact origin/dev and exact origin/main ship that HEAD's
+ * history NEVER carried — a skill that landed there and has not reached HEAD is live, not
+ * retired (#3141). One HEAD's history did carry and HEAD no longer has was removed on purpose:
+ * it is retired although main ships it until the next promotion. Counting it as live made the
+ * catalog unwritable before a promotion and stale right after it, and a red main cuts no stable.
+ *
+ * Read through git (ls-tree / cat-file), never the working tree. A revision that
  * does not resolve (unborn HEAD, an absent release branch) contributes nothing.
  */
 export function currentSkills(root: string = ROOT): CurrentSkills {
   const names = new Set<string>();
   const descriptions = new Set<string>();
   const seenBlobs = new Set<string>();
+  let carried: ReturnType<typeof carriedByHead> | undefined;
   for (const revision of ['HEAD', ...shippedRemoteBranches(root)]) {
     try {
       gitIn(root, 'rev-parse', '--verify', '--quiet', `${revision}^{tree}`);
     } catch {
+      if (revision === 'HEAD') carried = { names: new Set(), blobs: new Set() };
       continue;
     }
+    // Stays undefined for HEAD's own tree: whatever HEAD ships is current.
+    if (revision !== 'HEAD') carried ??= carriedByHead(root);
     for (const row of gitIn(root, 'ls-tree', '-r', '-t', '-z', revision, '--', 'skills/').split('\0')) {
       const entry = /^\d+ (tree|blob) ([0-9a-f]+)\tskills\/([^/]+)(\/SKILL\.md)?$/.exec(row);
       if (!entry) continue;
       const [, type, object, name, skillFile] = entry as unknown as [string, string, string, string, string?];
-      if (type === 'tree' && skillFile === undefined) names.add(name);
+      if (type === 'tree' && skillFile === undefined && !carried?.names.has(name)) names.add(name);
       if (type !== 'blob' || skillFile === undefined || seenBlobs.has(object)) continue;
       seenBlobs.add(object);
+      if (carried?.blobs.has(object)) continue;
       const description = parseDescription(gitIn(root, 'cat-file', 'blob', object));
       if (description !== null) descriptions.add(description);
     }
