@@ -503,13 +503,23 @@ fn board_time_fields_are_shared_by_list_and_status_without_changing_export_v1() 
         seed(&fx, task, event, at, "");
     }
     let before = fs::read(fx.home.join("tasks.jsonl")).unwrap();
-    let list_out = fx.run(&["list", "--json"]);
-    assert!(list_out.stderr.is_empty());
-    let list = json_out(&list_out);
-    for task in list.as_array().unwrap() {
-        let status_out = fx.run(&["status", task["task"].as_str().unwrap(), "--json"]);
-        assert!(status_out.stderr.is_empty());
-        let status = json_out(&status_out);
+    let read = |args: &[&str]| {
+        let out = fx.run(args);
+        assert!(out.stderr.is_empty());
+        json_out(&out)
+    };
+    // The fields count whole minutes up to now, and every read takes its own now. Compare reads of
+    // one minute only: when the list changed meanwhile, the clock crossed a minute, so read again.
+    let (list, statuses) = (0..3)
+        .find_map(|_| {
+            let list = read(&["list", "--json"]);
+            let tasks = list.as_array().unwrap().iter();
+            let statuses: Vec<Value> =
+                tasks.map(|task| read(&["status", task["task"].as_str().unwrap(), "--json"])).collect();
+            (read(&["list", "--json"]) == list).then_some((list, statuses))
+        })
+        .expect("the minute changed during three reads in a row");
+    for (task, status) in list.as_array().unwrap().iter().zip(&statuses) {
         for key in ["age_min", "task_open_min", "task_lead_min", "pr_open_min", "pr_lead_min"] {
             assert!(task.get(key).is_some(), "{key} is present even when null");
             assert_eq!(task[key], status[key]);
