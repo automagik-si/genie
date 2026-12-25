@@ -111,20 +111,6 @@ export function contractPath(path: string): string {
   return path;
 }
 
-// ============================================================================
-// New helper functions for v2 config
-// ============================================================================
-
-/**
- * Mark setup as complete
- */
-export async function markSetupComplete(): Promise<void> {
-  const config = await loadGenieConfig();
-  config.setupComplete = true;
-  config.lastSetupAt = new Date().toISOString();
-  await saveGenieConfig(config);
-}
-
 /**
  * Reset config to defaults
  */

@@ -48,7 +48,6 @@ const WORKSPACE_EXEMPT = new Set([
   'upgrade',
   'install', // post-install finisher — invoked by install.sh from arbitrary cwd, before any workspace exists
   'uninstall',
-  'shortcuts',
   'help',
   // `task` / `board` are the sqlite-backed state verbs. They self-resolve
   // their shared `.genie/genie.db` from the git common-dir (see
@@ -100,7 +99,7 @@ function getRootCommandName(cmd: Command): string {
 
 /**
  * Check whether the given command requires a workspace.
- * Returns false for init, setup, doctor, update, uninstall, shortcuts.
+ * Returns false for init, setup, doctor, update, uninstall.
  */
 export function commandRequiresWorkspace(cmd: Command): boolean {
   return !WORKSPACE_EXEMPT.has(getRootCommandName(cmd));

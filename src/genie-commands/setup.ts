@@ -1,57 +1,25 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { confirm } from '@inquirer/prompts';
+import { existsSync, readFileSync } from 'node:fs';
 import {
   contractPath,
   getGenieConfigPath,
   loadGenieConfig,
-  markSetupComplete,
   resetConfig,
   saveGenieConfig,
 } from '../lib/genie-config.js';
 import { resolveGenieHome } from '../lib/genie-home.js';
-import { isInteractive } from '../lib/interactivity.js';
 import { acquireLifecycleLease } from '../lib/lifecycle-lease.js';
-import type { readIntegrationConsent } from '../lib/runtime-integrations.js';
-import type { checkCommand } from '../lib/system-detect.js';
 import { printErr, printOut } from '../lib/term-output.js';
-import { installShortcuts, isShortcutsInstalled } from '../term-commands/shortcuts.js';
-import type { GenieConfig } from '../types/genie-config.js';
+import { type GenieConfig, GenieConfigSchema } from '../types/genie-config.js';
 
 export interface SetupOptions {
   quick?: boolean;
-  shortcuts?: boolean;
-  terminal?: boolean;
-  session?: boolean;
   reset?: boolean;
   show?: boolean;
 }
 
 export interface SetupDeps {
-  checkCommand?: typeof checkCommand;
-  readIntegrationConsent?: typeof readIntegrationConsent;
-  /** Interactive confirmation seam; production uses @inquirer/prompts. */
-  confirm?: typeof confirm;
-  /**
-   * Whether this process may render a prompt at all; production uses
-   * {@link isInteractive}. Same gate, same reason as `genie uninstall`: an
-   * @inquirer/prompts question on a non-TTY stdin never resolves, so a wizard
-   * section must refuse BEFORE it builds one (2026-09-15 dogfood B1).
-   */
-  canPrompt?: () => boolean;
   acquireLifecycleLease?: typeof acquireLifecycleLease;
-  /** Test seam for the once-bound absolute executable path. */
-  resolveExecutable?: (name: string, cwd: string) => string | null;
-  cwd?: string;
 }
-
-/** The one stderr line `--session` and `--terminal` get: the flags stay accepted so scripts keep working. */
-export const SETUP_RETIRED_SECTION_NOTICE =
-  'genie setup: --session and --terminal no longer configure anything, because nothing in genie reads those settings.';
-
-/** The one stderr line a wizard section that cannot prompt gets, before exit 2. */
-export const SETUP_NON_INTERACTIVE_MESSAGE =
-  'genie setup needs an interactive terminal for this section. Nothing was changed. Use `genie setup --quick` to accept the defaults, or re-run from a terminal without --no-interactive.';
 
 export class SetupIntegrationError extends Error {
   constructor(message: string) {
@@ -60,97 +28,29 @@ export class SetupIntegrationError extends Error {
   }
 }
 
-/**
- * Print the header banner
- */
-function printHeader(): void {
-  printOut();
-  printOut(`\x1b[1m\x1b[36m${'='.repeat(64)}\x1b[0m`);
-  printOut('\x1b[1m\x1b[36m  Genie Setup Wizard\x1b[0m');
-  printOut(`\x1b[1m\x1b[36m${'='.repeat(64)}\x1b[0m`);
-  printOut();
-}
-
-/**
- * Print a section header
- */
-function printSection(title: string, description?: string): void {
-  printOut();
-  printOut(`\x1b[1m${title}\x1b[0m`);
-  if (description) {
-    printOut(`\x1b[2m${description}\x1b[0m`);
+/** Loading falls back to defaults for a config it cannot read; saving those would erase the user's settings. */
+function refuseUnreadableConfig(): void {
+  const path = getGenieConfigPath();
+  if (!existsSync(path)) return;
+  try {
+    GenieConfigSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+  } catch {
+    throw new SetupIntegrationError(
+      `${contractPath(path)} cannot be read, so nothing was changed. Correct it, or replace it with the defaults: genie setup --reset`,
+    );
   }
-  printOut();
 }
 
 // ============================================================================
-// Keyboard Shortcuts
+// Save
 // ============================================================================
 
-async function configureShortcuts(config: GenieConfig, quick: boolean, deps: SetupDeps): Promise<GenieConfig> {
-  printSection('Keyboard Shortcuts', 'Warp-like tmux shortcuts for quick navigation');
-
-  const home = homedir();
-  const tmuxConf = join(home, '.tmux.conf');
-  const tmuxInstalled = isShortcutsInstalled(tmuxConf);
-
-  if (tmuxInstalled) {
-    printOut('  \x1b[32m\u2713\x1b[0m Tmux shortcuts already installed');
-    config.shortcuts.tmuxInstalled = true;
-    return config;
-  }
-
-  printOut('  Available shortcuts:');
-  printOut('    \x1b[36mCtrl+T\x1b[0m \u2192 New tab (window)');
-  printOut('    \x1b[36mCtrl+S\x1b[0m \u2192 Vertical split');
-  printOut('    \x1b[36mCtrl+H\x1b[0m \u2192 Horizontal split');
-  printOut();
-
-  if (quick) {
-    printOut('  Skipped in quick mode. Run \x1b[36mgenie setup --shortcuts\x1b[0m to install.');
-    return config;
-  }
-
-  const installChoice = await confirm({
-    message: 'Install tmux keyboard shortcuts?',
-    default: false,
-  });
-
-  if (installChoice) {
-    printOut();
-    await withSetupLease(deps, async () => {
-      // The prompt was answered without a lease. Re-read the target immediately
-      // after acquisition so a concurrent setup cannot cause duplicate writes.
-      if (!isShortcutsInstalled(tmuxConf)) await installShortcuts();
-      config.shortcuts.tmuxInstalled = true;
-    });
-  } else {
-    printOut('  Skipped. Run \x1b[36mgenie shortcuts install\x1b[0m later.');
-  }
-
-  return config;
-}
-
-// ============================================================================
-// Summary and Save
-// ============================================================================
-
-function showSummary(config: GenieConfig): void {
-  printSection('Summary', `Configuration saved to ${contractPath(getGenieConfigPath())}`);
-
-  printOut(
-    `  Shortcuts: ${config.shortcuts.tmuxInstalled ? '\x1b[32minstalled\x1b[0m' : '\x1b[2mnot installed\x1b[0m'}`,
-  );
-  printOut();
-}
-
-async function showSummaryAndSave(config: GenieConfig, baseline: GenieConfig, deps: SetupDeps): Promise<void> {
+async function completeAndSave(config: GenieConfig, baseline: GenieConfig, deps: SetupDeps): Promise<void> {
   config.setupComplete = true;
   config.lastSetupAt = new Date().toISOString();
   await saveSetupConfig(config, baseline, deps);
 
-  showSummary(config);
-  printOut('\x1b[32m\u2713 Configuration saved!\x1b[0m');
+  printOut(`\x1b[32m\u2713 Configuration saved!\x1b[0m ${contractPath(getGenieConfigPath())}`);
 }
 
 // ============================================================================
@@ -199,49 +99,11 @@ async function runSetupCommand(options: SetupOptions, deps: SetupDeps): Promise<
     return;
   }
 
-  // `--session` and `--terminal` used to ask for settings nothing reads. They
-  // stay accepted so existing scripts keep working, and alone they do nothing.
-  if (options.session || options.terminal) {
-    printErr(SETUP_RETIRED_SECTION_NOTICE);
-    if (!options.shortcuts) return;
-  }
-
-  // Every path below this line renders prompts, except `--quick`, which skips
-  // the shortcuts question and is therefore the scripted route. Decide
-  // BEFORE the first prompt object exists: an @inquirer prompt on a non-TTY
-  // stdin renders its question and then never resolves.
-  const quick = options.quick ?? false;
-  const willPrompt = !quick || options.shortcuts === true;
-  if (willPrompt && !(deps.canPrompt ?? isInteractive)()) {
-    printErr(SETUP_NON_INTERACTIVE_MESSAGE);
-    process.exitCode = 2;
-    return;
-  }
-
-  // Load existing config
+  refuseUnreadableConfig();
   const config = await loadGenieConfig();
   const baseline = structuredClone(config);
+  await completeAndSave(config, baseline, deps);
 
-  // Handle section-specific flags
-  if (options.shortcuts) {
-    printHeader();
-    await configureShortcuts(config, false, deps);
-    await withSetupLease(deps, () => markSetupComplete());
-    return;
-  }
-
-  // Full wizard
-  printHeader();
-
-  if (quick) {
-    printOut('\x1b[2mQuick mode: accepting all defaults\x1b[0m');
-  }
-
-  await configureShortcuts(config, quick, deps);
-
-  await showSummaryAndSave(config, baseline, deps);
-
-  // Print next steps
   printNextSteps();
 }
 
@@ -256,7 +118,7 @@ export async function setupCommand(options: SetupOptions = {}, deps: SetupDeps =
   }
 }
 
-/** Acquire only for a bounded mutation; no interactive prompt calls this helper. */
+/** Acquire only for a bounded mutation. */
 async function withSetupLease<T>(deps: SetupDeps, mutation: () => T | Promise<T>): Promise<T> {
   const lifecycleLease = (deps.acquireLifecycleLease ?? acquireLifecycleLease)(resolveGenieHome());
   if ('skipped' in lifecycleLease) throw new SetupIntegrationError(lifecycleLease.skipped);
@@ -267,7 +129,7 @@ async function withSetupLease<T>(deps: SetupDeps, mutation: () => T | Promise<T>
   }
 }
 
-/** Fail closed instead of overwriting config changed while the wizard prompted. */
+/** Fail closed instead of overwriting config changed between the read and the write. */
 async function saveSetupConfig(config: GenieConfig, baseline: GenieConfig, deps: SetupDeps): Promise<void> {
   await withSetupLease(deps, () => saveSetupConfigUnderHeldLease(config, baseline));
 }

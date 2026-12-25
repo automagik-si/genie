@@ -4,8 +4,8 @@
  * Round 1 gated the two call sites the dogfood repro walked through (commander's
  * `outputError` and `term-format.color()`). The verifier then found ~110 raw
  * `\x1b[` literals across eight command modules still writing colour with no
- * gate at all: `genie doctor`, `genie shortcuts status` and `genie setup --show`
- * all painted a piped stdout under `NO_COLOR=1 TERM=dumb`.
+ * gate at all: `genie doctor` and `genie setup --show`
+ * both painted a piped stdout under `NO_COLOR=1 TERM=dumb`.
  *
  * These tests pin the contract CLI-wide, at three levels:
  *   1. the sink itself (unit),
@@ -147,10 +147,9 @@ describe('the real CLI never paints a piped stream (m15)', () => {
   }
 
   // Every one of these painted a piped stdout before the sink landed:
-  // doctor 21 lines, `shortcuts status` 4, `setup --show` 2.
+  // doctor 21 lines, `setup --show` 2.
   const commands: Array<[string, string[]]> = [
     ['doctor', ['doctor']],
-    ['shortcuts status', ['shortcuts', 'status']],
     ['setup --show', ['setup', '--show']],
   ];
 

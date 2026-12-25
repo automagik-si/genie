@@ -29,6 +29,11 @@ Wish: `wish/tui-native-selection`.
   `docs-audit`, `evidence-gate`, `pm-ledger-verify`, `skill-audit-sweep`, `skill-intake` and `workfly`.
 - See UPGRADING.md, "Eight skills and six workflows removed".
 
+### `genie shortcuts` removed, and `genie setup` asks nothing
+
+- `genie shortcuts` and the `genie setup` flags `--shortcuts`, `--session` and `--terminal` are gone. Key bindings you
+  installed keep working; UPGRADING.md says how to remove them.
+
 ### mikro removed
 
 - `genie mikro` (`call`, `init`, `fixtures`, `bench`, `coach`), the `mikro/` engine copy, its agents and its CI are

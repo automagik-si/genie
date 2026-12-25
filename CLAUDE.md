@@ -18,7 +18,7 @@ bun test src/lib/v5/task-state.test.ts  # Single file
 ```
 src/genie.ts            CLI entry point (commander)
 src/genie-commands/     install, update, upgrade, uninstall, doctor, setup
-src/term-commands/      board, context, init, shortcuts, task, wish, ...
+src/term-commands/      board, context, init, task, wish, ...
 src/lib/                skills and workflows installers, config, paths
 src/lib/v5/             state engine on bun:sqlite; TAXONOMY.md is its contract
 crates/                 genie-rs, the Rust task tools
@@ -32,7 +32,7 @@ Stable is declared for Linux and macOS, and CI checks both. Windows is not a tar
 
 ## CLI Commands
 
-Sixteen top-level commands (run `genie <command> --help` for detail):
+Fifteen top-level commands (run `genie <command> --help` for detail):
 
 | Command | Purpose |
 |---------|---------|
@@ -44,8 +44,7 @@ Sixteen top-level commands (run `genie <command> --help` for detail):
 | `config` | Read the resolved global config; `budgets.maxEscalationsPerGroup` is the repair budget the `fix` skill reads |
 | `desktop` | Open the Automagik desktop app with Genie preloaded |
 | `context` | Resolve a wish or group branch and its base SHA |
-| `setup` | Configure Genie |
-| `shortcuts` | Manage tmux keyboard shortcuts |
+| `setup` | Save the global config; asks nothing |
 | `task` | Task state (SQLite, no daemon) |
 | `uninstall` | Remove the CLI and the skills it recorded |
 | `update` | Update to the latest release of this major version |
