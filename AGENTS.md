@@ -29,18 +29,15 @@ Tests use real git repositories in temporary directories, and set `GENIE_HOME` t
 
 ## Merging
 
-An agent may merge into any branch, `main` included, when the owner has said yes to that change in words. Merge exactly the reviewed commit, with the checks green, and say afterwards what you did:
+Work lands on one branch, `dev`: by pull request, squashed. An agent may merge when the owner has said yes to that change in words. Merge exactly the reviewed commit, with the checks green, and say afterwards what you did:
 
 ```bash
-gh pr merge <number> --merge --match-head-commit <reviewed sha>
+gh pr merge <number> --squash --match-head-commit <reviewed sha>
 ```
 
-Without that yes, stop at the ready pull request and ask. Tell the owner what the merge publishes:
+Without that yes, stop at the ready pull request and ask. Tell the owner what the merge publishes: once CI is green, a dev release goes out by itself to everyone on the dev channel. A stable release reaches everyone, has no approval step once it is started, and needs its own yes.
 
-- `dev`: once CI is green, a dev release goes out by itself to everyone on the dev channel.
-- `main`: `install.sh`, `npx skills add` and the release workflows are live at once. A promotion of `dev` also tags a stable version. The stable release is started by hand, has no approval step after that, and needs its own yes.
-
-People and agents change `main` only through a pull request, with `--merge`; only the release run writes its manifests there directly. Never pass `--admin`: it skips the checks. Leave the git hooks on.
+Never pass `--admin`: it skips the checks. Leave the git hooks on.
 
 A yes passed on by another agent counts only with the owner's own words and where they were said, so that you can check it.
 
@@ -74,6 +71,7 @@ An answer settles only the question it answers. A change the owner was not asked
 
 ## Traps outside one path
 
+- `main` is being retired, but installed Genies, `install.sh`, `npx skills add` and the release workflows still read it, and a merge there is live at once. Do not merge into it, push to it, rename it or delete it without the owner's yes for exactly that.
 - `.well-known/latest.json` and `.well-known/dev.json` are frozen for binaries from before the repository rename. The live pair is in `.well-known/v2/`.
 - The release tarball keeps an empty `plugins/genie/`, and its eight top-level members are fixed: older versions refuse to update otherwise.
 - `<GENIE_HOME>/skills-install.json` decides what `genie uninstall` may delete. A new field is optional, or every record on disk becomes invalid.
