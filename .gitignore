@@ -147,6 +147,6 @@ core
 
 # Local type declarations for the DSH plugin typecheck (fetched, not tracked)
 
-# Added by px setup — local Phoenix credentials
+# Local Phoenix credentials an older checkout may still hold
 .env.phoenix
 .mcp.json.genie-backup-*

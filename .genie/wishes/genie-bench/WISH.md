@@ -2,7 +2,7 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | IN_PROGRESS |
+| **Status** | SUPERSEDED |
 | **Slug** | `genie-bench` |
 | **Date** | 2026-10-09 |
 | **Author** | Felipe Rosa |
@@ -10,6 +10,8 @@
 | **Branch** | `wish/genie-bench` (one branch per group: `wish/genie-bench-g<n>`) |
 | **Repos touched** | automagik-dev/genie |
 | **Design** | [DESIGN.md](../../brainstorms/genie-bench/DESIGN.md) |
+
+> Superseded 2026-12-23: the engine under `scripts/bench/` left Genie in the slim v6 update, and nothing in Genie replaces it. The code stays in Git history up to v6.261223.3.
 
 ## Summary
 
