@@ -1,71 +1,34 @@
 # Genie CLI
 
-Claude Code overlay: read and follow the canonical shared repository contract in `AGENTS.md` first. This file adds Claude-specific command and operational detail; shared rules belong in `AGENTS.md`.
+Claude Code overlay: read and follow the canonical shared repository contract in `AGENTS.md` first. This file adds only what a Claude session needs every time. Details load from `.claude/rules/` when you open the code they are about.
 
 ## Commands
 
 ```bash
-bun run check        # Full gate: typecheck + lint + dead-code + test + test:residue (git status, ignored included, lists no path component named `undefined`) + cargo test --locked (fails, never skips, without cargo)
-bun run build        # Bundle to dist/genie.js (bun target, minified, single file)
-bun run typecheck    # tsc --noEmit
-bun run lint         # biome check .
-bun run dead-code    # bunx knip (has pre-existing false positives for biome/commitlint/husky)
-bun test             # All tests
+bun run check        # Full gate: typecheck, lint, dead-code, skill and wish lint, complexity, tests, residue, cargo
+bun run check:fast   # The same without the tests
+bun run build        # Bundle to dist/genie.js
 bun test src/lib/v5/task-state.test.ts  # Single file
 ```
 
-## Docs
+`bun run dead-code` prints known false positives for biome, commitlint and husky.
 
-`docs/` is a symlink to `.docs-vendor/genie/` where `.docs-vendor` is a git submodule of `automagik-si/docs`, the source of the old Mintlify site. The public site, docs.automagik.si, is built from `automagik-si/kbase` and redirects the old paths, so a change here does not reach it. Engineers see and edit `docs/` as if it were a regular subfolder of the genie repo — the submodule machinery is mostly invisible.
-
-- **Operator-facing pages** (e.g., `docs/installation.mdx`, `docs/security/key-rotation.mdx`, `docs/incident-response/canisterworm.mdx`) were the public pages of the old site; the lint and runbook CI still reads them.
-- **Engineering-internal pages** live under `docs/_internal/` (architecture deep-dives, observability internals, agent-frontmatter contracts, CLI reference dumps, spawn-flow runbooks, detector specs). These were excluded from the old site's build via `**/_internal/` in `automagik-si/docs/.mintignore` — visible inside the genie repo, hidden from public docs.
-
-**Workflow when editing docs:**
-
-```bash
-# Make changes (the symlink follows into .docs-vendor/genie/)
-$EDITOR docs/installation.mdx
-
-# Commit + push the docs change to automagik-si/docs
-cd .docs-vendor
-git checkout -b feat/<topic>
-git add genie/installation.mdx
-git commit -m "docs(genie): ..."
-git push -u origin feat/<topic>
-gh pr create --base main
-
-# After the docs PR merges, bump the genie superproject pointer
-cd ..   # back to genie repo root
-git submodule update --remote .docs-vendor
-git add .docs-vendor
-git commit -m "chore: bump .docs-vendor to docs main"
-```
-
-CI in `automagik-si/genie` runs `actions/checkout@v4` with `submodules: recursive` for any workflow that needs docs content (`docs-lint.yml`, `runbook-test.yml`); the rest of CI ignores the submodule.
-
-**Never bump the pointer before the docs PR merges.** `git submodule update --remote .docs-vendor` moves `.docs-vendor` to the docs **default branch**, so a bump taken while the docs change is still on a feature branch either picks up an unrelated `main` or — if you stage the submodule while it sits on your own branch — records a commit that `main` does not contain, and every fresh clone then fails `git submodule update --init` with `reference is not a tree`. A genie PR that depends on unmerged docs states the exact bump commands in its body and leaves the pointer alone; `git status` showing `.docs-vendor` as modified is expected in that window and is not staged.
-
-**Stable is declared for Linux and macOS.** `.github/workflows/ci.yml` runs a `unit-darwin` leg on `macos-latest` as a required check alongside the linux one, so a change that breaks either platform does not ship. Windows is not a target; do not add a platform literal to a test without checking it against both legs.
-
-## Architecture
+## Where things are
 
 ```
-src/genie.ts                    CLI entry point (commander)
-src/lib/                        Core modules (install/update lifecycle, paths, config)
-src/lib/codex-config.ts         Backup-first removal of the obsolete Genie loopback OTel exporter
-src/lib/genie-home.ts           GENIE_HOME resolution and the per-agent home paths built on it
-src/lib/v5/                     v5 state engine — SQLite, zero-daemon ("lightweight body")
-  genie-db.ts                   Per-repo .genie/genie.db open/init (worktree-aware, WAL)
-  sqlite-open.ts                Shared bun:sqlite open primitive (WAL, busy_timeout, typed errors)
-  task-state.ts                 Task / dependency / ready-set state machine
-  base-state.ts                 Integration-branch resolution + recorded wish-base state (context verb)
-  TAXONOMY.md                   The docs-in-git / state-in-SQLite contract
-src/lib/skills-installer.ts     The skills.sh channel — pinned CLI, local delivered source, install record
-src/term-commands/              CLI command handlers (board, context, init, shortcuts, task, ...)
-skills/                         Skill prompt files (brainstorm, wish, review, fix, etc.)
-.genie/                         Per-repo state: git-tracked wishes/INDEX.md/brainstorms/*/DESIGN.md; brainstorm notes + genie.db gitignored
+src/genie.ts            CLI entry point (commander)
+src/genie-commands/     install, update, upgrade, uninstall, doctor, setup
+src/term-commands/      board, context, init, shortcuts, task, wish, ...
+src/lib/                skills and workflows installers, config, paths
+src/lib/v5/             state engine on bun:sqlite; TAXONOMY.md is its contract
+crates/                 genie-rs, the Rust task tools
+plugins/                DSH packages
+skills/                 the shipped skills
+.claude/workflows/      the shipped saved workflows
+.genie/                 wishes, reviewed designs, INDEX.md and roadmap.json in git; genie.db is not
 ```
+
+Stable is declared for Linux and macOS, and CI checks both. Windows is not a target.
 
 ## CLI Commands
 
@@ -73,170 +36,64 @@ Sixteen top-level commands (run `genie <command> --help` for detail):
 
 | Command | Purpose |
 |---------|---------|
-| `board` | Kanban view derived by query (no stored view state); `--board`, `--wish`, `--json` |
-| `idea <text...>` | Capture an idea into the roadmap board Idea lane (creates the board if absent) |
-| `doctor` | Diagnostic checks on the genie installation; `--fix-global-db` is the one repair verb it owns (backs up `<GENIE_HOME>/genie.db`, drops only the per-repo tables that do not belong in it, leaves everything else in the file byte-for-byte) |
-| `init` | Scaffold per-repo state and retire proven Genie-owned project MCP registrations: the marker-owned `.codex/config.toml` route, and in `.mcp.json` only a `genie` server whose command is a genie binary with args exactly `["mcp"]` (backed up first; every other server and key preserved byte-for-byte; a symlinked file is skipped) |
-| `install` | Post-install finisher — authenticated delivery, v4 cleanup (`--skip-v4-cleanup`), and non-Codex convergence |
-| `config` | Read the resolved global config: `config get <dotted.key>` prints one schema key's value (`budgets.maxEscalationsPerGroup` is the per-group repair budget the shipped `fix` skill reads); `--json` adds `{key, value, source}` |
-| `desktop` | Open the Automagik desktop app with Genie preloaded (writes `genie` to the app home's `preload`; the AppImage also gets `--preload=genie`): the build for this machine from automagik-si/automagik's releases (omni-desktop's signed builds until Automagik has one), checked against `SHA256SUMS`, cached with `omni desktop`'s in `$AUTOMAGIK_HOME/app/<tag>` (default `~/.automagik`, also where the `preload` goes) |
-| `context` | Resolve spawn context: wish/group branch + base SHA, or the integration branch (versioned JSON); `--plan` previews |
-| `setup` | Configure Genie: the wizard offers the tmux keyboard shortcuts and records that setup ran; `--quick`, `--shortcuts`, `--show`, `--reset`. `--session` and `--terminal` are still accepted, print one notice that they no longer configure anything and exit 0 |
+| `board` | Kanban view, derived by query |
+| `idea <text...>` | Capture an idea into the roadmap board |
+| `doctor` | Diagnostic checks; `--fix-global-db` and `--fix` repair only what they name |
+| `init` | Scaffold per-repo state |
+| `install` | Post-install finisher |
+| `config` | Read the resolved global config; `budgets.maxEscalationsPerGroup` is the repair budget the `fix` skill reads |
+| `desktop` | Open the Automagik desktop app with Genie preloaded |
+| `context` | Resolve a wish or group branch and its base SHA |
+| `setup` | Configure Genie |
 | `shortcuts` | Manage tmux keyboard shortcuts |
-| `task` | Task state (SQLite, zero-daemon) |
-| `uninstall` | Remove the Genie CLI and the recorded skills-channel install (plus the pre-record genie skill dirs `legacy-skills.ts` proves are genie's). It no longer removes plugin-era host assets — the marker-owned retirement module was deleted in v6, so `~/.claude/plugins/`, `~/.codex/agents/genie-*.toml` and the rest are the operator's to remove (UPGRADING.md: *Removing plugin-era leftovers by hand*) |
-| `update` | Update Genie CLI to the latest GitHub Release of this major; a manifest naming a newer major is reported and not installed, whatever flags say |
-| `upgrade` | Move this host to the next major (Genie 7), the only verb that does: stable only, from `.well-known/genie-7/latest.json` on `main`, then the same delivery path as `update`. Asks at a terminal (default no; there is no supported way back), needs a typed `-y` without one (`GENIE_UPDATE_YES` does not count), leaves `updateChannel` alone |
-| `wish` | Wish-document verbs for any repository — `wish lint [--dir <repo>]` runs the structural lint over `<repo>/.genie/wishes` (0 clean / 1 findings), writes nothing, and never trips the workspace gate; `wish report [runId] [--append] [--summary] [--variant <name>] [--record <path>]` prints a workflow run's tokens and time per stage from its saved record plus the outcome the workflow already returned (review verdict, round verdicts, repairs, gate exit, checks; a brainstorm's round and WRS) and a `partial` flag when a stage carries no tokens, `--append` adds one version-4 row to `<GENIE_HOME>/metrics/wish-runs.jsonl` (a runId already there is refused), `--summary` averages that ledger per workflow and variant with SHIP rate, mean repairs and partial count beside it (pre-outcome rows count in n only) (exit 2: unknown runId, missing field, duplicate) |
+| `task` | Task state (SQLite, no daemon) |
+| `uninstall` | Remove the CLI and the skills it recorded |
+| `update` | Update to the latest release of this major version |
+| `upgrade` | The only way to the next major version |
+| `wish` | `wish lint` and `wish report` |
 | `help` | `genie help [command]` |
 
 ### Task subcommands
 
+The three that are easy to get wrong; the rest are in `genie task --help`:
+
 ```bash
-genie task create --title 'x' [--agent <name> --why <reason>]  # Create a task; --agent/--why declare routing (pair required)
-genie task list                       # List tasks (with filters)
-genie task checkout <id> --worker w   # Atomically claim a ready task for a worker
-genie task move <id> --to <lane>      # Move a card to a lane defined by its board (--to, never --lane)
-genie task heartbeat <id>             # Record a liveness heartbeat for a claimed card (takes NO --worker)
-genie task status <id>                # Task detail, dependencies, stage log (shows the declared assignment)
-genie task set-wish <id> --wish w     # Attach/re-point wish identity on an existing card (--clear removes)
-genie task assign <id> --agent <name> --why <reason>  # Declare/reassign which roster agent works a card (--clear removes)
-genie task adopt <id> --board <ref> --lane <name>  # One-time placement of a laneless (pre-board) card onto a board lane
-genie task report <id> --worker <name> -- '<text>'  # Engineer's one handoff message per claim (outcome; what/where; validation)
-genie task comment <id> --worker <name> -- '<text>' # Orchestrator gate pointer (review verdict, done, blocked); bounded to 4000 bytes, no control chars
-genie task delete <id>                # Hard-delete a card (refused while other cards depend on it)
-genie task done <id>                  # Orchestrator only: mark reviewed work done + recompute ready set
-genie task export                     # Emit the complete DB state as JSON
-genie task export --write             # Write .genie/roadmap.json (diverged-sync resolution: keep local board)
-genie task import [--replace]         # Restore genie.db from .genie/roadmap.json (resolution: take snapshot)
-genie task sync                       # Three-way reconcile genie.db <-> roadmap.json (run by git hooks on pull/commit); when both sides moved but only card timelines differ, events are unioned by identity and republished (`merged`) — the card conversation is global state
-genie task forge-sync                 # genie-rs forge-sync: record opened/merged/closed PRs/MRs via gh/glab, one pass (tail passed through untouched)
-genie task v7-status <id>             # genie-rs status: one v7 task, its lane and events (GENIE_RS_BIN → <GENIE_HOME>/plugins/genie-rs/bin → target/release)
-genie task v7-list                    # genie-rs list: this repository's v7 tasks with their lanes
-genie task start <gh-N|gl-N>          # genie-rs start: a task worktree at <repo>.worktrees/<id>-<slug> from the freshly fetched base, branch <type>/<id>-<slug>, plain `git push` locked out; `--title` mints a gn-<seq> id, `--lead` required; prints {task, branch, worktree, lead, base_sha}; 2 for an opened or merged task, 1 for a failed fetch
-genie task push                       # genie-rs push: from a task worktree, HEAD to its recorded branch only (2 for any other branch, dev, main, master or the base)
+genie task move <id> --to <lane>      # --to, never --lane
+genie task heartbeat <id>             # takes no worker
+genie task done <id>                  # orchestrator only, after review
 ```
 
-`--agent` names a roster agent (`claude|codex|pi|hermes|prime`) and requires `--why`;
-`--why` alone is rejected too. Assignment is declaration-only (no checkout gate)
-and serializes on the lane path only — non-lane/laneless readers do not see it,
-by design.
+## Environment
 
-## State File Locations (SQLite + git-tracked docs)
+- `GENIE_HOME` moves all global state away from `~/.genie`. Tests set it to a temporary directory.
+- `GENIE_AGENT_NAME`, then `GENIE_AGENT_ID`, name the worker for task claims; without them it is `cli`.
+- `GENIE_WORKTREES_DIR` overrides `<GENIE_HOME>/worktrees`.
 
-| State | Location | Scope | Format |
-|-------|----------|-------|--------|
-| Task / board / wish state | `<repo>/.genie/genie.db` | Per-repo, shared across worktrees | SQLite (bun:sqlite) |
-| Wishes / reviewed designs / INDEX | `<repo>/.genie/{wishes,brainstorms/*/DESIGN.md,INDEX.md}` | Per-repo, git-tracked (other brainstorm notes are gitignored, machine-local) | Markdown |
-| Board snapshot (CANONICAL roadmap) | `<repo>/.genie/roadmap.json` | Per-repo, git-tracked | JSON — genie.db materializes from it via three-way `task sync` (git hooks: post-merge/post-rewrite/pre-commit; baseline in gitignored `.genie/roadmap-sync`; excludes machine-local `hire_roster`) |
+## Tests and style
 
-Worktrees share the main repo's `.genie/genie.db` via `git rev-parse --git-common-dir`. There is exactly ONE database — the per-repo one — and it uses WAL; the machine-scope `~/.genie/genie.db` left with the Omni runner and v6 writes nothing to that path (see the one-`genie.db` gotcha). Documents live in git; operational state lives in SQLite.
+- `bun:test`, colocated `*.test.ts`, temporary directories removed in `afterEach`, real git repositories instead of mocks.
+- No `console.log` in source. Conventional commits.
+- A function above complexity 25 needs a review, not a helper made to lower the score. Raising a ceiling needs a written reason in `scripts/complexity-budget.ts`.
+- Read the code before accepting a bot's review comment: many flag moved code, a path a later fallback handles, or a case that cannot happen.
 
-## Environment Variables
+## Docs
 
-| Var | Effect |
-|-----|--------|
-| `GENIE_HOME` | Relocates ALL global state from `~/.genie` (`config.json`, `skills-install.json`, `state-backups/`, `templates/`, `worktrees/`) |
-| `GENIE_AGENT_NAME` | Worker identity for task claims and stage-log entries (`resolveWorkerIdentity`; the default for `task checkout --worker`) |
-| `GENIE_AGENT_ID` | Fallback worker identity when `GENIE_AGENT_NAME` is unset; both floor at `cli` |
-| `GENIE_WORKTREES_DIR` | Override the worktrees base the doctor launch-residue check and review snapshots use (default `<GENIE_HOME>/worktrees`) |
-
-## Build
-
-Single-file bundle: `bun build src/genie.ts --outdir dist --target bun --minify-syntax --minify-whitespace --external bun` inlines all six runtime deps (`commander`, `@inquirer/prompts`, `zod`, `@sigstore/bundle`, `@sigstore/protobuf-specs`, `@sigstore/verify`) into `dist/genie.js` (~2MB). Only the `bun` builtin is external. The shebang `#!/usr/bin/env bun` makes it executable; `chmod +x` is applied after build.
-
-## Testing
-
-- Framework: `bun:test` (import from `'bun:test'`)
-- Pattern: colocated `*.test.ts` next to source
-- Fixtures: tmpdir with cleanup in afterEach
-- Git tests: real git repos in `/tmp`, not mocks
-- Concurrency tests: `Promise.allSettled()` pattern
-- Isolation: set `process.env.GENIE_HOME` to tmpdir to isolate global state (both `genie.db` files resolve under it)
-- SQLite tests: `sqlite-open.ts` uses WAL + `busy_timeout`, so concurrent-writer tests surface clean claim-conflicts, not `SQLITE_BUSY` flake
-
-## Code Style
-
-- Biome: single quotes, 2-space indent, 120 line width, trailing commas
-- Conventional commits (commitlint)
-- No `console.log` in source (biome rule, relaxed in tests)
-
-## Cognitive-complexity budget
-
-Biome's `noExcessiveCognitiveComplexity` is set to `maxAllowedComplexity: 25` (warn-level) for `src/**` and `packages/**`. Treat 25 as a ceiling for **linear** workflows, not a target.
-
-- Prefer linear code when a function reads as one workflow (CLI command body, orchestration step, request handler). Helpers extracted purely to reduce a score under 25 usually add indirection without clarity.
-- Split when there is a real boundary: a distinct policy decision, an IO concern, a state-machine transition, a presentation/data divide, or reused logic with at least two callers.
-- Only suppress with `biome-ignore lint/complexity/noExcessiveCognitiveComplexity:` when extraction would obscure a linear flow or break a tested invariant. The comment must explain the reason — never just "complexity".
-- Score >25 is review-triggering architecture debt, not a hard error. The budget command names every current hotspot; record intentional follow-up work in a dedicated refactor wish rather than opportunistic edits.
-- Drift is enforced by `bun run lint:complexity-budget` in `check`, `check:fast`, pre-push, and CI. Raising any budget ceiling requires updating `scripts/complexity-budget.ts` with a written justification.
+`docs/` points into the `.docs-vendor` submodule (`automagik-si/docs`), the source of the old docs site; CI still lints it. The public site, docs.automagik.si, is built from `automagik-si/kbase`. Change the submodule in its own pull request first and move the pointer here only after that merges, or every fresh clone fails. `git status` showing `.docs-vendor` as modified in between is expected; do not stage it. Pages under `docs/_internal/` are for us, not for the public site.
 
 ## Gotchas
 
-Two delivery paths (issue #2967): this floor is injected into every session and every subagent; the subsystem deep-dives live in path-scoped `.claude/rules/*.md` that Claude Code loads only when it reads a file matching the rule's `paths:` glob — a grep-only or plan-without-read session loads none of them, which is exactly why the rules below stay below.
-
-Placement criterion (enforced by `src/__tests__/claude-rules-drift.test.ts`): a gotcha moves into `.claude/rules/<topic>.md` only when (a) its subject is derivable from a path glob covering the code it constrains, and (b) an owner decision has scoped it out of the floor — #2967 moved the skills-installer and release families. A gotcha with no derivable glob, a must-never-forget incident rule that must survive a grep-only session, and anything not yet scoped stays in this floor. Non-Claude runtimes get the load-bearing invariants in AGENTS.md (`## Skills channel and release gotchas`) and read the rules files as plain files.
-
-Rules index — every `.claude/rules/*.md` file and its `paths:` globs, one bullet each:
+A session that only searches loads no rule file, so the rules it must never miss stay here. The rest is in the files below, each loaded when you read a file that matches its paths; open the one that names the path you are about to change. A rule moves from this page into one of them only when a path covers it and the owner agrees.
 
 - `.claude/rules/skills-installer.md` (paths: `src/lib/skills-installer*.ts`, `src/lib/skills-agents*.ts`, `src/lib/legacy-skills*.ts`, `scripts/legacy-skills-catalog*.ts`) — the one skills channel: pinned CLI over the local delivered tree, pre-spawn retirement, legacy leftovers proven by description, collision snapshots, detected agents, the one install record.
 - `.claude/rules/workflows-channel.md` (paths: `src/lib/workflows-installer*.ts`, `.claude/workflows/**`, `scripts/workflow-front-door-parity*.ts`, `skills/**`) — the `.claude/workflows` delivery: one optional field on the same record, backup-first replacement, invocation by explicit script path.
 - `.claude/rules/dsh-skills-source.md` (paths: `plugins/dsh-genie-board/**`) — `~/.agents/skills` is the DSH body's skill source; never add a `ctx.skills` provider for genie's library.
 - `.claude/rules/release-pipeline.md` (paths: `src/genie-commands/update*.ts`, `src/lib/delivery-evidence-verify*.ts`, `.github/workflows/version.yml`, `.github/workflows/release.yml`, `.github/workflows/release-publish.yml`, `.github/workflows/sign-attest.yml`, `scripts/reconcile-channel-manifests.sh`) — offline-first release verification, the orphaned dev tag, the gate-free release chain (no approval, admit, guard, security gate or smokes since 2026-11-05), argv-only post-delivery convergence, the frozen pre-rename manifest pair beside `.well-known/v2/`.
+- `.claude/rules/cli-commands.md` (paths: `src/term-commands/**`, `src/genie-commands/**`, `src/genie.ts`, `src/lib/codex-*.ts`) — what each command promises, all task subcommands, and what is retired.
+- `.claude/rules/state-engine.md` (paths: `src/lib/v5/**`, `src/lib/genie-config*.ts`, `src/types/genie-config.ts`, `src/lib/genie-home*.ts`, `src/genie-commands/doctor*.ts`, `src/term-commands/v5-*.ts`) — state files, the one database, card identity, budgets and the doctor's output.
 
-- **The product MCP server, the UI bridge, and BOTH their retirement stubs are gone** — v5 kept `genie mcp` and `genie ui-bridge` as stubs that wrote a stable diagnostic to stderr and exited 1; v6 removed the verbs themselves, so neither parses any more and Commander answers `unknown command`. A retired verb that still parses is a promise, and a major is the one release allowed to break it. What stays is the HOST-STATE observation, which was never about the verb: `genie init` still retires proven Genie-owned historical routes (in `.mcp.json` only the dead `genie mcp` entry — a genie binary with args exactly `["mcp"]` — backing the file up first and preserving every other server byte-for-byte; plus the marker-owned `.codex/config.toml` route), and `genie doctor` still warns while such an entry is present — `src/lib/codex-project-mcp.ts` is live code, not a fossil. No plugin ships an MCP declaration or launcher, and the bridge's private transport (`mcp-server.ts`), tool registry (`mcp-tools.ts`), and change watcher (`bridge-watcher.ts`) were deleted earlier.
-- **Genie has one lifecycle authority — its own board — and Orca mode is retired** — `orchestration.mode` left the config schema, which is a non-strict `z.object`, so an old config holding `{"orchestration":{"mode":"orca"}}` (or any garbage value) still parses whole, keeps every other key, and drops the stale one on the next config write; `src/lib/genie-config.test.ts` and the stale-mode blocks in the `v5-task`, `v5-board` and `context` tests pin that `task create`, `task sync`, `board` and `context` work under it. Nothing gates a lifecycle verb on configuration any more: no preAction refusal in `src/genie.ts`, no `task sync` / `context --plan` carve-outs, no guard in `openDb` or the roadmap writers. `genie setup --orchestration-mode` and `genie orca` were one-release retirement stubs and are gone: both get Commander's unknown option / unknown command error and exit 1 (`src/genie-commands/retired-commands.test.ts`); do not grow either back.
-- **The Orca integration is retired, but the payload keeps an EMPTY `plugins/genie/`** — the plugin, the adapter, the card mirror and their publishing are deleted, and the source tree carries no `plugins/genie`. `scripts/build-binary.sh` still recreates `${STAGE}/plugins/genie` empty beside the `.agents`/`.claude-plugin` compat members: every earlier binary's update path requires that physical directory (`scanPhysicalTree`) and the top-level member set is frozen at the 8 `INSTALL_PAYLOAD_MEMBERS`, so dropping it breaks `genie update` on every older host.
-- **One `genie.db`, and a machine-scope path that must stay empty** — v6 writes exactly one database, the per-repo `.genie/genie.db` (`genie-db.ts`, task/board/wish). The machine-scope `~/.genie/genie.db` held the Omni approval queue and inbox and left with the runner; `global-db.ts` is deleted and `resolveGlobalDbPath` moved to `src/lib/genie-home.ts` beside every other `GENIE_HOME` path. The per-repo opener still REFUSES that path (`GlobalDbPathError`) because an older host still carries the file and both stamped `user_version = 1`, and `genie doctor --fix-global-db` is the one repair for a host contaminated before the refusal landed.
-- **Codex integration health is native state, not OTel** — the old Genie exporter at `127.0.0.1:14318` has no relay and is removed by `migrateDeadGenieOtel` in `src/lib/codex-config.ts`: an exact-match, backup-first migration on the `genie update` path. It was deliberately kept out of the plugin-era `legacy-integration-retirement.ts` (deleted in v6, its compat window closed) and is unaffected by that module's removal. Preserve unrelated OTel settings and `disable_paste_burst`.
-- **Genie is zero-daemon, with no optional daemon either** — the Omni runner (`genie omni serve`) was the last one and was removed in v6 along with its NATS transport, its approval queue, its config section, its `OMNI_*` env vars and its skill. Every command is fork-and-exit; no resident processes. The legacy-retirement paths that clean omni-era host assets (`config.json.bak-pre-omni` in `legacy-v4.ts`, the omni skill's descriptions in `legacy-skills-catalog.ts`) stay, because that is how an old host gets cleaned.
-- **`bun run dead-code`** (knip) has pre-existing false positives for biome/commitlint/husky devDeps — not regressions.
-- **`genie doctor` prints ONE `mode drift` line, never one per drifted entry** — `checkWorktreeModes` (`src/genie-commands/doctor-modes.ts`) returns a single aggregated result naming at most five entries in the fixed order `refused → mixed → wider → stricter` plus a `+<n> more` remainder, and the full list rides `--json` under `checks[].modeDrift.entries`. The per-entry `describeEntry` form printed ~10k lines over an uncapped worktree scan on the dogfood host, which is how a real `refused` row — a probe error or a planted symlink, the one disposition `--fix` will never touch — became indistinguishable from noise. The ordering is the point: `refused` and `mixed` are unfixable and escalate the headline to warn, `wider` is what `--fix` tightens, and `stricter` alone stays an informational pass, so naming five in that order always surfaces the rows an operator must decide about first — EXCEPT the one stricter sub-case that carries a manual remedy, a 755-indexed file that lost its `+x` bit, which is named FIRST inside the `stricter` bucket and rides `--json` with its own `suggestion` (`chmod 755 <path>`); restoring an executable bit is a WIDENING, so it is the operator's decision and `--fix` will never take it.
-- **`budgets.maxEscalationsPerGroup` is the repair budget, read from the config and never restated in prose** — the fix skill resolves it with `genie config get budgets.maxEscalationsPerGroup` rather than naming the constant, so the skill and `<GENIE_HOME>/config.json` cannot drift. Every `budgets.*` key is a conservative default with a schema `.max()` ceiling (escalations 5, Fable calls 10, councils per brainstorm 3): configuration may only TIGHTEN a gate, and a hand-edited value past the ceiling fails the whole parse, so `loadGenieConfig` returns defaults and `genie config get` reports `source: default` — never the out-of-range number. `genie doctor` echoes the resolved value as one read-only `budgets: maxEscalationsPerGroup=<n> (<default|file>)` line and never writes a config file. Beside it, `genie doctor` prints one read-only, informational, always-pass `context budget:` line showing the resolved Claude Code auto-compact window — the `CLAUDE_CODE_AUTO_COMPACT_WINDOW` env var first, then the `autoCompactWindow` key of `settings.json` in the Claude config dir, else the Claude Code default with 400k named as the recommendation — with the value and its source under `checks[].contextBudget` in `--json`.
-- **Wish state is persisted by the orchestrator, never the reviewer** — reviewer verdicts are SHIP/FIX-FIRST/BLOCKED evidence; durable WISH statuses are `DRAFT`, `FIX-FIRST`, `APPROVED`, `IN_PROGRESS`, `BLOCKED`, `SHIPPED`, and `SUPERSEDED` (a terminal record of work that shipped, or was approved, and was later removed or replaced — it names what replaced it). SessionStart, `genie`, and resume routing consume that vocabulary. A chat verdict does not advance state until the invoking orchestrator appends review evidence and updates WISH.md.
-- **`tasks.wish` is a lifecycle slug, valid from brainstorm-dir creation — the roadmap board is the one tracker** — `tasks.wish` is no longer "the WISH.md slug post-pour"; it is the single stable slug a card carries from `.genie/brainstorms/<slug>/` creation onward, threading Idea → Brainstorm → Wish → Work → Review → Done (a card can hold a slug while still in an early lane; the slug is identity, not proof a wish exists). Hand-written `.genie/INDEX.md` prose stays authored by humans, but the `jar: index-lane drift` doctor check lint-checks it against placement truth: for each INDEX entry it takes the first `brainstorms/<slug>/` or `wishes/<slug>/` link, joins the roadmap card `WHERE tasks.wish = slug`, and verifies the card's lane against the section (Raw→Idea, Simmering→Brainstorm, Ready→Brainstorm/Wish, Poured→Wish/Work/Review/Done). It is warning-level and never flips doctor `ok:false`; linkless/cardless/laneless entries report `unlinked` (never `drift`), a link whose target is missing on disk — or resolves outside `.genie/`, which is rejected without a stat so `../` traversal is never a path-existence oracle — reports `broken` (decided before the lane comparison, so it outranks `drift`; `#anchor` suffixes are stripped and a bare `wishes/<slug>/` link resolves against the directory), and the per-entry states ride `--json` under `checks[].indexLane.entries`. The check line warns when `drift > 0` **or** `broken > 0`; human output names every `broken` entry and at most five `unlinked` ones, then counts the remainder. `evaluateIndexLaneDrift` stays pure — the caller injects both `laneForSlug` and the target-existence resolver.
-## PR Review Rules
-
-When reviewing comments from automated bots (CodeRabbit, Gemini, Codex):
-
-1. **Read the actual code** before accepting any finding — bots often misread control flow
-2. **Check if behavior is pre-existing** — extracted/moved code inherits existing tradeoffs, not new bugs
-3. **Trace fallback chains** — bots flag the first code path without checking if later candidates handle the edge case
-4. **Distinguish theoretical from practical** — "could happen if X" is not a bug if X never occurs in real usage
-5. **Never blindly accept severity ratings** — a bot labeling something CRITICAL doesn't make it critical. Verify actual impact
-6. **Check idempotency** — many "collision" or "race" concerns are mitigated by idempotent operations the bot didn't trace
-
-## Engineering Discipline
-
-- Type boundaries first — input shapes, output shapes, error variants. Implementation follows naturally.
-- APIs before implementations — the surface is the contract, the code is the detail.
-- Plugin architecture is not optional; every capability is a pluggable unit with a defined interface.
-- Test alongside implementation, not after — tests are a spec, not a safety net.
-- If something is hard to test, the abstraction is wrong.
-- DX is first-class — the framework must be obvious to a new contributor in under 30 minutes.
-- Keep PRs focused on a single abstraction change; mixed concerns belong in separate branches.
-- Deprecate loudly, remove decisively — never let dead code haunt the codebase.
-- Elegance means fewer moving parts, not fewer lines.
-
-## QA Discipline
-
-- Assume code is broken until a failing test proves it can be fixed, and a passing test proves it stays fixed.
-- Edge cases are the real interface — test the boundaries of every command, flag, and plugin contract.
-- CLI correctness includes exit codes, stderr output, and error message format — not just happy-path stdout.
-- Plugin contracts are sacred — any deviation between declaration and consumption is a defect, not a difference.
-- Watch it fail for the right reason before marking it pass.
-- Build a failure inventory first: what are the ten most likely ways this could break?
-- Regression log: if something broke once, a test permanently owns that scenario.
-- Test CLI commands as a user would invoke them, not just as unit tests exercise them.
-- Report blockers immediately — a workaround is a hidden defect.
-- Follow the canonical `## Integrity rules (hidden-downgrade prevention)` in `AGENTS.md` (no swallowed errors, no silent boundary fallbacks, no verification bypasses, reachability over existence, red-first tests).
-
-## Release Discipline
-
-- Shipping cadence is a promise — missed releases erode trust faster than bugs do.
-- DX friction is a product bug, not a support ticket. Top-5 DX issues tracked at all times.
-- Scope freeze 3 days before release — no scope additions in the final window.
-- Breaking changes require a deprecation story before landing.
-- Every contributor PR makes an advocate — celebrate contributions specifically, not generically.
-- Triage incoming issues within 24 hours: label, assign, prioritize.
-- Sprint summary is one page: shipped, blocked, next.
+- **One `genie.db`, and a machine-scope path that must stay empty** — Genie writes only the per-repo `.genie/genie.db`, shared by all worktrees. Never write `~/.genie/genie.db`.
+- **Wish state is persisted by the orchestrator, never the reviewer** — a reviewer returns SHIP, FIX-FIRST or BLOCKED as evidence. The orchestrator appends it and sets the WISH status: `DRAFT`, `FIX-FIRST`, `APPROVED`, `IN_PROGRESS`, `BLOCKED`, `SHIPPED` or `SUPERSEDED`.
+- **No daemon** — every command starts, works and exits.
+- **The release tarball keeps an empty `plugins/genie/`** — older versions refuse to update without it, and its eight top-level members are fixed.
+- **`genie update` never crosses a major version** — only `genie upgrade` does.
+- **A budget is read from the config** — `genie config get budgets.maxEscalationsPerGroup`, never a number repeated in prose; configuration cannot go past the built-in ceiling.
