@@ -15,7 +15,37 @@ Wish: `wish/tui-native-selection`.
 
 ## Unreleased
 
+### `genie metrics`, Phoenix and the benchmark scripts removed
+
+- `genie metrics` and its opt-in capture, the Phoenix export, the `observability-review` workflow and the scripts under
+  `scripts/observability/` and `scripts/bench/` are gone. Card costs on the Tasks board, `genie-rs usage` and
+  `genie wish report` stay.
+- See UPGRADING.md, "`genie metrics`, Phoenix and the benchmark scripts removed".
+
+### Eight skills and six workflows removed
+
+- `wish` now also executes an approved plan (was `work`), and `fix` finds the cause of a failure first (was `report`).
+- Removed: the skills `authoring`, `docs`, `genie-hacks`, `refine`, `skill-audit` and `workfly`, and the workflows
+  `docs-audit`, `evidence-gate`, `pm-ledger-verify`, `skill-audit-sweep`, `skill-intake` and `workfly`.
+- See UPGRADING.md, "Eight skills and six workflows removed".
+
+### `genie shortcuts` removed, and `genie setup` asks nothing
+
+- `genie shortcuts` and the `genie setup` flags `--shortcuts`, `--session` and `--terminal` are gone. Key bindings you
+  installed keep working; UPGRADING.md says how to remove them.
+
+### mikro removed
+
+- `genie mikro` (`call`, `init`, `fixtures`, `bench`, `coach`), the `mikro/` engine copy, its agents and its CI are
+  gone. mikro itself is retired and its repository, automagik-si/mikro, is archived.
+- The `wish` scout and reviewer now carry the useful part in their own instructions: tests, project rules and open
+  questions per planned file; every promise turned into a check; risky files flagged; only lines they opened cited.
+- `genie wish report --summary` loses its offload cost column.
+- See UPGRADING.md, "`genie mikro` removed".
+
 ### Selectable Mikro engines and independent source package
+
+Shipped up to v6.261223.3 and superseded by "mikro removed" above.
 
 - Mikro lives in the history-preserving `mikro/` Node/npm package with its own
   lockfile, checks and CI; it remains outside the Genie binary and release payload.

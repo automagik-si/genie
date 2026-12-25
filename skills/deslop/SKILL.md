@@ -45,7 +45,7 @@ Load only the part the request needs:
 - `references/code.md` — code: the touched implementation, its callers and its tests.
 - `references/design.md` — interfaces, only for a project that has one: the rendered screen, its states, and the tokens and components behind it.
 
-Prose judged against the live product belongs to the docs skill, a prompt to refine, a skill to authoring. A blocking review gap is repair work for the fix skill, not for this one.
+A blocking review gap is repair work for the fix skill, not for this one.
 
 ## Before you stop
 

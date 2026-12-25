@@ -594,6 +594,43 @@ describe('catalog CLI over isolated Git histories', () => {
     expect(classify(home, 'old', ['kept'])?.kind).toBe('proven');
   });
 
+  test('a skill HEAD removed is retired before, in and after the squashed promotion, while main still ships it', async () => {
+    const { repo } = seedShippingOrigin();
+    // dev and main both ship `kept`; dev then drops it, rewrites `other` and adds `extra`.
+    skill(repo, 'skills/other', 'Other, first text.');
+    const promoted = commit(repo, 'both branches ship kept and other');
+    git(repo, 'update-ref', 'refs/remotes/origin/main', promoted);
+    git(repo, 'update-ref', 'refs/remotes/origin/dev', promoted);
+    git(repo, 'checkout', '-q', '-b', 'retire');
+    rmSync(join(repo, 'skills', 'kept'), { recursive: true });
+    skill(repo, 'skills/other', 'Other, second text.');
+    skill(repo, 'skills/extra', 'The extra skill.');
+    const retired = commit(repo, 'retire kept');
+
+    const names = digests(['kept', 'old']);
+    const descriptions = digests(['Other, first text.', 'The kept skill.', 'The old skill.']);
+    const expectSameCatalog = () => {
+      const catalog = outputCatalog(repo);
+      expect(catalog.names).toEqual(names);
+      expect(catalog.descriptions).toEqual(descriptions);
+    };
+    // 1. The pull request that retires it: both release branches still ship it.
+    expectSameCatalog();
+    // 2. Merged into dev, main not promoted yet.
+    git(repo, 'update-ref', 'refs/remotes/origin/dev', retired);
+    expectSameCatalog();
+    // 3. Promoted by a squash: main's own history carried it and dropped it.
+    const squash = git(repo, 'commit-tree', `${retired}^{tree}`, '-p', promoted, '-m', 'promotion').trim();
+    git(repo, 'update-ref', 'refs/remotes/origin/main', squash);
+    git(repo, 'checkout', '-q', '--detach', squash);
+    expectSameCatalog();
+    // A tree that still ships it never calls it retired, whatever dev did since.
+    git(repo, 'checkout', '-q', '--detach', promoted);
+    expect(currentSkills(repo).names.has('kept')).toBe(true);
+    expect(currentSkills(repo).descriptions.has('Other, first text.')).toBe(true);
+    expect(currentSkills(repo).names.has('extra')).toBe(true);
+  });
+
   test('a descendant of an exact release-branch name is neither current nor retirement history', async () => {
     const { repo, base } = seedShippingOrigin();
     // origin/dev itself is absent, so its descendant can exist beside it.

@@ -212,14 +212,6 @@ describe('end-to-end: skills-lint against fixture skills trees', () => {
     expect(stderr).toContain('cp-repo-template');
   });
 
-  test('allowlisted genie-hacks content passes even with repo-root recipes', () => {
-    writeSkill(
-      'genie-hacks',
-      ['# hacks', '', '```bash', 'cp templates/foo.md dest.md', 'bun run wishes:lint', '```', ''].join('\n'),
-    );
-    expect(runLint().code).toBe(0);
-  });
-
   test('a same-line-guarded invocation passes while a split-line guard fails', () => {
     writeSkill(
       'guarded',
@@ -320,21 +312,14 @@ describe('collectBannedTokenViolations — plain-substring vocabulary scan', () 
     expect(collectBannedTokenViolations(text).map((v) => v.line)).toEqual([2, 4]);
   });
 
-  // Issue #2917: the five shipped workflow front doors and the catalogue README named one
+  // Issue #2917: the shipped workflow front doors and the catalogue README named one
   // client tool as the actor — seven `Claude Code` hits and five `Workflow tool` hits — while
   // every one of them also stated the runtime-neutral script-path rule. This case owns that
   // regression, and it reads the SHIPPED files rather than a fixture, because a fixture
   // cannot fail when a front door is rewritten.
   test('the shipped workflow front doors and the catalogue README name no client tool', () => {
     const shipped = join(import.meta.dir, '..', 'skills');
-    const frontDoors = [
-      'council/SKILL.md',
-      'docs/SKILL.md',
-      'research/SKILL.md',
-      'skill-audit/SKILL.md',
-      'workfly/SKILL.md',
-      'README.md',
-    ];
+    const frontDoors = ['council/SKILL.md', 'research/SKILL.md', 'README.md'];
     for (const rel of frontDoors) {
       const hits = collectBannedTokenViolations(readFileSync(join(shipped, rel), 'utf8'));
       expect(hits.map((v) => `${rel}:${v.line}: ${v.token}`)).toEqual([]);
@@ -488,10 +473,8 @@ describe('end-to-end: retired-vocabulary and directory-shape fixtures', () => {
 });
 
 describe('isResourceAllowlisted', () => {
-  test('genie-hacks and the contributor README are allowlisted', () => {
+  test('only the contributor README is allowlisted', () => {
     const skillsDir = '/repo/skills';
-    expect(isResourceAllowlisted('/repo/skills/genie-hacks/SKILL.md', skillsDir)).toBe(true);
-    expect(isResourceAllowlisted('/repo/skills/genie-hacks/references/catalog.md', skillsDir)).toBe(true);
     expect(isResourceAllowlisted('/repo/skills/README.md', skillsDir)).toBe(true);
     expect(isResourceAllowlisted('/repo/skills/wish/SKILL.md', skillsDir)).toBe(false);
   });
@@ -1176,9 +1159,7 @@ describe('hazards and residue — one test per pattern family', () => {
     expect(HAZARD_WAIVERS).toHaveLength(0);
     expect(isHazardWaived('merge/SKILL.md', 'git add -A')).toBe(false);
     expect(isHazardWaived('merge/SKILL.md', 'git stash')).toBe(false);
-    expect(isHazardWaived('work/SKILL.md', 'git add -A')).toBe(false);
-    expect(isHazardWaived('genie-hacks/references/catalog.md', 'Hermes')).toBe(false);
-    expect(isHazardWaived('genie-hacks/SKILL.md', 'Hermes')).toBe(false);
+    expect(isHazardWaived('wish/SKILL.md', 'git add -A')).toBe(false);
   });
 });
 

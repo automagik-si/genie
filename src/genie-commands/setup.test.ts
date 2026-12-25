@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireLifecycleLease, lifecycleLockPath } from '../lib/lifecycle-lease.js';
-import { SETUP_NON_INTERACTIVE_MESSAGE, SETUP_RETIRED_SECTION_NOTICE, setupCommand } from './setup.js';
+import { setupCommand } from './setup.js';
 
 /**
  * `setup --codex` and the whole Codex activation path left with the Codex
@@ -69,12 +69,15 @@ describe('genie setup', () => {
     return { stdout: result.stdout.toString(), stderr: result.stderr.toString(), exitCode: result.exitCode ?? -1 };
   }
 
-  test('the CLI surface no longer offers --codex or --orchestration-mode', () => {
+  test('the CLI surface offers only --quick, --reset and --show', () => {
     const help = cli('setup', '--help');
     const text = `${help.stdout}${help.stderr}`;
     expect(help.exitCode).toBe(0);
-    expect(text).not.toContain('--codex');
-    expect(text).not.toContain('--orchestration-mode');
+    expect([...(text.split('Global Options:')[0] ?? '').matchAll(/^ {2}--([a-z-]+)/gm)].map((m) => m[1])).toEqual([
+      'quick',
+      'reset',
+      'show',
+    ]);
   });
 
   test('--show is read-only and prints the resolved configuration', async () => {
@@ -117,86 +120,28 @@ describe('genie setup', () => {
   });
 });
 
-/**
- * Dogfood B1, same defect family as `genie uninstall`: every prompting section
- * of the wizard used to render an @inquirer question against a closed stdin and
- * then hang forever. `--quick` and `--show` answer from defaults and must stay
- * scriptable; everything else refuses on one line with exit 2.
- */
-describe('genie setup — non-interactive contract', () => {
+/** Setup has no question left to ask, so every form of it is scriptable and none can hang on a closed stdin. */
+describe('genie setup: asks nothing and keeps your settings', () => {
   const CLI_PATH = join(import.meta.dir, '..', 'genie.ts');
-  const spawnRoots: string[] = [];
-
-  afterEach(() => {
-    for (const dir of spawnRoots.splice(0)) rmSync(dir, { recursive: true, force: true });
-  });
-
-  function runSetup(args: string[]): { code: number | null; stdout: string; stderr: string } {
-    const dir = mkdtempSync(join(tmpdir(), 'genie-setup-noninteractive-'));
-    spawnRoots.push(dir);
-    const res = Bun.spawnSync([process.execPath, CLI_PATH, '--no-interactive', 'setup', ...args], {
-      cwd: dir,
-      stdin: 'ignore',
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 15_000,
-      env: { ...process.env, HOME: dir, GENIE_HOME: join(dir, '.genie'), NO_COLOR: '1' },
-    });
-    return { code: res.exitCode, stdout: res.stdout.toString(), stderr: res.stderr.toString() };
-  }
-
-  for (const section of [[], ['--shortcuts']]) {
-    test(`\`setup ${section.join(' ') || '(wizard)'}\` exits 2 instead of hanging on a prompt`, () => {
-      const res = runSetup(section);
-      expect(res.code).toBe(2);
-      expect(res.stderr).toContain(SETUP_NON_INTERACTIVE_MESSAGE);
-      // No question was drawn, so no half-rendered prompt is left on the terminal.
-      expect(res.stdout).not.toContain('(y/N)');
-    });
-  }
-
-  test('--quick stays the scripted route: it answers from defaults and exits 0', () => {
-    const res = runSetup(['--quick']);
-    expect(res.code).toBe(0);
-    expect(res.stderr).not.toContain(SETUP_NON_INTERACTIVE_MESSAGE);
-  });
-
-  test('--show is read-only and never gated', () => {
-    expect(runSetup(['--show']).code).toBe(0);
-  });
-});
-
-/**
- * The wizard used to ask for session, terminal, debug and prompt settings that
- * no code reads. Only the shortcuts step is left. The schema keys stay, so an
- * old config.json keeps its values.
- */
-describe('genie setup — settings nothing reads are no longer asked for', () => {
-  const CLI_PATH = join(import.meta.dir, '..', 'genie.ts');
-  const OLD_CONFIG = `${JSON.stringify({
+  const OLD_CONFIG = {
     session: { name: 'kept-session', defaultWindow: 'kept-window', autoCreate: false },
     terminal: { execTimeout: 1234, readLines: 56, worktreeBase: 'kept-base' },
-    logging: { tmuxDebug: true, verbose: true },
     promptMode: 'system',
-  })}\n`;
-  const DEAD_PROMPTS = /Session|Terminal|Exec timeout|Read lines|Worktree|Debug|verbose|Prompt [Mm]ode/;
+  };
   let home: string;
 
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'genie-setup-sections-'));
+    mkdirSync(join(home, '.genie'), { recursive: true });
+    writeFileSync(configPath(), JSON.stringify({ ...OLD_CONFIG, shortcuts: { tmuxInstalled: true } }));
   });
 
   afterEach(() => rmSync(home, { recursive: true, force: true }));
 
   const configPath = (): string => join(home, '.genie', 'config.json');
 
-  function writeOldConfig(): void {
-    mkdirSync(join(home, '.genie'), { recursive: true });
-    writeFileSync(configPath(), OLD_CONFIG);
-  }
-
-  function spawn(args: string[]): { code: number | null; stdout: string; stderr: string } {
-    const res = Bun.spawnSync([process.execPath, ...args], {
+  function genie(...args: string[]): { code: number | null; stdout: string; stderr: string } {
+    const res = Bun.spawnSync([process.execPath, CLI_PATH, ...args], {
       cwd: home,
       stdin: 'ignore',
       stdout: 'pipe',
@@ -207,68 +152,54 @@ describe('genie setup — settings nothing reads are no longer asked for', () =>
     return { code: res.exitCode, stdout: res.stdout.toString(), stderr: res.stderr.toString() };
   }
 
-  const genie = (...args: string[]) => spawn([CLI_PATH, ...args]);
-
-  for (const flags of [['--session'], ['--terminal'], ['--session', '--terminal'], ['--terminal', '--quick']]) {
-    test(`\`setup ${flags.join(' ')}\` prints one notice, exits 0 and writes nothing`, () => {
-      writeOldConfig();
-      const res = genie('--no-interactive', 'setup', ...flags);
-      expect(res).toEqual({ code: 0, stdout: '', stderr: `${SETUP_RETIRED_SECTION_NOTICE}\n` });
-      expect(SETUP_RETIRED_SECTION_NOTICE).not.toContain('\n');
-      expect(readFileSync(configPath(), 'utf8')).toBe(OLD_CONFIG);
+  for (const args of [['setup'], ['setup', '--quick'], ['--no-interactive', 'setup']]) {
+    test(`\`genie ${args.join(' ')}\` saves the config with a closed stdin and draws no question`, () => {
+      const res = genie(...args);
+      expect(res.code).toBe(0);
+      expect(res.stderr).toBe('');
+      expect(res.stdout).not.toMatch(/\?|hortcut/);
+      expect(res.stdout).toContain('Configuration saved!');
+      expect(res.stdout).toContain('genie doctor');
+      const saved = JSON.parse(readFileSync(configPath(), 'utf8'));
+      expect(saved).toMatchObject(OLD_CONFIG);
+      expect(saved.setupComplete).toBe(true);
+      expect(saved.shortcuts).toBeUndefined();
     });
   }
 
-  test('a retired flag does not swallow `--shortcuts`', () => {
-    const res = genie('--no-interactive', 'setup', '--terminal', '--shortcuts');
-    expect(res.code).toBe(2);
-    expect(res.stderr).toBe(`${SETUP_RETIRED_SECTION_NOTICE}\n${SETUP_NON_INTERACTIVE_MESSAGE}\n`);
-  });
+  for (const flag of ['--shortcuts', '--session', '--terminal']) {
+    test(`\`setup ${flag}\` is refused and changes nothing`, () => {
+      const before = readFileSync(configPath(), 'utf8');
+      const res = genie('setup', flag);
+      expect(res.code).toBe(1);
+      expect(res.stderr).toContain(`unknown option '${flag}'`);
+      expect(readFileSync(configPath(), 'utf8')).toBe(before);
+    });
+  }
 
-  test('--quick asks and reports nothing about unread settings, and keeps their values', () => {
-    writeOldConfig();
-    const res = genie('--no-interactive', 'setup', '--quick');
-    expect(res.code).toBe(0);
-    expect(res.stdout).not.toMatch(DEAD_PROMPTS);
-    expect(res.stdout).toContain('Keyboard Shortcuts');
-    const saved = JSON.parse(readFileSync(configPath(), 'utf8'));
-    expect(saved).toMatchObject(JSON.parse(OLD_CONFIG));
-    expect(saved.setupComplete).toBe(true);
-    expect(genie('config', 'get', 'session.name').stdout).toContain('kept-session');
-  });
+  for (const [what, content] of [
+    ['is not JSON', '{ "skills": '],
+    ['holds a refused value', '{ "budgets": { "maxEscalationsPerGroup": 99 } }'],
+  ]) {
+    test(`a config that ${what} is left alone; only --reset replaces it`, () => {
+      for (const args of [['setup'], ['setup', '--quick']]) {
+        writeFileSync(configPath(), content);
+        const res = genie(...args);
+        expect(res.code).toBe(1);
+        expect(res.stdout).not.toContain('Configuration saved!');
+        expect(res.stderr).toContain('genie setup --reset');
+        expect(readFileSync(configPath(), 'utf8')).toBe(content);
+      }
+      expect(genie('setup', '--reset').code).toBe(0);
+      expect(JSON.parse(readFileSync(configPath(), 'utf8')).session.name).toBe('genie');
+    });
+  }
 
-  test('the interactive wizard asks nothing once the shortcuts are installed', () => {
-    writeFileSync(join(home, '.tmux.conf'), '# generated by genie-cli\n');
-    const runner = join(home, 'wizard.ts');
-    writeFileSync(
-      runner,
-      [
-        `import { setupCommand } from ${JSON.stringify(join(import.meta.dir, 'setup.ts'))};`,
-        'await setupCommand({}, { canPrompt: () => true });',
-      ].join('\n'),
-    );
-    const res = spawn([runner]);
-    expect(res.stdout).not.toMatch(DEAD_PROMPTS);
-    expect(res.stdout).toContain('Configuration saved!');
-    expect(res.code).toBe(0);
-  });
-
-  test('Next Steps names no session, because nothing in genie creates one', () => {
-    const res = genie('setup', '--quick');
-    const next = res.stdout.slice(res.stdout.indexOf('Next Steps:'));
-    expect(next).toContain('genie doctor');
-    expect(next).not.toMatch(/tmux attach|Start a session/);
-  });
-
-  test('--reset still restores the defaults', () => {
-    writeOldConfig();
+  test('--show changes nothing and --reset restores the defaults', () => {
+    const before = readFileSync(configPath(), 'utf8');
+    expect(genie('setup', '--show').code).toBe(0);
+    expect(readFileSync(configPath(), 'utf8')).toBe(before);
     expect(genie('setup', '--reset').code).toBe(0);
     expect(JSON.parse(readFileSync(configPath(), 'utf8')).session.name).toBe('genie');
-  });
-
-  test('--help marks the two flags as configuring nothing', () => {
-    const res = genie('setup', '--help');
-    expect(res.code).toBe(0);
-    expect(res.stdout).not.toMatch(/session settings|terminal defaults/);
   });
 });

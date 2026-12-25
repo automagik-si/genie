@@ -61,7 +61,7 @@ interface ToolContext {
 
 const DESCRIPTION = `Run a saved workflow from this repository's \`.claude/workflows\` catalog, by name, on DSH.
 
-The workflow executes on the first-party workflow engine with the catalog script as its body — the script never passes through your context, so a 100 KB workflow costs the same as a small one. Use it when the user asks to run a saved workflow (council, docs-audit, wish, workfly, research-sweep, skill-intake, skill-audit-sweep, observability-review, pm-ledger-verify), or names one of those directly.
+The workflow executes on the first-party workflow engine with the catalog script as its body — the script never passes through your context, so a 100 KB workflow costs the same as a small one. Use it when the user asks to run a saved workflow (council, wish, brainstorm, research-sweep, test-simplify), or names one of those directly.
 
 Everything the workflow needs arrives through \`args\`, so read the workflow's own \`whenToUse\` and args contract before calling (the catalog panel shows it, or read the file). The full return value is written to a journal file and the response carries a bounded projection plus that path.`;
 
@@ -206,7 +206,7 @@ export function workflowRunTool(ctx: ToolContext, config: LoaderConfig) {
  * has two ways to run a workflow and no rule for choosing — a live council run
  * raised exactly that.
  */
-export const USAGE_GUIDANCE = `Use the {tool} tool to run a SAVED workflow from a repository's \`.claude/workflows/\` catalog by name — council, docs-audit, wish, workfly, research-sweep, skill-intake, skill-audit-sweep, observability-review, pm-ledger-verify. It keeps the script out of your context, so a large workflow costs no more than a small one, and it refuses unsupported workflow hooks or unknown \`agent()\` options (while stripping deferred \`effort\` directives from \`agent()\` calls and reporting the stripped count in the result and journal). Write an ad-hoc orchestration script with the \`workflow\` tool only when no saved workflow fits the task. A name carried by both the project and the personal root runs the project copy only when the two files are byte-identical; divergent copies are refused by name.`;
+export const USAGE_GUIDANCE = `Use the {tool} tool to run a SAVED workflow from a repository's \`.claude/workflows/\` catalog by name — council, wish, brainstorm, research-sweep, test-simplify. It keeps the script out of your context, so a large workflow costs no more than a small one, and it refuses unsupported workflow hooks or unknown \`agent()\` options (while stripping deferred \`effort\` directives from \`agent()\` calls and reporting the stripped count in the result and journal). Write an ad-hoc orchestration script with the \`workflow\` tool only when no saved workflow fits the task. A name carried by both the project and the personal root runs the project copy only when the two files are byte-identical; divergent copies are refused by name.`;
 
 export function apply(ctx: ToolContext, rawConfig?: unknown): () => void {
   const config = resolveLoaderConfig(rawConfig);

@@ -1,4 +1,4 @@
 interface:
   display_name: "Fix"
-  short_description: "Repair review gaps with bounded retries"
+  short_description: "Find a failure's cause and repair review gaps"
   default_prompt: "Resolve these blocking review gaps, preserve the per-group repair budget and scope, and obtain independent re-review."

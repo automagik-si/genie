@@ -1,7 +1,7 @@
 # Genie lifecycle
 
 ```text
-brainstorm → design review → wish → plan review → work → implementation review → PR → authorized merge + QA
+brainstorm → design review → wish → plan review → wish (execute) → implementation review → PR → authorized merge + QA
 ```
 
 Use this lifecycle for explicit Genie work, related ongoing plans, or work needing durable decisions and coordination. Ordinary unrelated requests bypass it without adding artifacts or gates. Bug reports, operational commands, and Genie questions still route normally. Repository safety/review requirements apply throughout; security-sensitive work retains review unless the user explicitly chooses otherwise.
@@ -31,4 +31,4 @@ Plan SHIP sets APPROVED; plan FIX-FIRST/BLOCKED sets the matching status. Execut
 
 Use native completion notifications/structured waits. Inspect standalone state with `genie board` or `genie task status`; `genie context --wish <slug> --plan` previews without mutation. Claims do not replace dependency ordering or independent review.
 
-For task choice use the `genie` router and the installed skill descriptions. `wish` delivers one admitted task to a merge-ready PR and never merges; `work` executes an approved wish in dependency order. Neither bypasses existing authorization or required evidence.
+For task choice use the `genie` router and the installed skill descriptions. `wish` delivers one admitted task to a merge-ready PR and never merges; it also executes an approved plan in dependency order. Neither bypasses existing authorization or required evidence.

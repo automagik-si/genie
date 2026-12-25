@@ -1395,7 +1395,7 @@ fn meter_query_uses_repo_alias_isolates_branch_usage_and_keeps_db_readonly() {
     assert_pid_dead("meter.pid");
 }
 
-/// `usage` (meter wish Group 2): the one `usagemeter query --by task` call `genie metrics export` makes
+/// `usage` (meter wish Group 2): the one `usagemeter query --by task` call `genie-rs usage` makes
 /// per repository, with `--repo-alias` from `KNOWN_PREVIOUS_REPO_SLUGS` and the asked window, and every
 /// meter that cannot answer as `meter_state: "missing"` with its reason and `rows: null`, exit 0.
 #[test]

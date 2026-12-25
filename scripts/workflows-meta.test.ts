@@ -115,9 +115,6 @@ describe('.claude/workflows catalog contract', () => {
     const src =
       "export const meta = {\n  name: 'probe',\n  description: 'x',\n}\nconst PATH_TOKEN = /[A-Za-z0-9_.~/-]*\\/[a-z]+/g\nreturn PATH_TOKEN\n";
     expect(checkWorkflowSource('probe', src)).toEqual([]);
-    const docsAudit = readFileSync(join(CATALOG, 'docs-audit.js'), 'utf8');
-    expect(docsAudit).toContain('~/');
-    expect(checkWorkflowSource('docs-audit', docsAudit)).toEqual([]);
   });
 
   test('rejects a body that does not parse', () => {

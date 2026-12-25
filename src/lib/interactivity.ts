@@ -48,7 +48,6 @@ const WORKSPACE_EXEMPT = new Set([
   'upgrade',
   'install', // post-install finisher — invoked by install.sh from arbitrary cwd, before any workspace exists
   'uninstall',
-  'shortcuts',
   'help',
   // `task` / `board` are the sqlite-backed state verbs. They self-resolve
   // their shared `.genie/genie.db` from the git common-dir (see
@@ -70,14 +69,6 @@ const WORKSPACE_EXEMPT = new Set([
   // sqlite-backed self-resolving DB as `task`/`board`; it must work in a fresh
   // repo with no workspace.json (QA: `genie idea` on a fresh repo).
   'idea',
-  // `metrics` is the opt-in capture switch: it reads and writes only
-  // `<GENIE_HOME>/metrics/`, never `.genie/workspace.json`.
-  'metrics',
-  // `mikro` is the microagent runtime, whose whole point is that any repository
-  // on a host with genie installed can run it. It reads a git checkout and
-  // `<GENIE_HOME>/templates`, never `.genie/workspace.json`; gating it would
-  // make the offload fail in exactly the repositories this command exists for.
-  'mikro',
   // `wish` fronts the wish-document linter, and its whole point is that it
   // reports on ANOTHER repository's `.genie/wishes` — the repositories a genie
   // workspace was never created in. Gating it would prompt for `genie init`
@@ -108,7 +99,7 @@ function getRootCommandName(cmd: Command): string {
 
 /**
  * Check whether the given command requires a workspace.
- * Returns false for init, setup, doctor, update, uninstall, shortcuts.
+ * Returns false for init, setup, doctor, update, uninstall.
  */
 export function commandRequiresWorkspace(cmd: Command): boolean {
   return !WORKSPACE_EXEMPT.has(getRootCommandName(cmd));

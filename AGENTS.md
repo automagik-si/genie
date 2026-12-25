@@ -47,7 +47,7 @@ The two-mode contract plus git-state freeze is the current answer, not a permane
 (iii) first orphaned-lane or wrong-order merge incident → land the full integration-worktree protocol from PR #2594;
 (iv) 3+ file-scope collision incidents → the disjoint-scope mode dies.
 
-Open investigations feeding these conditions: [#2706](https://github.com/automagik-si/genie/issues/2706) pilots native `isolation: "worktree"` on one real `/work` group and closes (i)'s remaining gap; [#2705](https://github.com/automagik-si/genie/issues/2705) asks whether the freeze can be enforced mechanically at dispatch — a recorded infeasibility there is itself evidence toward (i).
+Open investigations feeding these conditions: [#2706](https://github.com/automagik-si/genie/issues/2706) pilots native `isolation: "worktree"` on one real execution group and closes (i)'s remaining gap; [#2705](https://github.com/automagik-si/genie/issues/2705) asks whether the freeze can be enforced mechanically at dispatch — a recorded infeasibility there is itself evidence toward (i).
 
 ## Integrity rules (hidden-downgrade prevention)
 

@@ -44,7 +44,7 @@ describe('the shared front-door rule rejects every way of breaking it', () => {
   });
 
   test('prose that merely discusses saved names is not a bare-name instruction', () => {
-    // `skills/workfly/SKILL.md` legitimately tells authors that a saved name has
+    // A skill may legitimately tell authors that a saved name has
     // to be free in both namespaces. The rule bans the INSTRUCTION, not the noun.
     const discussion = `${CANONICAL} A saved name has to be free in both namespaces a runtime resolves from one list.`;
     expect(() => expectExplicitScriptPathRule(discussion, 'council')).not.toThrow();

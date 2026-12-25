@@ -14,7 +14,7 @@
     "build": "bun run build.mjs",
     "prepare": "node build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "GENIE_METRICS=off bun test src/"
+    "test": "bun test src/"
   },
   "devDependencies": {
     "esbuild": "0.28.1"

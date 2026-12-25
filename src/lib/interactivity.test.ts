@@ -25,8 +25,6 @@ describe('the v4 workspace gate exempts every verb that must run outside a genie
     // in every repository it is meant for. Removing 'wish' from WORKSPACE_EXEMPT
     // fails here.
     ['wish', 'lint'],
-    // The microagent runtime runs in any repository, for the same reason.
-    ['mikro', 'call'],
     // Lifecycle verbs that run before any workspace can exist.
     ['init', undefined],
     ['setup', undefined],
@@ -35,7 +33,6 @@ describe('the v4 workspace gate exempts every verb that must run outside a genie
     ['upgrade', undefined],
     ['install', undefined],
     ['uninstall', undefined],
-    ['shortcuts', undefined],
     ['help', undefined],
     // The v5 SQLite-backed verbs self-resolve from the git common dir.
     ['task', 'create'],

@@ -141,12 +141,12 @@ core
 .dash/
 .empryo
 .mcp.json
-# mikro microagents and config are genie assets (tracked); only run ledgers are machine-local
-.mikro/runs/
+# left on disk by genie's removed microagent runtime: its run ledgers hold prompts, never commit them
+.mikro/
 .warp/
 
 # Local type declarations for the DSH plugin typecheck (fetched, not tracked)
 
-# Added by px setup — local Phoenix credentials
+# Local Phoenix credentials an older checkout may still hold
 .env.phoenix
 .mcp.json.genie-backup-*

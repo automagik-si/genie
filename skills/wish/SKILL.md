@@ -1,13 +1,13 @@
 ---
 name: wish
-description: "Deliver one decided task end to end — admit it, work it in one worktree, gate, independent review, bounded repair, a merge-ready PR — or plan a multi-group wish when it is bigger than one task."
+description: "Deliver one decided task end to end — admit it, work it in one worktree, gate, independent review, bounded repair, a merge-ready PR — or plan a multi-group wish when it is bigger than one task and execute it once approved."
 category: lifecycle
 mutates: repo
 ---
 
 # Wish
 
-`/wish` is one task delivered, as soon as possible. Give it a decided, bounded objective and it comes back with a merge-ready PR against the base branch, or with a refusal that names the route the request needs instead. Everything else in the lifecycle — brainstorm, plan review, `work` over many groups, `fix`, `verify` — is auxiliary to that.
+`/wish` is one task delivered, as soon as possible. Give it a decided, bounded objective and it comes back with a merge-ready PR against the base branch, or with a refusal that names the route the request needs instead. Everything else in the lifecycle — brainstorm, plan review, executing a plan over many groups, `fix`, `verify` — is auxiliary to that.
 
 Prefer the saved workflow: `.claude/workflows/wish.js` in the genie repository's workflow catalog (see `.claude/workflows/README.md` there) is authoritative for saved execution. On a runtime that runs saved workflows, run the script at `<repository root>/.claude/workflows/wish.js` when that file exists, otherwise `~/.claude/workflows/wish.js` (delivered by `genie install` / `genie update`); give the runtime that explicit script path, never a bare name — both scopes now carry these names and the order a name resolves in is undocumented — and relay the returned result unchanged. If the runtime cannot run saved workflows or neither script exists, use the native fallback below; it needs neither script nor its runner.
 
@@ -17,11 +17,11 @@ Pass `{objective, issue?, context?, slug?, base?, repairBudget?, model?, gateMod
 
 ## Admission
 
-The scout is read-only and estimates the work: files, insertions, independent units. The script (the parent coordinator in native mode) applies the size band from the wish-duration study — maximum 25 files and 2,000 insertions, the hard maxima; 3 units, advisory; ideal 10, 800, 2 — and a blind judge that never sees the repository decides the route: `proceed`, `report` (the cause is unknown), `brainstorm` (a product decision is open, or a linked design fails its preflight), or `plan` (too big, or the change touches a trust-boundary path: workflows, hooks, settings, release scripts, permission surfaces). Any route but `proceed` returns `refused` with nothing created. One more admission stop follows the route: when no check command froze and the validation command was refused, the run ends `blocked` at admission, before a worktree, a branch or an executor exists, because in that contract every hook mode ends at the same empty command. The reason names the refusal and the escape, a caller `validation`.
+The scout is read-only and estimates the work: files, insertions, independent units. The script (the parent coordinator in native mode) applies the size band from the wish-duration study — maximum 25 files and 2,000 insertions, the hard maxima; 3 units, advisory; ideal 10, 800, 2 — and a blind judge that never sees the repository decides the route: `proceed`, `report` (the cause is unknown: `fix` finds it before anything is built), `brainstorm` (a product decision is open, or a linked design fails its preflight), or `plan` (too big, or the change touches a trust-boundary path: workflows, hooks, settings, release scripts, permission surfaces). Any route but `proceed` returns `refused` with nothing created. One more admission stop follows the route: when no check command froze and the validation command was refused, the run ends `blocked` at admission, before a worktree, a branch or an executor exists, because in that contract every hook mode ends at the same empty command. The reason names the refusal and the escape, a caller `validation`.
 
 ## Relay
 
-A run returns `{ok, state, route?, contract, estimate, diff, head, branch, worktree, pr?, checks, review, gate, gateCommand, repairs, injectionAttempts, notConvened, scoutMikro, report}`; `gateCommand` is the last gate's `{command, mode}` chosen from the contract (`check`, `no-hook-system` or `no-check-command`), `null` when no gate answered. Relay the saved workflow's `report` unchanged; in native mode the parent renders these same fields and state meanings from observed evidence. Run `genie wish report <runId> --append` and relay its output only when execution supplies a real report-compatible workflow run record and its `runId`. Native execution without that record explicitly reports accounting unavailable: observed evidence only, no fabricated run ID, token/time metrics or ledger append. `state` is one of:
+A run returns `{ok, state, route?, contract, estimate, diff, head, branch, worktree, pr?, checks, review, gate, gateCommand, repairs, injectionAttempts, notConvened, report}`; `gateCommand` is the last gate's `{command, mode}` chosen from the contract (`check`, `no-hook-system` or `no-check-command`), `null` when no gate answered. Relay the saved workflow's `report` unchanged; in native mode the parent renders these same fields and state meanings from observed evidence. Run `genie wish report <runId> --append` and relay its output only when execution supplies a real report-compatible workflow run record and its `runId`. Native execution without that record explicitly reports accounting unavailable: observed evidence only, no fabricated run ID, token/time metrics or ledger append. `state` is one of:
 
 - `merge-ready` — checks pass, the remote head equals the local head, the PR's base and head equal the frozen contract, its file set is a nonempty subset of the declared files, and the verdict is `SHIP`.
 - `pr-open` — the PR exists but the checks had not concluded; re-read them with `gh pr checks <n>` before acting.
@@ -33,15 +33,15 @@ A run returns `{ok, state, route?, contract, estimate, diff, head, branch, workt
 
 ## Contracts it inherits
 
-These clauses are the lifecycle's, restated nowhere else; the parity test pins them to the skills they come from, as it does the two rules the plan entry borrows from `work` and quotes there.
+These clauses are the lifecycle's, restated nowhere else; the parity test pins them to the skills they come from, as it does the two rules the plan entry borrows from `references/execute-plan.md` and quotes there.
 
 - From `review`: "The reviewer is different from the author and remains read-only."
 - From `fix`: the repair budget is "default 2 when the key is unset".
-- From `work`: "a worker notification is not delivery evidence by itself."
+- From `references/execute-plan.md`: "a worker notification is not delivery evidence by itself."
 
 ## Plan a multi-group wish
 
-The direct entry for work that is bigger than one task. Do not run admission; write the plan. An existing wish is resumed by editing it in place — the scaffold below refuses a destination that exists, and task rows and Run/Task/Dispatch identifiers already in use are reconciled before anything new is created. Use `brainstorm` when unresolved decisions prevent testable criteria. Write `.genie/wishes/<slug>/WISH.md` from the bundled template. Documents hold the plan and dependency DAG; the selected runtime holds execution state, and `work` executes the approved plan.
+The direct entry for work that is bigger than one task. Do not run admission; write the plan. An existing wish is resumed by editing it in place — the scaffold below refuses a destination that exists, and task rows and Run/Task/Dispatch identifiers already in use are reconciled before anything new is created. Use `brainstorm` when unresolved decisions prevent testable criteria. Write `.genie/wishes/<slug>/WISH.md` from the bundled template. Documents hold the plan and dependency DAG; the selected runtime holds execution state, and `references/execute-plan.md` executes the approved plan.
 
 Before creating or changing a wish that links a brainstorm, run the design preflight in `references/design-preflight.md` and take its outcome as final. Missing evidence, a non-SHIP verdict, or a content-digest mismatch cannot be waived. Never repair the failure with a locally recomputed digest.
 
@@ -76,9 +76,13 @@ genie wish lint
 ```
 
 It reports structure only — template sections, the Status and Date metadata, the Execution Strategy routing columns, brainstorm links that resolve — writes nothing, and exits 0 clean or 1 with findings; `--dir <repo>` names another checkout. In the Genie repository the same linter is also a required stage of the repository gate, reached through its alias `grep -q '"wishes:lint"' package.json 2>/dev/null && bun run wishes:lint`. A linter the project does not provide is reported as a finding, and a linter that runs and fails blocks handoff.
-2. Obtain independent `review` of the completed plan. The caller appends its evidence under `## Review Results` and persists APPROVED, FIX-FIRST, or BLOCKED. `work` requires APPROVED on disk.
+2. Obtain independent `review` of the completed plan. The caller appends its evidence under `## Review Results` and persists APPROVED, FIX-FIRST, or BLOCKED. Execution requires APPROVED on disk.
 3. Create missing task rows per group (`genie task create --title "<group title>" --wish <slug> --group <group-name>`) and inspect for duplicates before retrying; an unavailable CLI is reported, never bypassed.
 4. After APPROVED, run `genie context --wish <slug>` to record the wave base SHA.
+
+## Execute an approved wish
+
+When the wish is `APPROVED`, or `IN_PROGRESS` and being resumed, load `references/execute-plan.md` relative to this loaded `SKILL.md` and follow it: dependency waves, one scoped worker per group, a different reviewer, bounded repairs, and the card conversation.
 
 ## Without a workflow surface
 

@@ -403,6 +403,14 @@ function lanelessNotice(board: BoardRow): string {
 }
 
 /**
+ * The hint a lane shows. Boards store their lanes when they are created, so one
+ * made before the `work` skill was folded into `wish` still holds `/work`.
+ */
+function laneAction(stored: string | undefined): string | undefined {
+  return stored === '/work' ? '/wish' : stored;
+}
+
+/**
  * Emit the scoped board aggregate (schemaVersion 1). Returns false — emitting
  * nothing — when the transactional snapshot finds the board laneless, so the
  * caller can fall through to the frozen laneless payload.
@@ -426,7 +434,7 @@ function renderLaneAggregate(
   const laneGroups: AggregateLaneGroup[] = lanes.map((l) => ({
     name: l.name,
     label: l.label ?? null,
-    action: l.action ?? null,
+    action: laneAction(l.action) ?? null,
     cards: byLane.get(l.name) ?? [],
   }));
   const { json, eventLimit } = serializeBoardAggregate(scopeLabel, laneGroups, snapshot.board, advice);
@@ -613,7 +621,8 @@ function renderLaneBoard(db: Database, lanes: Lane[], filter: TaskFilter, scopeL
   for (const lane of lanes) {
     const cards = byLane.get(lane.name) ?? [];
     // Display-only action hint on the lane header — nothing executes it.
-    const hint = lane.action ? ` → ${lane.action}` : '';
+    const action = laneAction(lane.action);
+    const hint = action ? ` → ${action}` : '';
     const header = `── ${lane.label ?? lane.name}${hint} (${cards.length} card${cards.length === 1 ? '' : 's'}) ──`;
     out(`\n${color('cyan', header)}`);
     if (cards.length === 0) {

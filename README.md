@@ -5,8 +5,8 @@
 <p align="center">A wish becomes a branch, a test run, and a report you approve. Apache-2.0 open source, part of <a href="https://automagik.si">Automagik</a>.</p>
 
 <p align="center">
-  <a href="https://docs.automagik.dev/genie/quickstart"><img src=".github/assets/wish-run.gif" width="640" alt="Time-lapse of a real /wish run in Claude Code, from the task to an open pull request"></a><br>
-  <sub>A time-lapsed replay of a real <code>/wish</code> run, host details hidden and agent launch line removed. Its figures are one labelled sample, from its own <code>genie wish report</code>. <a href="https://docs.automagik.dev/genie/quickstart">Full video</a></sub>
+  <a href="https://docs.automagik.si/genie/quickstart"><img src=".github/assets/wish-run.gif" width="640" alt="Time-lapse of a real /wish run in Claude Code, from the task to an open pull request"></a><br>
+  <sub>A time-lapsed replay of a real <code>/wish</code> run, host details hidden and agent launch line removed. Its figures are one labelled sample, from its own <code>genie wish report</code>. <a href="https://docs.automagik.si/genie/quickstart">Step by step</a></sub>
 </p>
 
 Give `/wish` one decided task. It checks that the task fits, builds it in its own worktree, runs your repository's own check, has an agent that did not write the code review the exact commit, and opens a pull request. Merging stays with you.
@@ -15,7 +15,7 @@ Give `/wish` one decided task. It checks that the task fits, builds it in its ow
 curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
 ```
 
-Claude Code runs it as `/wish`, Codex as `$wish`, and other agents by name. [Docs](https://docs.automagik.dev/genie) · [Skills](https://docs.automagik.dev/genie/skills) · [Discord](https://discord.gg/xcW8c7fF3R)
+Claude Code runs it as `/wish`, Codex as `$wish`, and other agents by name. [Docs](https://docs.automagik.si/genie) · [Skills](https://docs.automagik.si/genie/skills) · [Discord](https://discord.gg/xcW8c7fF3R)
 
 One `/wish` from a real run, shortened:
 
@@ -39,12 +39,12 @@ Genie:  Review: SHIP. Checks: pass. The PR is open and its remote head matches t
 
 Designs and plans stay in your repository as markdown, with the reviews that approved them, so the next agent you use reads the same context. Each step is a skill. One decided task goes straight to **wish**. Anything bigger takes the whole loop, where every gate is run by an agent that did not do the work:
 
-**brainstorm** → design review → **wish** → plan review → **work** → implementation review → PR
+**brainstorm** → design review → **wish** → plan review → **wish** again → implementation review → PR
 
 - **brainstorm** settles an idea into a `DESIGN.md`. A design review approves it before any plan is written.
 - **wish** delivers one task end to end and returns a pull request ready for you to merge. Work bigger than one task becomes a `WISH.md` with execution groups, and a plan review approves it before anything is built.
-- **work** runs the approved groups in dependency order, each with its own scoped worker, and ends at an implementation review.
-- **review** runs those reviews. After **work**, it checks the result against the plan's criteria and returns SHIP, FIX-FIRST or BLOCKED. **fix** repairs the blocking gaps with bounded retries and a fresh reviewer.
+  Once approved, **wish** runs the groups in dependency order, each with its own scoped worker, and ends at an implementation review.
+- **review** runs those reviews. After the build, it checks the result against the plan's criteria and returns SHIP, FIX-FIRST or BLOCKED. **fix** finds the cause of a failure and repairs blocking gaps with bounded retries and a fresh reviewer.
 - **council** sits beside the loop. It pressure-tests a decision through independent lenses and changes nothing.
 
 Designs, plans and verdicts land in git under `.genie/brainstorms/<slug>/` and `.genie/wishes/<slug>/`. Task state lives in one SQLite file per repository, `.genie/genie.db`, and `genie board` shows it as a kanban. Genie is built with Genie: this repository's own designs and plans are in [`.genie/brainstorms`](.genie/brainstorms) and [`.genie/wishes`](.genie/wishes).
@@ -52,54 +52,39 @@ Designs, plans and verdicts land in git under `.genie/brainstorms/<slug>/` and `
 ## Skills
 
 <p align="center"><img src=".github/assets/skill-brainstorm.svg" width="400" alt="brainstorm"> <img src=".github/assets/skill-wish.svg" width="400" alt="wish"></p>
-<p align="center"><img src=".github/assets/skill-work.svg" width="400" alt="work"> <img src=".github/assets/skill-review.svg" width="400" alt="review"></p>
-<p align="center"><img src=".github/assets/skill-council.svg" width="400" alt="council"> <img src=".github/assets/skill-fix.svg" width="400" alt="fix"></p>
+<p align="center"><img src=".github/assets/skill-review.svg" width="400" alt="review"> <img src=".github/assets/skill-council.svg" width="400" alt="council"></p>
+<p align="center"><img src=".github/assets/skill-fix.svg" width="400" alt="fix"></p>
 
-Genie ships 18 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.dev/genie/skills) show a card for each one.
+Genie ships 10 skills. The [skill catalog](skills/README.md) groups them by category, and the [Skills docs](https://docs.automagik.si/genie/skills) say which one to use for which job.
 
 <details>
-<summary>All 18 skills</summary>
+<summary>All 10 skills</summary>
 
-- `authoring`: Write a Genie skill that passes the shipped contract
 - `brainstorm`: Settle an idea into a reviewed design
 - `council`: Pressure-test decisions through independent lenses
 - `deslop`: Clean up scoped prose, code or interface without losing meaning
-- `docs`: Audit docs and DX against the live product; write on request
-- `fix`: Repair review gaps with bounded retries
+- `fix`: Find a failure's cause and repair review gaps
 - `genie`: Route or resume work only where Genie adds value
-- `genie-hacks`: Find grounded Genie workflow patterns and recipes
 - `merge`: Resolve a merge or rebase by intent, then re-run the gate
-- `refine`: Improve prompts for OpenAI or Claude
-- `report`: Diagnose a failure to root cause; file issues on request
 - `research`: Investigate against primary sources and cite every claim
 - `review`: Assess plans, code, PRs, and repository quality
-- `skill-audit`: Audit the skill catalogue for overlap, staleness, drift
 - `verify`: Prove completion with fresh gate, diff, and check output
-- `wish`: Deliver one task end to end, or plan a multi-group wish
-- `work`: Execute approved wishes with evidence
-- `workfly`: Build a saved workflow from a procedure
+- `wish`: Deliver one task end to end, or plan and run a big one
 
 </details>
 
 ## Workflows
 
-A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie ships 12. The [Workflows docs](https://docs.automagik.dev/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `docs`, `research`, `skill-audit`, `workfly`) run the same stages by hand.
+A saved workflow is a Claude Code script for a procedure worth running the same way twice. `genie install` and `genie update` deliver the catalog to `~/.claude/workflows`. Genie ships 5. The [Workflows docs](https://docs.automagik.si/genie/workflows) describe each one. In Codex and other agents without saved workflows, the skills that start them (`wish`, `brainstorm`, `council`, `research`) run the same stages by hand.
 
 <details>
-<summary>All 12 saved workflows</summary>
+<summary>All 5 saved workflows</summary>
 
 - `brainstorm`: runs one round of a brainstorm whose state lives in `DRAFT.md`, so you answer between rounds, and ends in a reviewed `DESIGN.md`
 - `council`: architecture, delivery, product, security and dissent lenses, then a synthesis; assess only
-- `docs-audit`: audits every documentation surface against the live product and ranks the drift; assess only
-- `evidence-gate`: verifies a frozen contract of files, commands and claims against the artifact it covers; its only write is the report
-- `observability-review`: reviews traced Claude Code sessions in Phoenix and proposes rule changes, each tied to cited evidence; proposal only
-- `pm-ledger-verify`: adversarial lenses over uncommitted wish ledger edits
 - `research-sweep`: investigates a frozen question against a frozen source list and keeps every claim cited; read only
-- `skill-audit-sweep`: sweeps the shipped skills into a keep, improve, update, merge or retire table; assess only
-- `skill-intake`: assesses candidate skills from outside the catalog and assigns each exactly one disposition; mutates nothing
 - `test-simplify`: audits every test file in scope and proposes batches of tests to delete or consolidate; deletes nothing
 - `wish`: the engine behind the `wish` skill: admission, one executor in a worktree, a gate, an independent review, bounded repair and a PR; merging stays with you
-- `workfly`: discovers a procedure and builds its saved workflow, checked by a static test and refuters
 
 </details>
 
@@ -122,7 +107,7 @@ Superpowers, Spec Kit and GSD work the same ground. Each of their rows comes fro
 | [Superpowers](https://github.com/obra/superpowers) | "a complete software development methodology for your coding agents, built on top of a set of composable skills" | brainstorming, writing plans, then executing them with subagents or inline, with code review and test-driven development | installed per harness, "separately for each one" |
 | [Spec Kit](https://github.com/github/spec-kit) | "an open source toolkit that gives AI coding agents structured processes, reusable templates, and documented outcomes" | a constitution once per project, then specify, plan, tasks, implement and converge for each feature | `uv tool install specify-cli` |
 | [GSD](https://github.com/open-gsd/gsd-core) | "a context-engineering and spec-driven development framework" that runs heavy work "in fresh-context subagents" | discuss, plan, execute, verify and ship, one phase at a time | `npx @opengsd/gsd-core@latest` |
-| Genie | skills and saved workflows that keep plans in git, plus a CLI that keeps task state in one SQLite file | brainstorm, wish, work and review, with council beside it and a separate reviewer at each gate | one signed binary that installs the skills into every agent it detects |
+| Genie | skills and saved workflows that keep plans in git, plus a CLI that keeps task state in one SQLite file | brainstorm, wish and review, with council beside it and a separate reviewer at each gate | one signed binary that installs the skills into every agent it detects |
 
 ## Install
 
@@ -144,15 +129,15 @@ curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh 
 
 Each detected agent gets the skills in its own skills home: `~/.claude/skills` for Claude Code, and the shared `~/.agents/skills` for Codex and the other agents that read it. `genie install` and `genie update` install the skills from the tree the signed release delivered, never from a GitHub ref. The public `npx skills add automagik-si/genie` command serves the repository's default branch instead, so it can be ahead of or behind any release.
 
-Every release is cosign-signed with SLSA provenance, and `genie update` verifies it offline, with no GitHub credential. The repository-hosted `.well-known/v2/latest.json` and `dev.json` manifests are the authoritative channel pointers. GitHub's `/releases/latest` route and prerelease badge are deliberately not channel authority: a promotion advances only a monotonic manifest and never rewrites already-published assets or channel-significant draft/prerelease/latest metadata. [Security and releases](https://docs.automagik.dev/genie/security) has the details.
+Every release is cosign-signed with SLSA provenance, and `genie update` verifies it offline, with no GitHub credential. The repository-hosted `.well-known/v2/latest.json` and `dev.json` manifests are the authoritative channel pointers. GitHub's `/releases/latest` route and prerelease badge are deliberately not channel authority: a promotion advances only a monotonic manifest and never rewrites already-published assets or channel-significant draft/prerelease/latest metadata. [Security and releases](https://docs.automagik.si/genie/security) has the details.
 </details>
 
 ## Commands
 
-Genie has 18 CLI commands. Nothing runs in the background: every command does its work and exits. The [CLI reference](https://docs.automagik.dev/genie/cli-reference) has the full `--help` output.
+Genie has 15 CLI commands. Nothing runs in the background: every command does its work and exits. Run `genie --help` for the full list, or read the [CLI reference](https://docs.automagik.si/genie/cli-reference).
 
 <details>
-<summary>All 18 commands</summary>
+<summary>All 15 commands</summary>
 
 | Command | What it does |
 |---------|-------------|
@@ -165,10 +150,7 @@ Genie has 18 CLI commands. Nothing runs in the background: every command does it
 | `genie idea` | Capture an idea into the roadmap board's Idea lane |
 | `genie init` | Set up per-repository state and remove Genie's own historical MCP entries, backup first |
 | `genie install` | Finish a verified install and deliver the skills under the consent scope you chose |
-| `genie metrics` | Opt-in lifecycle capture, off until `metrics enable`: a machine-local ledger of card events with the runtime session they ran in; `metrics export` reports time per lifecycle transition and each task's tokens and USD from the usage meter (`usagemeter`, through `genie-rs usage`; `–` when the meter cannot answer, never 0) and, with `--phoenix`, sends the intervals to a Phoenix you name; `metrics prices update` still stores an optional LiteLLM price table, which nothing prices with since the meter cutover |
-| `genie mikro` | Run and grow mikro microagents in any repository; `mikro call <agent>` returns validated JSON with every citation checked |
 | `genie setup` | Configure Genie |
-| `genie shortcuts` | Manage tmux keyboard shortcuts |
 | `genie task` | Inspect and drive task state |
 | `genie uninstall` | Remove the Genie CLI, its `~/.genie` home (backups and a non-empty `worktrees/` folder kept), its client plugin registrations and the skills, workflows and Herdr mod files it recorded |
 | `genie update` | Update to the latest signed release of this major version, verified offline |
@@ -177,30 +159,13 @@ Genie has 18 CLI commands. Nothing runs in the background: every command does it
 
 </details>
 
-## Repository packages
+## Repository checks
 
-[Mikro](mikro/README.md) lives in `mikro/` with its original Git history, npm lockfile, Node build and independent CI. Its runtime and dependencies are not part of the Genie binary or release payload. Root Bun, Biome and Knip discovery exclude that package; its full npm checks run separately.
-
-The standalone runtime requires Node 22.19 or newer and pins the Pi SDK family to 1.0.2.
-`genie mikro call <agent> --engine rlm|pi` selects an engine explicitly; otherwise the
-agent's `engine` wins, then `rlm`. RLM remains the default. Pi uses an isolated native
-session with read, grep, glob, hermetic git and `emit_done`, not the RLM Python tool pack
-or an ambient Pi installation. Both paths retain the caller's schema and citation checks.
-Missing or partial provider usage is unknown: an observed subtotal is not a complete bill.
-See the [agent schema](mikro/docs/agent-yaml-schema.md) and
-[standalone upgrade boundary](UPGRADING.md#standalone-mikro-source-runtime).
-
-Repository checks use Bun 1.3.11 or newer: subtree test pruning relies on `test.pathIgnorePatterns`. CI tests both Bun 1.3.11 and 1.4.4; release and tarball builds and all other CI jobs that use Bun are pinned to 1.4.4. Genie's CLI runtime floor remains Bun >=1.3.10.
+Repository checks use Bun 1.3.11 or newer: the suite relies on `test.pathIgnorePatterns`. CI tests both Bun 1.3.11 and 1.4.4; release and tarball builds and all other CI jobs that use Bun are pinned to 1.4.4. Genie's CLI runtime floor remains Bun >=1.3.10.
 
 ```bash
 bun run check
-npm --prefix mikro run deps:ci
-npm --prefix mikro run build
-npm --prefix mikro run check
-npm --prefix mikro test
 ```
-
-`mikro update` is for a standalone Mikro Git worktree, including linked worktrees. It refuses the nested package before acquiring update ownership or changing Git state. Update the owning Genie source checkout explicitly instead; `genie update` remains the signed installed-release update path.
 
 ## Part of Automagik
 
@@ -219,4 +184,4 @@ Genie is Apache-2.0 open source and part of [Automagik](https://automagik.si) �
 
 ## Links
 
-[Automagik](https://automagik.si) · [Docs](https://docs.automagik.dev/genie): [Skills](https://docs.automagik.dev/genie/skills), [Workflows](https://docs.automagik.dev/genie/workflows), [CLI reference](https://docs.automagik.dev/genie/cli-reference), [Security and releases](https://docs.automagik.dev/genie/security) · [UPGRADING.md](UPGRADING.md) · [Releases](https://github.com/automagik-si/genie/releases) · [automagik-si](https://github.com/automagik-si), the org behind Genie · [Discord](https://discord.gg/xcW8c7fF3R) · [Apache-2.0 License](LICENSE)
+[Automagik](https://automagik.si) · [Docs](https://docs.automagik.si/genie): [Skills](https://docs.automagik.si/genie/skills), [Workflows](https://docs.automagik.si/genie/workflows), [CLI reference](https://docs.automagik.si/genie/cli-reference), [Security and releases](https://docs.automagik.si/genie/security) · [UPGRADING.md](UPGRADING.md) · [Releases](https://github.com/automagik-si/genie/releases) · [automagik-si](https://github.com/automagik-si), the org behind Genie · [Discord](https://discord.gg/xcW8c7fF3R) · [Apache-2.0 License](LICENSE)
