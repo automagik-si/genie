@@ -38,7 +38,7 @@ Without that yes, stop at the ready pull request and ask. Tell the owner what th
 - `dev`: once CI is green, a dev release goes out by itself to everyone on the dev channel.
 - `main`: `install.sh`, `npx skills add` and the release workflows are live at once. A promotion of `dev` also tags a stable version. The stable release is started by hand, has no approval step after that, and needs its own yes.
 
-`main` changes only through a pull request, and GitHub accepts only merge commits there. Leave the git hooks on.
+`main` changes only through a pull request, and GitHub accepts only merge commits there. Never pass `--admin`: it skips the checks. Leave the git hooks on.
 
 ## How we build
 

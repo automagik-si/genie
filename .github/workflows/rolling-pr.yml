@@ -109,7 +109,7 @@ jobs:
           - Merged when the owner has said yes, by a person or by an agent
           - Label `ready-to-merge` added when all checks pass
 
-          > Squash merging is fine. Afterwards merge `main` back into `dev` by PR, so the
+          > Merge it with a merge commit. Afterwards merge `main` back into `dev` by PR, so the
           > next rolling PR does not show all these commits again.
 
           > The owner's yes is required for a merge to production.
