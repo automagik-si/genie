@@ -776,8 +776,9 @@ function isSourceBranch(
   channel: DeliveryEvidenceChannel,
   upgradeBranch: string | null,
 ): branch is string {
+  if (typeof branch !== 'string') return false;
   if (branch === 'main' || branch === 'dev') return true;
-  return channel === 'stable' && branch === upgradeBranch;
+  return channel === 'stable' && upgradeBranch !== null && branch === upgradeBranch;
 }
 
 /**

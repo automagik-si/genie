@@ -756,6 +756,20 @@ describe('the major-upgrade source branch', () => {
     expect(() => verifyDownloadedDeliveryEvidence(input, pack.dependencies)).toThrow(refusal);
   });
 
+  // `null` equals the upgrade branch of every run that is not an upgrade.
+  test.each([
+    ['an ordinary update', '6.261222.1', undefined],
+    ['an upgrade to a 6.x version', '6.261222.1', true],
+    ['an upgrade to 7.x', '7.261222.1', true],
+  ])('a sourceBranch that is null is refused by both entry points in %s', (_name, version, majorUpgrade) => {
+    const sourceBranch = null as unknown as string;
+    const pack = buildTestDeliveryEvidencePack({ descriptor: { version, channel: 'stable', sourceBranch } });
+    const input = { ...pack.input, majorUpgrade };
+    const refusal = 'delivery evidence sourceBranch is invalid';
+    expect(() => verifyDeliveryEvidenceArtifact(input, pack.dependencies)).toThrow(refusal);
+    expect(() => verifyDownloadedDeliveryEvidence(input, pack.dependencies)).toThrow(refusal);
+  });
+
   test('an upgrade still refuses a release signed by the v7 branch workflow', () => {
     const signer = testDeliveryEvidenceSigner(DELIVERY_EVIDENCE_REPOSITORY, {
       subjectAlternativeName: deliveryEvidenceWorkflowIdentity(DELIVERY_EVIDENCE_REPOSITORY).replace(

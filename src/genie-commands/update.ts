@@ -2787,18 +2787,24 @@ async function fetchUpgradeManifest(
 ): Promise<UpgradeManifest> {
   const byBranch = await Promise.all(
     MANIFEST_BRANCHES.map((branch) =>
-      Promise.all(upgradeManifestUrls(branch).map((url) => fetchSource(url).catch(() => null))),
+      Promise.all(
+        upgradeManifestUrls(branch).map(async (url) => {
+          const answer = await fetchSource(url).catch(() => null);
+          const manifest = answer?.status === 200 ? parseManifest(answer.body, 'stable') : null;
+          return { status: answer?.status, manifest };
+        }),
+      ),
     ),
   );
   const answers = byBranch.flat();
-  const manifest = answers
-    .map((answer) => (answer?.status === 200 ? parseManifest(answer.body, 'stable') : null))
-    .reduce(newerManifest, null);
-  if (manifest) return { kind: 'found', manifest };
-  if (answers.some((answer) => answer?.status === 200)) return { kind: 'invalid' };
-  // A branch that never carries the file always answers 404, so one 404 says
-  // nothing about the other branch: each has to say it.
-  if (byBranch.every((sources) => sources.some((answer) => answer?.status === 404))) return { kind: 'not-released' };
+  // As in `fetchLatestManifest`: a branch has answered with a valid manifest or
+  // with a 404. While one is silent, the other may hold an old copy, and it
+  // cannot say "not released" for both either.
+  const allAnswered = byBranch.every((sources) => sources.some(({ status, manifest }) => manifest || status === 404));
+  const manifest = answers.map((answer) => answer.manifest).reduce(newerManifest, null);
+  if (manifest && allAnswered) return { kind: 'found', manifest };
+  if (answers.some((answer) => answer.status === 200 && !answer.manifest)) return { kind: 'invalid' };
+  if (allAnswered) return { kind: 'not-released' };
   return { kind: 'unreachable' };
 }
 

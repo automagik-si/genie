@@ -298,6 +298,19 @@ describe('genie upgrade', () => {
     expect(unknown.output).not.toContain('not released');
   });
 
+  // A silent branch may hold a newer version, so an old one must not pass for the newest.
+  test.each([
+    ['dev is silent and main has a manifest', {}, { raw: null, api: null }],
+    ['main is silent and dev has a manifest', { raw: null, api: null }, { raw: found(), api: found() }],
+    ['dev only answers errors', {}, { raw: { status: 500, body: '' }, api: { status: 403, body: 'rate limit' } }],
+  ])('stops when %s', (_name, main, onDev) => {
+    const result = upgrade({ options: { yes: true }, ...main, onDev });
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('Could not reach');
+    expect(delivered(result.events)).toEqual([]);
+  });
+
   test.each([
     ['no source is reachable', null, null],
     ['the sources answer errors', { status: 403, body: 'rate limit' }, { status: 500, body: '' }],
