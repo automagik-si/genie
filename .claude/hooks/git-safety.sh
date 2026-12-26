@@ -81,8 +81,9 @@ if { has "${GH}api\b" && has "$GH_API_MUTATION" && has "$GH_API_PROTECTED"; } ||
 fi
 
 # The owner's yes covers the merge, not skipping the checks, and GitHub lets an admin bypass them.
-MERGE_SEGMENT=$(segment "${GH}pr[[:space:]]+merge\b")
-if in_segment '(^|[[:space:]])--admin([^[:alnum:]-]|$)' "$MERGE_SEGMENT"; then
+# The shell drops quotes around a whole word, so each word may carry them.
+MERGE_SEGMENT=$(segment "gh${Q}[[:space:]]+([^;&|[:space:]]+[[:space:]]+)*${Q}pr${Q}[[:space:]]+${Q}merge\b")
+if in_segment "(^|[[:space:]])${Q}--admin([^[:alnum:]-]|$)" "$MERGE_SEGMENT"; then
   block "--admin merges past the required checks. Wait for them to be green, then merge without it."
 fi
 

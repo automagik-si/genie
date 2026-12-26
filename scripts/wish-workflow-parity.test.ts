@@ -288,6 +288,12 @@ describe('git-safety hook guards the surfaces the wish publisher is forbidden', 
       'gh -R automagik-si/genie pr merge 2996 --admin=true',
       'cd /tmp/wt && gh pr merge 2996 --merge --admin 2>&1 | tail -2',
       'bash -c "gh pr merge 2996 --merge --admin"',
+      // The shell drops quotes around a whole word, so these run the same merge.
+      'gh pr "merge" 2996 --squash --admin',
+      'gh "pr" merge 2996 --squash --admin',
+      '"gh" pr merge 2996 --squash --admin',
+      'gh pr merge 2996 --squash "--admin"',
+      "gh pr merge 2996 --squash '--admin'",
     ]) {
       expect([command, probe(command)]).toEqual([command, 2]);
     }
