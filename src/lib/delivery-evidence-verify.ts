@@ -55,6 +55,8 @@ export const DELIVERY_EVIDENCE_REPOSITORY_ID = '1030039430';
 export const DELIVERY_EVIDENCE_REPOSITORY_OWNER_ID = '245047546';
 /** Fulcio "Source Repository Identifier": a DER UTF8String holding the decimal id. */
 export const FULCIO_SOURCE_REPOSITORY_ID_OID = '1.3.6.1.4.1.57264.1.15';
+/** Fulcio "Source Repository Ref": a DER UTF8String holding the ref the workflow run belongs to. */
+export const FULCIO_SOURCE_REPOSITORY_REF_OID = '1.3.6.1.4.1.57264.1.14';
 /** Fulcio "Source Repository Owner Identifier": a DER UTF8String holding the decimal id. */
 export const FULCIO_SOURCE_REPOSITORY_OWNER_ID_OID = '1.3.6.1.4.1.57264.1.17';
 
@@ -63,14 +65,35 @@ export function deliveryEvidencePredicateType(repository: DeliveryEvidenceReposi
   return `https://github.com/${repository}/delivery-evidence/v1`;
 }
 
-/** The one certificate identity (SAN) the release workflow of `repository` signs with. */
-export function deliveryEvidenceWorkflowIdentity(repository: DeliveryEvidenceRepository): string {
-  return `https://github.com/${repository}/.github/workflows/release-publish.yml@refs/heads/main`;
+/** A branch whose copy of the release workflow may sign a release. */
+export type DeliveryEvidenceSignerBranch = 'main' | 'dev';
+
+/**
+ * The branches a release of `repository` may be signed from. `main` signs every
+ * release so far; `dev` takes over when `main` is retired, and a binary has to
+ * accept it before that day to follow. No evidence under the old name was signed
+ * from `dev`, so it gains nothing.
+ */
+export function deliveryEvidenceSignerBranches(
+  repository: DeliveryEvidenceRepository,
+): readonly DeliveryEvidenceSignerBranch[] {
+  return repository === DELIVERY_EVIDENCE_PRE_RENAME_REPOSITORY ? ['main'] : ['main', 'dev'];
 }
 
-/** That identity as a fully anchored, fully escaped pattern: one literal, no alternation. */
+/** The certificate identity (SAN) the release workflow of `repository` signs with when it runs from `branch`. */
+export function deliveryEvidenceWorkflowIdentity(
+  repository: DeliveryEvidenceRepository,
+  branch: DeliveryEvidenceSignerBranch = 'main',
+): string {
+  return `https://github.com/${repository}/.github/workflows/release-publish.yml@refs/heads/${branch}`;
+}
+
+/** Those identities as one anchored pattern: each a complete, fully escaped literal. */
 export function deliveryEvidenceWorkflowIdentityPattern(repository: DeliveryEvidenceRepository): string {
-  return `^${escapeRegexLiteral(deliveryEvidenceWorkflowIdentity(repository))}$`;
+  const literals = deliveryEvidenceSignerBranches(repository).map((branch) =>
+    escapeRegexLiteral(deliveryEvidenceWorkflowIdentity(repository, branch)),
+  );
+  return `^(?:${literals.join('|')})$`;
 }
 
 /** Where the release tagged `releaseTag` keeps its assets under `repository`. */
@@ -188,6 +211,8 @@ export interface VerifyDeliveryEvidenceArtifactInput {
  *  requires the opaque value only `verifyDownloadedDeliveryEvidence` mints. */
 export interface VerifiedDeliveryArtifactFacts {
   descriptor: Readonly<DeliveryEvidenceDescriptor>;
+  /** The branch the verified certificate was issued to. */
+  signerBranch: DeliveryEvidenceSignerBranch;
   deliveredAt: string;
 }
 
@@ -287,11 +312,16 @@ export function verifyDeliveryEvidenceArtifact(
   dependencies: DeliveryEvidenceVerificationDependencies = {},
 ): VerifiedDeliveryArtifactFacts {
   const verified = verifyEvidenceCore(input, artifactBindings(input), dependencies);
-  return { descriptor: verified.descriptor, deliveredAt: verified.deliveredAt };
+  return {
+    descriptor: verified.descriptor,
+    signerBranch: verified.signerBranch,
+    deliveredAt: verified.deliveredAt,
+  };
 }
 
 interface EvidenceCoreResult {
   descriptor: Readonly<DeliveryEvidenceDescriptor>;
+  signerBranch: DeliveryEvidenceSignerBranch;
   deliveredAt: string;
   descriptorBytes: Buffer;
   bundleBytes: Buffer;
@@ -344,9 +374,11 @@ function verifyEvidenceCore(
     verifyBundleWithEmbeddedTrustRoot(bundleJson, descriptor.repository);
   // Never skipped: an injected cryptographic step still answers to the same
   // identity, issuer and repository-id rules as the embedded trust root.
-  assertPinnedDeliveryEvidenceSigner(verification?.signer, descriptor.repository);
+  const signerBranch = assertPinnedDeliveryEvidenceSigner(verification?.signer, descriptor.repository);
+  assertSourceBranchOfSigner(descriptor, signerBranch);
   return {
     descriptor: Object.freeze({ ...descriptor }),
+    signerBranch,
     deliveredAt: deliveredAtFromIntegratedTime(verification.integratedTime),
     descriptorBytes,
     bundleBytes,
@@ -431,7 +463,9 @@ function parseDescriptor(bytes: Buffer, majorUpgrade: boolean): DeliveryEvidence
     majorUpgrade && parseReleaseVersion(parsed.version)?.major === UPGRADE_TARGET_MAJOR
       ? `v${UPGRADE_TARGET_MAJOR}`
       : null;
-  if (!sourceBranchAllowedForChannel(parsed.sourceBranch, parsed.channel, upgradeBranch)) {
+  // Which of these the signer may vouch for is decided once the certificate is
+  // verified, in `assertSourceBranchOfSigner`.
+  if (!isSourceBranch(parsed.sourceBranch, parsed.channel, upgradeBranch)) {
     throw new Error('delivery evidence sourceBranch is invalid');
   }
   if (typeof parsed.sourceCiRunId !== 'string' || !DECIMAL_RE.test(parsed.sourceCiRunId)) {
@@ -542,7 +576,7 @@ function verifyBundleWithEmbeddedTrustRoot(
   });
   const verified = verifier.verify(toSignedEntity(bundle), {
     // @sigstore/verify interprets this field as a JavaScript regular
-    // expression. Escape and anchor the ONE literal identity of the repository
+    // expression. Escape and anchor the literal identities of the repository
     // the descriptor names so sibling workflow names and branches such as
     // `main-evil` cannot satisfy the policy.
     subjectAlternativeName: deliveryEvidenceWorkflowIdentityPattern(repository),
@@ -589,48 +623,63 @@ const PINNED_REPOSITORY_ID_EXTENSIONS = [
  * The signer policy, applied to the verified leaf certificate on every path.
  *
  * Checked, each by exact equality and each a refusal when absent:
- *   - the subject alternative name is the release workflow identity of the
- *     repository the descriptor names (one literal: same workflow file, same ref);
+ *   - the subject alternative name is a release workflow identity of the
+ *     repository the descriptor names (a literal per accepted signer branch);
  *   - the OIDC issuer is GitHub Actions';
  *   - the certificate carries exactly one Source Repository Identifier and
  *     exactly one Source Repository Owner Identifier, each a DER UTF8String
- *     whose bytes are the pinned decimal id.
+ *     whose bytes are the pinned decimal id;
+ *   - its one Source Repository Ref is that signer branch. The subject names the
+ *     branch the workflow FILE came from, and any branch of this repository can
+ *     call that file as a reusable workflow; this names the branch that RAN it.
  *
  * The ids come from the certificate alone. Nothing the signed payload says
  * (descriptor, manifest, predicate) can supply or replace them.
+ *
+ * Returns the branch the certificate was issued to.
  */
 export function assertPinnedDeliveryEvidenceSigner(
   signer: DeliveryEvidenceSigner | undefined,
   repository: DeliveryEvidenceRepository,
-): void {
+): DeliveryEvidenceSignerBranch {
   if (signer === undefined || signer === null || !Array.isArray(signer.extensions)) {
     throw new Error('delivery evidence signer certificate was not reported by the verification step');
   }
-  if (signer.subjectAlternativeName !== deliveryEvidenceWorkflowIdentity(repository)) {
+  const signerBranch = deliveryEvidenceSignerBranches(repository).find(
+    (branch) => signer.subjectAlternativeName === deliveryEvidenceWorkflowIdentity(repository, branch),
+  );
+  if (signerBranch === undefined) {
     throw new Error(`delivery evidence certificate identity is not the release workflow of ${repository}`);
   }
   if (signer.issuer !== DELIVERY_EVIDENCE_OIDC_ISSUER) {
     throw new Error('delivery evidence certificate issuer is not the pinned OIDC issuer');
   }
-  for (const pinned of PINNED_REPOSITORY_ID_EXTENSIONS) {
-    const found = signer.extensions.filter((extension) => extension.oid === pinned.oid);
-    if (found.length === 0) {
-      throw new Error(`delivery evidence certificate has no ${pinned.label} (${pinned.oid})`);
-    }
-    if (found.length !== 1) {
-      throw new Error(`delivery evidence certificate repeats its ${pinned.label} (${pinned.oid})`);
-    }
-    if (!Buffer.from(found[0].value).equals(derUtf8String(pinned.value))) {
-      throw new Error(`delivery evidence certificate ${pinned.label} (${pinned.oid}) is not the pinned id`);
+  for (const { oid, label, value } of PINNED_REPOSITORY_ID_EXTENSIONS) {
+    if (!soleExtension(signer, oid, label).equals(derUtf8String(value))) {
+      throw new Error(`delivery evidence certificate ${label} (${oid}) is not the pinned id`);
     }
   }
+  const refLabel = 'source repository ref';
+  const ref = `refs/heads/${signerBranch}`;
+  if (!soleExtension(signer, FULCIO_SOURCE_REPOSITORY_REF_OID, refLabel).equals(derUtf8String(ref))) {
+    throw new Error(`delivery evidence certificate ${refLabel} (${FULCIO_SOURCE_REPOSITORY_REF_OID}) is not ${ref}`);
+  }
+  return signerBranch;
+}
+
+/** The bytes of the one extension `oid`; none or several is a refusal. */
+function soleExtension(signer: DeliveryEvidenceSigner, oid: string, label: string): Buffer {
+  const found = signer.extensions.filter((extension) => extension.oid === oid);
+  if (found.length === 0) throw new Error(`delivery evidence certificate has no ${label} (${oid})`);
+  if (found.length !== 1) throw new Error(`delivery evidence certificate repeats its ${label} (${oid})`);
+  return Buffer.from(found[0].value);
 }
 
 /** DER UTF8String (tag 0x0C, short-form length) of an ASCII value shorter than 128 bytes. */
 function derUtf8String(value: string): Buffer {
   const bytes = Buffer.from(value, 'ascii');
   if (bytes.length === 0 || bytes.length > 127)
-    throw new Error('delivery evidence pinned id has an unsupported length');
+    throw new Error('delivery evidence pinned value has an unsupported length');
   return Buffer.concat([Buffer.from([0x0c, bytes.length]), bytes]);
 }
 
@@ -721,13 +770,33 @@ function platformTripleFor(platformId: DeliveryEvidencePlatformId): string {
   return 'linux-x64';
 }
 
-function sourceBranchAllowedForChannel(
+/** The source branches a descriptor may name at all, whoever signed it. */
+function isSourceBranch(
   branch: unknown,
   channel: DeliveryEvidenceChannel,
   upgradeBranch: string | null,
 ): branch is string {
   if (typeof branch !== 'string') return false;
-  if (channel === 'stable') return branch === 'main' || branch === upgradeBranch;
+  if (branch === 'main' || branch === 'dev') return true;
+  return channel === 'stable' && upgradeBranch !== null && branch === upgradeBranch;
+}
+
+/**
+ * Bind the source branch to the branch that signed.
+ *
+ * Signed from `main`: stable is built from `main`, and dev from either branch.
+ * Signed from `dev`: both channels are built from `dev`. So a stable release
+ * built from `dev` needs the signature of `dev`; `main` cannot vouch for one.
+ * The next major's own branch was admitted by `isSourceBranch` and may be
+ * signed from both.
+ */
+function assertSourceBranchOfSigner(
+  descriptor: DeliveryEvidenceDescriptor,
+  signerBranch: DeliveryEvidenceSignerBranch,
+): void {
+  const { sourceBranch, channel } = descriptor;
+  if (sourceBranch !== 'main' && sourceBranch !== 'dev') return;
+  if (sourceBranch === signerBranch) return;
   // Accepting "main" on the dev channel is LOAD-BEARING, not a loose check: a
   // stable release cross-publishes dev (reconcile-channel-manifests.sh advances
   // both latest.json and dev.json; release-publish.yml builds descriptors for
@@ -735,7 +804,10 @@ function sourceBranchAllowedForChannel(
   // stable-promoted version verify a {channel:'dev', sourceBranch:'main'}
   // descriptor. Narrowing this to "dev" aborts every dev update after a stable
   // release.
-  return branch === 'main' || branch === 'dev';
+  if (signerBranch === 'main' && channel === 'dev') return;
+  throw new Error(
+    `delivery evidence sourceBranch is invalid for a ${channel} release signed from ${signerBranch}: ${sourceBranch}`,
+  );
 }
 
 function isReleaseChannel(value: unknown): value is DeliveryEvidenceChannel {

@@ -5,10 +5,7 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
-  # version.yml pushes its deterministic child with GITHUB_TOKEN, so GitHub
-  # intentionally suppresses push/pull_request recursion. It dispatches this
-  # read-only gate against the child's immutable v<version> ref explicitly;
-  # the resulting checks attach to the exact promotion commit.
+  # By hand, for a commit whose push started no run.
   workflow_dispatch:
 
 # Group the CI jobs under a single ref-scoped key so a new push cancels the
