@@ -33,7 +33,7 @@ assignees: []
 ## Current Certificate-Identity Pin
 
 ```
-certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
+certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/(main|dev)$
 certificate-identity-regexp (pre-rename releases): ^https://github\.com/automagik-dev/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
 certificate-oidc-issuer:     https://token.actions.githubusercontent.com
 provenance source-uri:       github.com/automagik-si/genie
@@ -71,7 +71,7 @@ it, preserve the evidence, and contact the security address in `SECURITY.md`.
 ```bash
 # Cosign keyless verification (sole verification path)
 cosign verify-blob \
-  --certificate-identity-regexp "^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$" \
+  --certificate-identity-regexp "^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/(main|dev)$" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   --bundle genie-5.260715.1-darwin-arm64.tar.gz.bundle \
   genie-5.260715.1-darwin-arm64.tar.gz
