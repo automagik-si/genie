@@ -26,8 +26,10 @@ import {
   type DeliveryEvidenceChannel,
   type DeliveryEvidencePlatformId,
   type DeliveryEvidenceRepository,
+  type DeliveryEvidenceSignerBranch,
   type DeliveryEvidenceVerificationDependencies,
   UPGRADE_TARGET_MAJOR,
+  type VerifiedDeliveryArtifactFacts,
   verifyDeliveryEvidenceArtifact,
   verifyDownloadedDeliveryEvidence,
 } from '../lib/delivery-evidence-verify.js';
@@ -113,7 +115,15 @@ const FETCH_LATEST_TIMEOUT_MS = 5_000;
  */
 const RELEASES_SLUG = DELIVERY_EVIDENCE_REPOSITORY;
 /**
- * Where the channel manifests live on the repository's `main`.
+ * The branches that can carry the channel manifests, first choice first. Releases
+ * are announced on `main` until it is retired and on `dev` from then on, and the
+ * branch that is not in use keeps an older copy. So both are read and the newer
+ * version wins.
+ */
+const MANIFEST_BRANCHES = ['dev', 'main'] as const;
+type ManifestBranch = (typeof MANIFEST_BRANCHES)[number];
+/**
+ * Where the channel manifests live on each of those branches.
  *
  * `.well-known/latest.json` and `.well-known/dev.json`, one level up, are what
  * every genie released before the 2026-11 repository rename reads. They are
@@ -134,12 +144,16 @@ const API_BASE_URL = 'https://api.github.com';
 const EXPECTED_COSIGN_ISSUER = 'https://token.actions.githubusercontent.com';
 /**
  * The sign-attest.yml tarball attestation of `repository`, as the advisory
- * cross-check names it. `repository` is always the one the VERIFIED descriptor
- * carries, so a release published before the 2026-11-11 rename is compared
- * against the names its own certificate holds.
+ * cross-check names it. `repository` and `branch` are always the ones VERIFIED
+ * from the delivery evidence, so a release published before the 2026-11-11
+ * rename is compared against the names its own certificate holds, and the
+ * tarball must be attested by the branch that signed its evidence.
  */
-function tarballAttestationIdentityPattern(repository: DeliveryEvidenceRepository): string {
-  return `^https://github\\.com/${repository}/\\.github/workflows/sign-attest\\.yml@refs/heads/main$`;
+function tarballAttestationIdentityPattern(
+  repository: DeliveryEvidenceRepository,
+  branch: DeliveryEvidenceSignerBranch,
+): string {
+  return `^https://github\\.com/${repository}/\\.github/workflows/sign-attest\\.yml@refs/heads/${branch}$`;
 }
 // sign-attest.yml registers the GitHub-native attestation under a CUSTOM
 // predicate type (NOT https://slsa.dev/provenance/v1 — GitHub's persistence API
@@ -410,10 +424,10 @@ export interface LatestManifest {
 /**
  * Build the URL for a channel's manifest file.
  * `stable` → `latest.json`, others → `<channel>.json`.
- * Lives at `.well-known/v2/` on the repo's `main` branch — see release-publish.yml.
+ * Lives at `.well-known/v2/` on `branch` — see release-publish.yml.
  */
-export function manifestUrlForChannel(channel: ReleaseChannel): string {
-  return `${RAW_BASE_URL}/${RELEASES_SLUG}/main/${MANIFEST_DIRECTORY}/${manifestFileName(channel)}`;
+export function manifestUrlForChannel(channel: ReleaseChannel, branch: ManifestBranch): string {
+  return `${RAW_BASE_URL}/${RELEASES_SLUG}/${branch}/${MANIFEST_DIRECTORY}/${manifestFileName(channel)}`;
 }
 
 /**
@@ -426,8 +440,8 @@ export function manifestUrlForChannel(channel: ReleaseChannel): string {
  * API itself redirects a renamed repository to, so it keeps answering across a
  * rename. The CDN copy above has no id form and stays addressed by name.
  */
-export function manifestApiUrlForChannel(channel: ReleaseChannel): string {
-  return `${API_BASE_URL}/repositories/${DELIVERY_EVIDENCE_REPOSITORY_ID}/contents/${MANIFEST_DIRECTORY}/${manifestFileName(channel)}?ref=main`;
+export function manifestApiUrlForChannel(channel: ReleaseChannel, branch: ManifestBranch): string {
+  return `${API_BASE_URL}/repositories/${DELIVERY_EVIDENCE_REPOSITORY_ID}/contents/${MANIFEST_DIRECTORY}/${manifestFileName(channel)}?ref=${branch}`;
 }
 
 function manifestFileName(channel: ReleaseChannel): string {
@@ -558,9 +572,18 @@ export function ensureCanonicalInstall(): string {
   );
 }
 
+/** The file's bytes, `''` when the branch answers that it has no such file, or null when nothing answered. */
+type ManifestFetcher = (url: string) => Promise<string | null>;
+
+/** What one source said about one branch. A body that is not a manifest is no answer. */
+interface ManifestAnswer {
+  manifest: LatestManifest | null;
+  answered: boolean;
+}
+
 interface FetchManifestOptions {
   /** Test seam: replaces the network round-trip with a synchronous stub. */
-  fetcher?: (url: string) => Promise<string | null>;
+  fetcher?: ManifestFetcher;
   timeoutMs?: number;
   /**
    * Called when the two sources did not simply agree. Without it the fix is
@@ -573,8 +596,10 @@ interface FetchManifestOptions {
 
 /**
  * Fetch + parse `.well-known/v2/<channel>.json`. Returns `null` on any failure
- * (network, parse error, schema mismatch). Caller decides whether to proceed
- * defensively or surface the error.
+ * (network, parse error, schema mismatch), and also when one of the branches did
+ * not answer: the other may hold an old copy, and an old version must not pass
+ * for the newest one. Caller decides whether to proceed defensively or surface
+ * the error.
  */
 export async function fetchLatestManifest(
   channel: ReleaseChannel,
@@ -583,12 +608,23 @@ export async function fetchLatestManifest(
   const fetcher = opts.fetcher ?? defaultManifestFetcher;
   const timeoutMs = opts.timeoutMs ?? FETCH_LATEST_TIMEOUT_MS;
   // Both sources publish the same file; the CDN copy can be minutes stale, so a
-  // stale-but-valid answer must not win over a fresher one. One seam serves both
-  // URLs, so a test that stubs `fetcher` never reaches the network for either.
-  const [cdn, api] = await Promise.all([
-    fetchManifestFrom(manifestUrlForChannel(channel), channel, fetcher, timeoutMs),
-    fetchManifestFrom(manifestApiUrlForChannel(channel), channel, fetcher, timeoutMs),
-  ]);
+  // stale-but-valid answer must not win over a fresher one. One seam serves every
+  // URL, so a test that stubs `fetcher` never reaches the network for any.
+  const ask = (urlFor: typeof manifestUrlForChannel): Promise<ManifestAnswer[]> =>
+    Promise.all(
+      MANIFEST_BRANCHES.map((branch) => fetchManifestFrom(urlFor(channel, branch), channel, fetcher, timeoutMs)),
+    );
+  const [cdnAnswers, apiAnswers] = await Promise.all([ask(manifestUrlForChannel), ask(manifestApiUrlForChannel)]);
+  const newest = (answers: ManifestAnswer[]) => answers.map((answer) => answer.manifest).reduce(newerManifest, null);
+  const cdn = newest(cdnAnswers);
+  const api = newest(apiAnswers);
+  const silent = MANIFEST_BRANCHES.filter((_, index) => !cdnAnswers[index].answered && !apiAnswers[index].answered);
+  if (silent.length > 0) {
+    if (cdn || api) {
+      opts.onNote?.(`manifest: no usable answer for branch ${silent.join(', ')}, which may hold a newer version`);
+    }
+    return null;
+  }
   const chosen = newerManifest(cdn, api);
   if (opts.onNote) noteManifestSources(cdn, api, chosen, opts.onNote);
   return chosen;
@@ -620,28 +656,28 @@ function noteManifestSources(
 }
 
 /**
- * The newer of two answers; a tie keeps the CDN copy. Both versions parse by
+ * The newer of two answers; a tie keeps the first. Both versions parse by
  * construction — `parseManifest` rejects a manifest whose version does not — so the
  * two guards below are unreachable today; they are kept pointing at the side that
  * still parses rather than deleted, because the alternative is an unvalidated answer
  * winning if that ever stops being true.
  */
-function newerManifest(cdn: LatestManifest | null, api: LatestManifest | null): LatestManifest | null {
-  if (!cdn) return api;
-  if (!api) return cdn;
-  const cdnVersion = parseGenieVersion(cdn.version);
-  const apiVersion = parseGenieVersion(api.version);
-  if (!cdnVersion) return apiVersion ? api : null;
-  if (!apiVersion) return cdn;
-  return compareParsedVersions(apiVersion, cdnVersion) > 0 ? api : cdn;
+function newerManifest(first: LatestManifest | null, second: LatestManifest | null): LatestManifest | null {
+  if (!first) return second;
+  if (!second) return first;
+  const firstVersion = parseGenieVersion(first.version);
+  const secondVersion = parseGenieVersion(second.version);
+  if (!firstVersion) return secondVersion ? second : null;
+  if (!secondVersion) return first;
+  return compareParsedVersions(secondVersion, firstVersion) > 0 ? second : first;
 }
 
 async function fetchManifestFrom(
   url: string,
   channel: ReleaseChannel,
-  fetcher: (url: string) => Promise<string | null>,
+  fetcher: ManifestFetcher,
   timeoutMs: number,
-): Promise<LatestManifest | null> {
+): Promise<ManifestAnswer> {
   let raw: string | null = null;
   try {
     raw = await Promise.race([
@@ -649,10 +685,10 @@ async function fetchManifestFrom(
       new Promise<string | null>((resolve) => setTimeout(() => resolve(null), timeoutMs)),
     ]);
   } catch {
-    return null;
+    // Same as no answer.
   }
-  if (!raw) return null;
-  return parseManifest(raw, channel);
+  const manifest = raw ? parseManifest(raw, channel) : null;
+  return { manifest, answered: raw === '' || manifest !== null };
 }
 
 /** Validate the fetched bytes and bind the digest to them, before any reconstruction. */
@@ -688,16 +724,27 @@ function parseManifest(raw: string, channel: ReleaseChannel): LatestManifest | n
 }
 
 async function defaultManifestFetcher(url: string): Promise<string | null> {
+  const answer = await fetchUpgradeSource(url);
+  // An empty file is not "no such file": '' is what a 404 answers.
+  if (answer?.status === 200) return answer.body || null;
+  return answer?.status === 404 ? '' : null;
+}
+
+/** What one source said: its HTTP status and exact bytes, or null when it did not answer. */
+export type UpgradeSourceResponse = { status: number; body: string } | null;
+
+export async function fetchUpgradeSource(url: string): Promise<UpgradeSourceResponse> {
   // Use curl rather than fetch for parity with install.sh and to keep the
-  // network surface obvious in offline-debugging traces (single -fsSL call).
+  // network surface obvious in offline-debugging traces.
   // The API needs one header to answer with the file's own bytes; without it
   // the response is a JSON envelope whose digest is not the manifest's.
-  const args = url.startsWith(`${API_BASE_URL}/`)
-    ? ['-fsSL', '--max-time', '5', '-H', 'Accept: application/vnd.github.raw', url]
-    : ['-fsSL', '--max-time', '5', url];
+  // No `-f`: a 404 is an answer ("no such file"), not a failure to reach anyone.
+  const header = url.startsWith(`${API_BASE_URL}/`) ? ['-H', 'Accept: application/vnd.github.raw'] : [];
+  const args = ['-sSL', '--max-time', '5', ...header, '-w', '\n%{http_code}', url];
   const result = await runCommandSilent('curl', args, undefined, FETCH_LATEST_TIMEOUT_MS);
   if (!result.success) return null;
-  return result.output;
+  const cut = result.output.lastIndexOf('\n');
+  return { status: Number(result.output.slice(cut + 1)), body: result.output.slice(0, cut) };
 }
 
 interface DownloadAndVerifyOptions {
@@ -848,6 +895,7 @@ async function downloadReleaseAssetsFromPublicUrl(
 async function crossCheckTarballAttestation(
   tarballPath: string,
   repository: DeliveryEvidenceRepository,
+  signerBranch: DeliveryEvidenceSignerBranch,
   runner: (cmd: string, args: string[], timeoutMs?: number) => Promise<{ success: boolean; output: string }>,
 ): Promise<AttestationCrossCheck> {
   const ghVerifyResult = await runner(
@@ -861,7 +909,7 @@ async function crossCheckTarballAttestation(
       '--predicate-type',
       tarballAttestationPredicateType(repository),
       '--cert-identity-regex',
-      tarballAttestationIdentityPattern(repository),
+      tarballAttestationIdentityPattern(repository, signerBranch),
       '--cert-oidc-issuer',
       EXPECTED_COSIGN_ISSUER,
     ],
@@ -903,9 +951,9 @@ async function verifyTarballSignature(
 ): Promise<void> {
   const artifactSha256 = hashFileSha256(tarballPath);
   if (artifactSha256 === null) throw new Error(`downloaded tarball ${tarballName} became unreadable before verifying`);
-  let signedRepository: DeliveryEvidenceRepository;
+  let verified: VerifiedDeliveryArtifactFacts;
   try {
-    signedRepository = verifyDeliveryEvidenceArtifact(
+    verified = verifyDeliveryEvidenceArtifact(
       {
         descriptorBytes: evidence.descriptorBytes,
         bundleBytes: evidence.bundleBytes,
@@ -920,12 +968,17 @@ async function verifyTarballSignature(
         majorUpgrade: opts.majorUpgrade,
       },
       opts.evidenceVerification,
-    ).descriptor.repository;
+    );
   } catch (cause) {
     throw new Error(`signature verification failed for ${tarballName}: ${errMsg(cause)}`);
   }
 
-  const crossCheck = await crossCheckTarballAttestation(tarballPath, signedRepository, runner);
+  const crossCheck = await crossCheckTarballAttestation(
+    tarballPath,
+    verified.descriptor.repository,
+    verified.signerBranch,
+    runner,
+  );
   if (crossCheck.kind === 'failed') {
     throw new Error(`signature verification failed for ${tarballName}: gh attestation verify: ${crossCheck.detail}`);
   }
@@ -2078,7 +2131,7 @@ function announceUpdatePlanOrExit(
   log(`Platform: ${platform}`);
   if (!latestVersion) {
     log(
-      `Channel manifest unavailable (${MANIFEST_DIRECTORY}/${channel === 'stable' ? 'latest' : channel}.json missing)`,
+      `Channel manifest unavailable (${MANIFEST_DIRECTORY}/${channel === 'stable' ? 'latest' : channel}.json missing or not reachable)`,
     );
     error(`Cannot resolve target version for channel "${channel}". Aborting.`);
     process.exit(1);
@@ -2718,23 +2771,10 @@ async function deliverUnderLease(plan: {
 // ============================================================================
 
 const UPGRADE_MANIFEST_PATH = `.well-known/genie-${UPGRADE_TARGET_MAJOR}/latest.json`;
-const UPGRADE_MANIFEST_URLS = [
-  `${RAW_BASE_URL}/${RELEASES_SLUG}/main/${UPGRADE_MANIFEST_PATH}`,
-  `${API_BASE_URL}/repositories/${DELIVERY_EVIDENCE_REPOSITORY_ID}/contents/${UPGRADE_MANIFEST_PATH}?ref=main`,
+const upgradeManifestUrls = (branch: ManifestBranch): string[] => [
+  `${RAW_BASE_URL}/${RELEASES_SLUG}/${branch}/${UPGRADE_MANIFEST_PATH}`,
+  `${API_BASE_URL}/repositories/${DELIVERY_EVIDENCE_REPOSITORY_ID}/contents/${UPGRADE_MANIFEST_PATH}?ref=${branch}`,
 ];
-
-/** What one source said: its HTTP status and exact bytes, or null when it did not answer. */
-export type UpgradeSourceResponse = { status: number; body: string } | null;
-
-export async function fetchUpgradeSource(url: string): Promise<UpgradeSourceResponse> {
-  // No `-f`: a 404 is an answer ("not released"), not a failure to reach anyone.
-  const header = url.startsWith(`${API_BASE_URL}/`) ? ['-H', 'Accept: application/vnd.github.raw'] : [];
-  const args = ['-sSL', '--max-time', '5', ...header, '-w', '\n%{http_code}', url];
-  const result = await runCommandSilent('curl', args, undefined, FETCH_LATEST_TIMEOUT_MS);
-  if (!result.success) return null;
-  const cut = result.output.lastIndexOf('\n');
-  return { status: Number(result.output.slice(cut + 1)), body: result.output.slice(0, cut) };
-}
 
 type UpgradeManifest =
   | { kind: 'found'; manifest: LatestManifest }
@@ -2745,14 +2785,26 @@ type UpgradeManifest =
 async function fetchUpgradeManifest(
   fetchSource: (url: string) => Promise<UpgradeSourceResponse>,
 ): Promise<UpgradeManifest> {
-  const answers = await Promise.all(UPGRADE_MANIFEST_URLS.map((url) => fetchSource(url).catch(() => null)));
-  const [first, second] = answers.map((answer) =>
-    answer?.status === 200 ? parseManifest(answer.body, 'stable') : null,
+  const byBranch = await Promise.all(
+    MANIFEST_BRANCHES.map((branch) =>
+      Promise.all(
+        upgradeManifestUrls(branch).map(async (url) => {
+          const answer = await fetchSource(url).catch(() => null);
+          const manifest = answer?.status === 200 ? parseManifest(answer.body, 'stable') : null;
+          return { status: answer?.status, manifest };
+        }),
+      ),
+    ),
   );
-  const manifest = newerManifest(first, second);
-  if (manifest) return { kind: 'found', manifest };
-  if (answers.some((answer) => answer?.status === 200)) return { kind: 'invalid' };
-  if (answers.some((answer) => answer?.status === 404)) return { kind: 'not-released' };
+  const answers = byBranch.flat();
+  // As in `fetchLatestManifest`: a branch has answered with a valid manifest or
+  // with a 404. While one is silent, the other may hold an old copy, and it
+  // cannot say "not released" for both either.
+  const allAnswered = byBranch.every((sources) => sources.some(({ status, manifest }) => manifest || status === 404));
+  const manifest = answers.map((answer) => answer.manifest).reduce(newerManifest, null);
+  if (manifest && allAnswered) return { kind: 'found', manifest };
+  if (answers.some((answer) => answer.status === 200 && !answer.manifest)) return { kind: 'invalid' };
+  if (allAnswered) return { kind: 'not-released' };
   return { kind: 'unreachable' };
 }
 

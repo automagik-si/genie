@@ -120,10 +120,18 @@ describe('Group E release and documentation contracts', () => {
     expect(workflow).toContain('git diff --cached --name-only');
     expect(workflow).toContain('git commit --no-verify');
     expect(workflow).toContain('git push --atomic origin "HEAD:refs/heads/dev"');
-    expect(workflow).toContain('gh workflow run ci.yml --repo "${GITHUB_REPOSITORY}" --ref "v${VERSION}"');
-    expect(workflow).not.toContain('gh workflow run ci.yml --repo "${GITHUB_REPOSITORY}" --ref dev');
-    expect(workflow.indexOf('GH_TOKEN: ${{ github.token }}')).toBeGreaterThan(
-      workflow.indexOf('git commit --no-verify'),
+    // dev takes changes by pull request only, except from the release App: GITHUB_TOKEN would be
+    // refused. Its push starts CI by itself, so a dispatch would run every job twice.
+    const push = workflow.slice(workflow.indexOf('- name: Atomically push the CI-bound dev release identity'));
+    expect(push.slice(0, push.indexOf('run: |'))).toContain('GH_TOKEN: ${{ steps.version_app_token.outputs.token }}');
+    expect(workflow).toContain('environment: release-manifests');
+    expect(workflow).not.toContain('gh workflow run');
+    const committed = workflow.indexOf('git commit --no-verify');
+    expect(workflow.indexOf('uses: actions/create-github-app-token@')).toBeGreaterThan(committed);
+    expect(workflow.indexOf('GH_TOKEN: ')).toBeGreaterThan(committed);
+    // Without this the App's own version commit would release itself again.
+    expect(workflow).toContain(
+      "!startsWith(github.event.workflow_run.head_commit.message, 'chore(version): bump to ')",
     );
     expect(read('.github/workflows/ci.yml')).toContain('workflow_dispatch:');
   });
@@ -818,7 +826,7 @@ describe('Group E release and documentation contracts', () => {
       expect(source).toContain('BEGIN SIGNING_IDENTITY_PIN');
       expect(source).toContain('END SIGNING_IDENTITY_PIN');
       for (const line of [
-        'certificate-identity-regexp: ^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$',
+        'certificate-identity-regexp: ^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/(main|dev)$',
         'certificate-identity-regexp (pre-rename releases): ^https://github\\.com/automagik-dev/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$',
         'certificate-oidc-issuer:     https://token.actions.githubusercontent.com',
         'provenance source-uri:       github.com/automagik-si/genie',

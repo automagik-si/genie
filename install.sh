@@ -6,10 +6,11 @@
 #
 # Trust anchor (cosign keyless OIDC). There is no long-lived public key to pin.
 # A release is installed only when its verified certificate carries the OIDC
-# issuer below, the signing workflow at refs/heads/main under one of the two
-# spellings of this repository's name, AND both of GitHub's numeric ids for this
-# repository and for its owner. A rename changes the name and neither id.
-# certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
+# issuer below, the signing workflow at refs/heads/main or refs/heads/dev of this
+# repository (at refs/heads/main only under the name it had before the 2026-11
+# rename), AND both of GitHub's numeric ids for this repository and for its
+# owner. A rename changes the name and neither id.
+# certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/(main|dev)$
 # certificate-identity-regexp (pre-rename releases): ^https://github\.com/automagik-dev/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
 # certificate-oidc-issuer:     https://token.actions.githubusercontent.com
 # provenance source-uri:       github.com/automagik-si/genie
@@ -42,9 +43,13 @@ ACCEPTED_REPOS=("$REPO" "$PRE_RENAME_REPO")
 # token into every certificate it issues, as two extensions:
 #   1.3.6.1.4.1.57264.1.15  Source Repository Identifier
 #   1.3.6.1.4.1.57264.1.17  Source Repository Owner Identifier
-# each a DER UTF8String holding the decimal id.
+# each a DER UTF8String holding the decimal id. A third one, in the same form,
+#   1.3.6.1.4.1.57264.1.14  Source Repository Ref
+# names the branch that RAN the workflow. The certificate identity names only the
+# branch the workflow FILE came from, and any branch can call that file.
 EXPECTED_REPOSITORY_ID="1030039430"
 EXPECTED_REPOSITORY_OWNER_ID="245047546"
+FULCIO_REPOSITORY_REF_OID_HEX="2B0601040183BF30010E"
 FULCIO_REPOSITORY_ID_OID_HEX="2B0601040183BF30010F"
 FULCIO_REPOSITORY_OWNER_ID_OID_HEX="2B0601040183BF300111"
 
@@ -138,17 +143,16 @@ certificate_extension_value_hex() {
   printf '%s\n' "$found"
 }
 
-# The DER UTF8String (hex) of a decimal id: tag 0C, one length byte, the digits.
-certificate_expected_id_hex() {
-  local id="$1"
-  case "$id" in ''|*[!0-9]*) return 1 ;; esac
-  [ "${#id}" -le 127 ] || return 1
-  printf '0C%02X%s\n' "${#id}" "$(printf '%s' "$id" | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')"
+# The DER UTF8String (hex) of a short ASCII value: tag 0C, one length byte, the bytes.
+certificate_expected_value_hex() {
+  local value="$1"
+  [ -n "$value" ] && [ "${#value}" -le 127 ] || return 1
+  printf '0C%02X%s\n' "${#value}" "$(printf '%s' "$value" | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')"
 }
 
 # Succeeds only when the certificate in cosign bundle $1 carries BOTH pinned
-# ids, each exactly once and each exactly the expected encoding. Call it only
-# after cosign has verified that bundle: the ids are read from the certificate
+# ids and a release branch as its ref, each exactly once and each exactly the
+# expected encoding. Call it only after cosign has verified that bundle: they are read from the certificate
 # cosign just accepted, never from anything else. Any doubt is a refusal.
 release_certificate_carries_pinned_ids() {
   local bundle="$1" work hex value expected status=1 tool
@@ -163,12 +167,17 @@ release_certificate_carries_pinned_ids() {
     certificate_ids_note "could not read the certificate from ${bundle##*/} — refusing"
   elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_ID_OID_HEX")"; then
     certificate_ids_note "no single Source Repository Identifier (1.3.6.1.4.1.57264.1.15) — refusing"
-  elif ! expected="$(certificate_expected_id_hex "$EXPECTED_REPOSITORY_ID")" || [ "$value" != "$expected" ]; then
+  elif ! expected="$(certificate_expected_value_hex "$EXPECTED_REPOSITORY_ID")" || [ "$value" != "$expected" ]; then
     certificate_ids_note "Source Repository Identifier is not ${EXPECTED_REPOSITORY_ID} — refusing"
   elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_OWNER_ID_OID_HEX")"; then
     certificate_ids_note "no single Source Repository Owner Identifier (1.3.6.1.4.1.57264.1.17) — refusing"
-  elif ! expected="$(certificate_expected_id_hex "$EXPECTED_REPOSITORY_OWNER_ID")" || [ "$value" != "$expected" ]; then
+  elif ! expected="$(certificate_expected_value_hex "$EXPECTED_REPOSITORY_OWNER_ID")" || [ "$value" != "$expected" ]; then
     certificate_ids_note "Source Repository Owner Identifier is not ${EXPECTED_REPOSITORY_OWNER_ID} — refusing"
+  elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_REF_OID_HEX")"; then
+    certificate_ids_note "no single Source Repository Ref (1.3.6.1.4.1.57264.1.14) — refusing"
+  elif [ "$value" != "$(certificate_expected_value_hex refs/heads/main)" ] &&
+    [ "$value" != "$(certificate_expected_value_hex refs/heads/dev)" ]; then
+    certificate_ids_note "Source Repository Ref is neither refs/heads/main nor refs/heads/dev — refusing"
   else
     status=0
   fi
@@ -178,13 +187,17 @@ release_certificate_carries_pinned_ids() {
 # <<< release-certificate-ids
 
 # Per-channel manifest URL: stable → latest.json, others → <channel>.json, in
-# .well-known/v2/. The pair one level up (.well-known/latest.json, dev.json) is
-# what a genie released before the 2026-11 repository rename reads; it is frozen
-# on the last releases such a genie can verify and is not read here.
+# .well-known/v2/. Releases are announced on main until it is retired and on dev
+# from then on, and the branch that is not in use keeps an older copy, so both
+# are read and the newer version wins. The pair one level up
+# (.well-known/latest.json, dev.json) is what a genie released before the
+# 2026-11 repository rename reads; it is frozen on the last releases such a
+# genie can verify and is not read here.
 # Resolved at runtime in resolve_manifest_url after the channel is known so
 # `GENIE_CHANNEL=dev curl ... | bash` reads .well-known/v2/dev.json. See wish
 # release-channel-dev (2026-05-11) for the producer-side wiring.
-MANIFEST_BASE="https://raw.githubusercontent.com/${REPO}/main/.well-known/v2"
+MANIFEST_BRANCHES=(dev main)
+MANIFEST_BASE="https://raw.githubusercontent.com/${REPO}"
 # The same manifest through the public, credential-free contents API. The CDN
 # copy above caches for ~5 minutes, so a fresh install inside that window used to
 # land the PREVIOUS release (issue #2950); the API copy is roughly a minute deep.
@@ -194,9 +207,12 @@ MANIFEST_API_BASE="https://api.github.com/repositories/${EXPECTED_REPOSITORY_ID}
 EXPECTED_COSIGN_ISSUER="https://token.actions.githubusercontent.com"
 
 # The signing workflow's certificate identity under one spelling of the
-# repository name, as an anchored regular expression.
+# repository name, as an anchored regular expression. Nothing under the
+# old spelling was signed from dev.
 cosign_identity_for_repo() {
-  printf '^https://github\\.com/%s/\\.github/workflows/sign-attest\\.yml@refs/heads/main$\n' "$1"
+  local branch='(main|dev)'
+  if [[ "$1" == "$PRE_RENAME_REPO" ]]; then branch=main; fi
+  printf '^https://github\\.com/%s/\\.github/workflows/sign-attest\\.yml@refs/heads/%s$\n' "$1" "$branch"
 }
 EXPECTED_COSIGN_IDENTITY="$(cosign_identity_for_repo "$REPO")"
 
@@ -211,8 +227,10 @@ attestation_predicate_type_for_repo() {
   printf 'https://github.com/%s/release-tarballs/v1\n' "$1"
 }
 # What `gh attestation verify --format json` must show for EVERY attestation it
-# verified: both pinned ids, read from the certificate gh just checked.
-GH_ATTESTATION_IDS_JQ="if (length > 0) and all(.[]; .verificationResult.signature.certificate.sourceRepositoryIdentifier == \"${EXPECTED_REPOSITORY_ID}\" and .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == \"${EXPECTED_REPOSITORY_OWNER_ID}\") then \"ok\" else \"refused\" end"
+# verified: both pinned ids and a release branch as the ref that ran the
+# workflow (see release-certificate-ids above), read from the certificate gh
+# just checked.
+GH_ATTESTATION_IDS_JQ="if (length > 0) and all(.[]; .verificationResult.signature.certificate.sourceRepositoryIdentifier == \"${EXPECTED_REPOSITORY_ID}\" and .verificationResult.signature.certificate.sourceRepositoryOwnerIdentifier == \"${EXPECTED_REPOSITORY_OWNER_ID}\" and (.verificationResult.signature.certificate.sourceRepositoryRef | . == \"refs/heads/main\" or . == \"refs/heads/dev\")) then \"ok\" else \"refused\" end"
 COSIGN_VERSION="v2.4.1"
 # `gh attestation verify` is the PRIMARY provenance verifier (cosign verify-blob
 # is the fallback). gh is therefore a verification prerequisite: when the system
@@ -587,7 +605,7 @@ resolve_channel() {
   esac
 }
 
-# Resolve the .well-known/v2 manifest URL for the given channel.
+# Resolve the .well-known/v2 manifest URL for the given channel and branch.
 # stable → latest.json (kept for back-compat with the v1 manifest layout).
 # Everything else → <channel>.json. The producer side
 # (release-publish.yml) writes whichever filename matches the channel passed
@@ -597,13 +615,13 @@ manifest_file_for_channel() {
 }
 
 resolve_manifest_url() {
-  echo "${MANIFEST_BASE}/$(manifest_file_for_channel "$1")"
+  echo "${MANIFEST_BASE}/${2}/.well-known/v2/$(manifest_file_for_channel "$1")"
 }
 
-# The same channel file through the contents API, pinned to main. Same
-# channel→filename rule as resolve_manifest_url, by construction.
+# The same channel file through the contents API. Same channel→filename rule as
+# resolve_manifest_url, by construction.
 resolve_manifest_api_url() {
-  echo "${MANIFEST_API_BASE}/$(manifest_file_for_channel "$1")?ref=main"
+  echo "${MANIFEST_API_BASE}/$(manifest_file_for_channel "$1")?ref=${2}"
 }
 
 # True when $1 is strictly newer than $2, comparing each dotted component as a
@@ -647,50 +665,94 @@ current_name_tarball_base() {
   esac
 }
 
-# Read the channel manifest from BOTH published sources and return the NEWER
-# answer. The raw CDN stays the authority: it is the only source that can fail
-# the install, and a tie or an unparsable API version keeps its bytes. The API
-# read is strictly optional — unreachable, timed out, rate-limited (403/429 under
-# curl -f), empty or envelope-shaped answers all degrade silently to the CDN
-# copy. Mirrors fetchLatestManifest in src/genie-commands/update.ts.
+# The newer of two manifests; a tie keeps the first, an empty one never wins.
+newer_manifest() {
+  if [ -z "$1" ]; then
+    printf '%s\n' "$2"
+  elif [ -n "$2" ] && version_is_newer "$(manifest_get "$2" version)" "$(manifest_get "$1" version)"; then
+    printf '%s\n' "$2"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# Ask one source for one branch's manifest: $1 is the channel, the rest goes to
+# curl. Exit 0 when the branch answered, with its manifest or, on a 404, with
+# nothing: it carries no such file. 2 when the file is for another channel, 1
+# for everything else, which is no answer.
+manifest_answer() {
+  local channel="$1" answer
+  shift
+  if answer="$(curl -fsSL -w '\n%{http_code}' "$@")"; then
+    answer="${answer%$'\n'???}"
+    [ -n "$answer" ] || return 1
+    manifest_channel_matches "$answer" "$channel" || return 2
+    case "$(manifest_get "$answer" version)" in ''|*[!0-9.]*) return 1 ;; esac
+    printf '%s\n' "$answer"
+  else
+    [ "${answer##*$'\n'}" = 404 ]
+  fi
+}
+
+# Read the channel manifest from BOTH published sources, on every branch that can
+# carry it, and return the NEWEST answer. A tie keeps the raw CDN's bytes. One
+# source is enough for a branch, so an API that is unreachable, timed out,
+# rate-limited (403/429 under curl -f) or answers with anything but the file
+# changes nothing while the CDN answers. A branch that NO source answered for
+# ends the install: the other one may hold an old copy, and an old version must
+# not pass for the newest one. Mirrors fetchLatestManifest in
+# src/genie-commands/update.ts.
 fetch_latest() {
-  local channel="$1" url api_url payload api_payload="" cdn_version api_version
-  url="$(resolve_manifest_url "$channel")"
-  api_url="$(resolve_manifest_api_url "$channel")"
-  log "manifest=${url##*/}"
+  local channel="$1" branch url answer status answered silent="" foreign="" payload="" api_payload=""
+  local cdn_version api_version
+  log "manifest=$(manifest_file_for_channel "$channel")"
 
-  payload="$(curl -fsSL "$url")" || payload=""
+  for branch in "${MANIFEST_BRANCHES[@]}"; do
+    answered=""
+    url="$(resolve_manifest_url "$channel" "$branch")"
+    status=0
+    answer="$(manifest_answer "$channel" --max-time 20 "$url")" || status=$?
+    if [ "$status" -eq 0 ]; then
+      answered=1
+      payload="$(newer_manifest "$payload" "$answer")"
+    fi
 
-  # `Accept: application/vnd.github.raw` asks the API for the file's own bytes
-  # rather than the base64 JSON envelope; an envelope (or any other body) simply
-  # fails manifest_channel_matches below and is discarded, so no base64/jq
-  # decoder is needed and the prerequisite list is unchanged. --max-time bounds
-  # this optional read so a hung API can never stall an install the CDN serves.
-  #
-  # Only where the answer can be validated STRICTLY, though: without jq,
-  # manifest_get falls back to a `sed` line match that reads "channel" and
-  # "version" from anywhere in the body — nested inside an error object, or out
-  # of text that is not JSON at all. With one source that was harmless, because
-  # there was nothing to out-rank; with two, a garbled or crafted second answer
-  # out-ranks the real manifest. Verified against this file: on a jq-free host an
-  # error body carrying a higher version and a foreign tarball_base won. The
-  # second source is an optimisation, never a requirement, so a jq-free host
-  # reads the CDN alone and keeps exactly its pre-#2950 behaviour.
-  if api_source_usable; then
-    api_payload="$(curl -fsSL --max-time 5 -H 'Accept: application/vnd.github.raw' "$api_url" 2>/dev/null)" || api_payload=""
-  fi
-  if [ -n "$api_payload" ] && ! manifest_channel_matches "$api_payload" "$channel"; then
-    api_payload=""
-  fi
+    # `Accept: application/vnd.github.raw` asks the API for the file's own bytes
+    # rather than the base64 JSON envelope; an envelope (or any other body) simply
+    # fails manifest_channel_matches and is discarded, so no base64/jq decoder is
+    # needed and the prerequisite list is unchanged. --max-time bounds this
+    # optional read so a hung API can never stall an install the CDN serves.
+    #
+    # Only where the answer can be validated STRICTLY, though: without jq,
+    # manifest_get falls back to a `sed` line match that reads "channel" and
+    # "version" from anywhere in the body — nested inside an error object, or out
+    # of text that is not JSON at all. From the CDN that is harmless: under `-f` it
+    # answers with a file of this repository or not at all. From the API it is not:
+    # a garbled or crafted answer out-ranks the real manifest. Verified against this
+    # file: on a jq-free host an error body carrying a higher version and a foreign
+    # tarball_base won. The second source is an optimisation, never a requirement,
+    # so a jq-free host reads the CDN alone.
+    if api_source_usable; then
+      url="$(resolve_manifest_api_url "$channel" "$branch")"
+      if answer="$(manifest_answer "$channel" --max-time 5 -H 'Accept: application/vnd.github.raw' "$url" 2>/dev/null)"; then
+        answered=1
+        api_payload="$(newer_manifest "$api_payload" "$answer")"
+      fi
+    fi
+    if [ -n "$answered" ]; then continue; fi
+    silent="$silent $branch"
+    if [ "$status" -eq 2 ]; then foreign=1; fi
+  done
+
+  [ -z "$foreign" ] || die "manifest channel mismatch (wanted $channel) on branch$silent" 1
+  [ -z "$silent" ] || die "could not fetch the $channel manifest of branch$silent, which may hold a newer version; try again" 5
 
   if [ -z "$payload" ]; then
-    [ -n "$api_payload" ] || die "could not fetch $url" 5
+    [ -n "$api_payload" ] || die "could not fetch $(resolve_manifest_url "$channel" main)" 5
     warn "manifest: the CDN did not answer; using api.github.com"
     printf '%s\n' "$api_payload"
     return 0
   fi
-
-  manifest_channel_matches "$payload" "$channel" || die "manifest channel mismatch (wanted $channel)" 1
 
   if [ -n "$api_payload" ]; then
     cdn_version="$(manifest_get "$payload" version)"
@@ -792,7 +854,7 @@ verify_with_gh_attestation() {
   local tarball="$1" platform="$2" repo answer
   ensure_gh_verifier "$platform" || return 1
   for repo in "${ACCEPTED_REPOS[@]}"; do
-    log "verifying via gh attestation (repo=${repo}, identity and repository ids pinned)"
+    log "verifying via gh attestation (repo=${repo}, identity, repository ids and branch pinned)"
     answer="$("$GH_BIN" attestation verify "$tarball" \
       --repo "$repo" \
       --predicate-type "$(attestation_predicate_type_for_repo "$repo")" \
@@ -802,7 +864,7 @@ verify_with_gh_attestation() {
     if [[ "$answer" == "ok" ]]; then
       return 0
     fi
-    warn "gh attestation: the certificate under ${repo} does not carry the pinned repository ids"
+    warn "gh attestation: the certificate under ${repo} does not carry the pinned repository ids and a release branch"
   done
   return 1
 }

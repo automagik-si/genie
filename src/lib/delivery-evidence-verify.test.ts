@@ -12,11 +12,14 @@ import {
   DELIVERY_EVIDENCE_WORKFLOW_IDENTITY_PATTERN,
   type DeliveryEvidenceRepository,
   type DeliveryEvidenceSigner,
+  type DeliveryEvidenceSignerBranch,
   FULCIO_SOURCE_REPOSITORY_ID_OID,
   FULCIO_SOURCE_REPOSITORY_OWNER_ID_OID,
+  FULCIO_SOURCE_REPOSITORY_REF_OID,
   type VerifyDeliveryEvidenceArtifactInput,
   assertPinnedDeliveryEvidenceSigner,
   deliveryEvidencePredicateType,
+  deliveryEvidenceSignerBranches,
   deliveryEvidenceTarballBase,
   deliveryEvidenceWorkflowIdentity,
   deliveryEvidenceWorkflowIdentityPattern,
@@ -44,24 +47,38 @@ describe('signed delivery evidence verification', () => {
     expect(identityPolicy.test(DELIVERY_EVIDENCE_WORKFLOW_IDENTITY.replace('github.com', 'githubXcom'))).toBe(false);
   });
 
-  test('accepts exactly two repository names, each with one literal identity pattern of its own', () => {
+  test('accepts exactly two repository names, each with the literal identities of its own signer branches', () => {
     expect([...DELIVERY_EVIDENCE_ACCEPTED_REPOSITORIES]).toEqual(['automagik-si/genie', 'automagik-dev/genie']);
     expect(DELIVERY_EVIDENCE_REPOSITORY).toBe('automagik-si/genie');
     expect(DELIVERY_EVIDENCE_PRE_RENAME_REPOSITORY).toBe('automagik-dev/genie');
     for (const repository of DELIVERY_EVIDENCE_ACCEPTED_REPOSITORIES) {
       const pattern = deliveryEvidenceWorkflowIdentityPattern(repository);
       const identity = deliveryEvidenceWorkflowIdentity(repository);
-      // One literal, anchored at both ends, with no alternation or wildcard left unescaped.
-      expect(pattern.startsWith('^') && pattern.endsWith('$')).toBe(true);
-      expect(pattern.slice(1, -1).replace(/\\./g, '')).not.toMatch(/[|*+?()[\]{}]/);
+      const branches = deliveryEvidenceSignerBranches(repository);
+      expect([...branches]).toEqual(repository === 'automagik-si/genie' ? ['main', 'dev'] : ['main']);
+      // Complete literals, anchored at both ends, with no wildcard left unescaped.
+      expect(pattern.startsWith('^(?:') && pattern.endsWith(')$')).toBe(true);
+      const literals = pattern.slice(4, -2).split('|');
+      expect(literals).toHaveLength(branches.length);
+      for (const literal of literals) expect(literal.replace(/\\./g, '')).not.toMatch(/[|*+?()[\]{}]/);
       const policy = new RegExp(pattern);
-      expect(policy.test(identity)).toBe(true);
+      for (const branch of branches) {
+        expect(policy.test(deliveryEvidenceWorkflowIdentity(repository, branch))).toBe(true);
+      }
       for (const other of DELIVERY_EVIDENCE_ACCEPTED_REPOSITORIES) {
         if (other !== repository) expect(policy.test(deliveryEvidenceWorkflowIdentity(other))).toBe(false);
       }
       expect(policy.test(identity.replace(repository, 'automagik-evil/genie'))).toBe(false);
       expect(policy.test(identity.replace('release-publish.yml', 'sign-attest.yml'))).toBe(false);
-      expect(policy.test(identity.replace('refs/heads/main', 'refs/heads/dev'))).toBe(false);
+      for (const ref of [
+        'refs/heads/v7',
+        'refs/heads/main-evil',
+        'refs/heads/dev-evil',
+        'refs/heads/x/dev',
+        'refs/tags/dev',
+      ]) {
+        expect(policy.test(identity.replace('refs/heads/main', ref)), ref).toBe(false);
+      }
       expect(policy.test(`x${identity}`)).toBe(false);
     }
   });
@@ -216,8 +233,8 @@ describe('verifyDeliveryEvidenceArtifact — credential-free pre-execution gate'
     const verifierPath = join(import.meta.dir, 'delivery-evidence-verify.ts');
     const probePath = join(import.meta.dir, 'delivery-evidence-verify.identity-probe.tmp.ts');
     const mutated = readFileSync(verifierPath, 'utf8').replace(
-      '/.github/workflows/release-publish.yml@refs/heads/main',
-      '/.github/workflows/release-publish-evil.yml@refs/heads/main',
+      '/.github/workflows/release-publish.yml@refs/heads/',
+      '/.github/workflows/release-publish-evil.yml@refs/heads/',
     );
     expect(mutated).toContain('release-publish-evil.yml');
     writeFileSync(probePath, mutated);
@@ -362,8 +379,11 @@ describe('signer policy — the repository is its numeric ids, under either of i
       for (const subjectAlternativeName of [
         identity.replace('release-publish.yml', 'sign-attest.yml'),
         identity.replace('release-publish.yml', 'release-publish-evil.yml'),
-        identity.replace('refs/heads/main', 'refs/heads/dev'),
+        identity.replace('refs/heads/main', 'refs/heads/v7'),
+        identity.replace('refs/heads/main', 'refs/heads/feat/dev'),
+        identity.replace('refs/heads/main', 'refs/heads/dev-evil'),
         identity.replace('refs/heads/main', 'refs/tags/main'),
+        identity.replace('refs/heads/main', 'refs/tags/dev'),
         `${identity}-evil`,
         identity.toUpperCase(),
         undefined,
@@ -579,6 +599,128 @@ describe('signer policy — real certificates published before the rename', () =
   });
 });
 
+/**
+ * `main` is being retired as a branch. A binary that does not know the `dev`
+ * signer can never follow, so it is accepted before the first release carries it,
+ * and bound: a branch vouches only for what is built from it.
+ */
+describe('a release signed from dev', () => {
+  const REPOSITORY = DELIVERY_EVIDENCE_REPOSITORY;
+  const signedFrom = (branch: DeliveryEvidenceSignerBranch, overrides: Partial<DeliveryEvidenceSigner> = {}) =>
+    testDeliveryEvidenceSigner(REPOSITORY, {
+      subjectAlternativeName: deliveryEvidenceWorkflowIdentity(REPOSITORY, branch),
+      ...overrides,
+    });
+  function verify(
+    channel: 'stable' | 'dev',
+    sourceBranch: string,
+    signer: DeliveryEvidenceSigner,
+    descriptor: { version?: string } = {},
+    majorUpgrade?: boolean,
+  ) {
+    const pack = buildTestDeliveryEvidencePack({ descriptor: { channel, sourceBranch, ...descriptor }, signer });
+    const input = { ...pack.input, majorUpgrade };
+    verifyDownloadedDeliveryEvidence(input, pack.dependencies);
+    return verifyDeliveryEvidenceArtifact(input, pack.dependencies);
+  }
+
+  test.each([
+    ['stable', 'dev', 'dev'],
+    ['dev', 'dev', 'dev'],
+    ['stable', 'main', 'main'],
+    ['dev', 'main', 'main'],
+    // The dev releases of today: built from dev, signed by the workflow on main.
+    ['dev', 'dev', 'main'],
+  ] as const)('%s built from %s verifies when %s signed it', (channel, sourceBranch, branch) => {
+    expect(verify(channel, sourceBranch, signedFrom(branch)).signerBranch).toBe(branch);
+  });
+
+  test.each([
+    ['stable', 'dev', 'main'],
+    ['stable', 'main', 'dev'],
+    ['dev', 'main', 'dev'],
+  ] as const)('%s built from %s is refused when %s signed it', (channel, sourceBranch, branch) => {
+    expect(() => verify(channel, sourceBranch, signedFrom(branch))).toThrow(
+      `sourceBranch is invalid for a ${channel} release signed from ${branch}: ${sourceBranch}`,
+    );
+  });
+
+  test('another repository or owner is refused with the dev identity too', () => {
+    const good = signedFrom('dev');
+    const withId = (oid: string, value: string) =>
+      signedFrom('dev', {
+        extensions: [
+          ...good.extensions.filter((extension) => extension.oid !== oid),
+          testCertificateExtension(oid, value),
+        ],
+      });
+    expect(() => verify('stable', 'dev', withId(FULCIO_SOURCE_REPOSITORY_ID_OID, OTHER_REPOSITORY_ID))).toThrow(
+      '1.3.6.1.4.1.57264.1.15) is not the pinned id',
+    );
+    expect(() => verify('stable', 'dev', withId(FULCIO_SOURCE_REPOSITORY_OWNER_ID_OID, OTHER_OWNER_ID))).toThrow(
+      '1.3.6.1.4.1.57264.1.17) is not the pinned id',
+    );
+    expect(() => verify('stable', 'dev', signedFrom('dev', { extensions: [] }))).toThrow(
+      'has no source repository identifier',
+    );
+    expect(() => verify('stable', 'dev', signedFrom('dev', { issuer: 'https://issuer.example' }))).toThrow(
+      'issuer is not the pinned OIDC issuer',
+    );
+  });
+
+  // Any branch of this repository can call the release workflow of main or dev;
+  // the identity then names main or dev, and only the ref names the caller.
+  test.each(['main', 'dev'] as const)('a run of another ref is refused although %s signed the identity', (branch) => {
+    const good = signedFrom(branch);
+    const others = good.extensions.filter((extension) => extension.oid !== FULCIO_SOURCE_REPOSITORY_REF_OID);
+    const other = branch === 'main' ? 'dev' : 'main';
+    for (const ref of [
+      'refs/heads/evil',
+      `refs/heads/${other}`,
+      `refs/heads/${branch}2`,
+      `refs/tags/${branch}`,
+      branch,
+    ]) {
+      const extensions = [...others, testCertificateExtension(FULCIO_SOURCE_REPOSITORY_REF_OID, ref)];
+      expect(() => verify('stable', branch, signedFrom(branch, { extensions })), ref).toThrow(
+        `source repository ref (1.3.6.1.4.1.57264.1.14) is not refs/heads/${branch}`,
+      );
+    }
+    expect(() => verify('stable', branch, signedFrom(branch, { extensions: others }))).toThrow(
+      'has no source repository ref',
+    );
+    const twice = [...good.extensions, testCertificateExtension(FULCIO_SOURCE_REPOSITORY_REF_OID, 'refs/heads/evil')];
+    expect(() => verify('stable', branch, signedFrom(branch, { extensions: twice }))).toThrow(
+      'repeats its source repository ref',
+    );
+  });
+
+  test('the name before the rename was never signed from dev and is refused', () => {
+    const repository = DELIVERY_EVIDENCE_PRE_RENAME_REPOSITORY;
+    const signer = testDeliveryEvidenceSigner(repository, {
+      subjectAlternativeName: deliveryEvidenceWorkflowIdentity(repository, 'dev'),
+    });
+    expect(() => verifyWith(repository, signer)).toThrow('certificate identity is not the release workflow');
+  });
+
+  test('genie upgrade takes a v7 stable from either signer', () => {
+    for (const branch of ['main', 'dev'] as const) {
+      expect(verify('stable', 'v7', signedFrom(branch), { version: '7.261222.1' }, true).signerBranch).toBe(branch);
+    }
+  });
+
+  test('a real certificate issued to main is refused by a verifier that accepts dev alone', async () => {
+    // No release is signed from dev yet. This proves the branch list is what the
+    // embedded Sigstore policy enforces against a genuine certificate.
+    const releases = PUBLISHED_BEFORE_RENAME.map(publishedInput);
+    await withVerifierProbe('signer-branch', "? ['main'] : ['main', 'dev']", "? ['dev'] : ['dev']", (probe) => {
+      for (const input of releases) {
+        expect(() => probe.verifyDeliveryEvidenceArtifact(input)).toThrow('certificate identity');
+      }
+    });
+  });
+});
+
 /** The one widening `genie upgrade` asks for: a `v7` source branch on a 7.x stable. */
 describe('the major-upgrade source branch', () => {
   const v7 = { version: '7.261222.1', channel: 'stable' as const, sourceBranch: 'v7' };
@@ -608,6 +750,20 @@ describe('the major-upgrade source branch', () => {
     ['the branch is a ref', { ...v7, sourceBranch: 'refs/heads/v7' }, true],
   ])('is refused when %s', (_name, descriptor, majorUpgrade) => {
     const pack = buildTestDeliveryEvidencePack({ descriptor });
+    const input = { ...pack.input, majorUpgrade };
+    const refusal = 'delivery evidence sourceBranch is invalid';
+    expect(() => verifyDeliveryEvidenceArtifact(input, pack.dependencies)).toThrow(refusal);
+    expect(() => verifyDownloadedDeliveryEvidence(input, pack.dependencies)).toThrow(refusal);
+  });
+
+  // `null` equals the upgrade branch of every run that is not an upgrade.
+  test.each([
+    ['an ordinary update', '6.261222.1', undefined],
+    ['an upgrade to a 6.x version', '6.261222.1', true],
+    ['an upgrade to 7.x', '7.261222.1', true],
+  ])('a sourceBranch that is null is refused by both entry points in %s', (_name, version, majorUpgrade) => {
+    const sourceBranch = null as unknown as string;
+    const pack = buildTestDeliveryEvidencePack({ descriptor: { version, channel: 'stable', sourceBranch } });
     const input = { ...pack.input, majorUpgrade };
     const refusal = 'delivery evidence sourceBranch is invalid';
     expect(() => verifyDeliveryEvidenceArtifact(input, pack.dependencies)).toThrow(refusal);

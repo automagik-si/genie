@@ -16,9 +16,13 @@
 # token into every certificate it issues, as two extensions:
 #   1.3.6.1.4.1.57264.1.15  Source Repository Identifier
 #   1.3.6.1.4.1.57264.1.17  Source Repository Owner Identifier
-# each a DER UTF8String holding the decimal id.
+# each a DER UTF8String holding the decimal id. A third one, in the same form,
+#   1.3.6.1.4.1.57264.1.14  Source Repository Ref
+# names the branch that RAN the workflow. The certificate identity names only the
+# branch the workflow FILE came from, and any branch can call that file.
 EXPECTED_REPOSITORY_ID="1030039430"
 EXPECTED_REPOSITORY_OWNER_ID="245047546"
+FULCIO_REPOSITORY_REF_OID_HEX="2B0601040183BF30010E"
 FULCIO_REPOSITORY_ID_OID_HEX="2B0601040183BF30010F"
 FULCIO_REPOSITORY_OWNER_ID_OID_HEX="2B0601040183BF300111"
 
@@ -112,17 +116,16 @@ certificate_extension_value_hex() {
   printf '%s\n' "$found"
 }
 
-# The DER UTF8String (hex) of a decimal id: tag 0C, one length byte, the digits.
-certificate_expected_id_hex() {
-  local id="$1"
-  case "$id" in ''|*[!0-9]*) return 1 ;; esac
-  [ "${#id}" -le 127 ] || return 1
-  printf '0C%02X%s\n' "${#id}" "$(printf '%s' "$id" | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')"
+# The DER UTF8String (hex) of a short ASCII value: tag 0C, one length byte, the bytes.
+certificate_expected_value_hex() {
+  local value="$1"
+  [ -n "$value" ] && [ "${#value}" -le 127 ] || return 1
+  printf '0C%02X%s\n' "${#value}" "$(printf '%s' "$value" | od -An -v -tx1 | tr -d ' \n' | tr 'a-f' 'A-F')"
 }
 
 # Succeeds only when the certificate in cosign bundle $1 carries BOTH pinned
-# ids, each exactly once and each exactly the expected encoding. Call it only
-# after cosign has verified that bundle: the ids are read from the certificate
+# ids and a release branch as its ref, each exactly once and each exactly the
+# expected encoding. Call it only after cosign has verified that bundle: they are read from the certificate
 # cosign just accepted, never from anything else. Any doubt is a refusal.
 release_certificate_carries_pinned_ids() {
   local bundle="$1" work hex value expected status=1 tool
@@ -137,12 +140,17 @@ release_certificate_carries_pinned_ids() {
     certificate_ids_note "could not read the certificate from ${bundle##*/} — refusing"
   elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_ID_OID_HEX")"; then
     certificate_ids_note "no single Source Repository Identifier (1.3.6.1.4.1.57264.1.15) — refusing"
-  elif ! expected="$(certificate_expected_id_hex "$EXPECTED_REPOSITORY_ID")" || [ "$value" != "$expected" ]; then
+  elif ! expected="$(certificate_expected_value_hex "$EXPECTED_REPOSITORY_ID")" || [ "$value" != "$expected" ]; then
     certificate_ids_note "Source Repository Identifier is not ${EXPECTED_REPOSITORY_ID} — refusing"
   elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_OWNER_ID_OID_HEX")"; then
     certificate_ids_note "no single Source Repository Owner Identifier (1.3.6.1.4.1.57264.1.17) — refusing"
-  elif ! expected="$(certificate_expected_id_hex "$EXPECTED_REPOSITORY_OWNER_ID")" || [ "$value" != "$expected" ]; then
+  elif ! expected="$(certificate_expected_value_hex "$EXPECTED_REPOSITORY_OWNER_ID")" || [ "$value" != "$expected" ]; then
     certificate_ids_note "Source Repository Owner Identifier is not ${EXPECTED_REPOSITORY_OWNER_ID} — refusing"
+  elif ! value="$(certificate_extension_value_hex "$hex" "$FULCIO_REPOSITORY_REF_OID_HEX")"; then
+    certificate_ids_note "no single Source Repository Ref (1.3.6.1.4.1.57264.1.14) — refusing"
+  elif [ "$value" != "$(certificate_expected_value_hex refs/heads/main)" ] &&
+    [ "$value" != "$(certificate_expected_value_hex refs/heads/dev)" ]; then
+    certificate_ids_note "Source Repository Ref is neither refs/heads/main nor refs/heads/dev — refusing"
   else
     status=0
   fi
