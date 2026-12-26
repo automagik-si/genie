@@ -38,8 +38,9 @@ const REPOSITORY_ID = '1030039430';
 const OWNER_ID = '245047546';
 const REPOSITORY_ID_OID = Buffer.from('2B0601040183BF30010F', 'hex');
 const OWNER_ID_OID = Buffer.from('2B0601040183BF300111', 'hex');
+const REPOSITORY_REF_OID = Buffer.from('2B0601040183BF30010E', 'hex');
 const CURRENT_IDENTITY =
-  '^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$';
+  '^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/(main|dev)$';
 const PRE_RENAME_IDENTITY =
   '^https://github\\.com/automagik-dev/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$';
 const ISSUER = 'https://token.actions.githubusercontent.com';
@@ -144,6 +145,22 @@ function replaceOnce(der: Buffer, from: Buffer, to: Buffer): Buffer {
 
 const utf8String = (value: string): Buffer => Buffer.concat([Buffer.from([0x0c, value.length]), Buffer.from(value)]);
 
+/** The parts of a certificate the reader walks, around the two pinned ids and `ref`; no release from dev exists yet. */
+function certificateWithRef(ref: string): Buffer {
+  const der = (tag: number, ...parts: Buffer[]): Buffer => {
+    const body = Buffer.concat(parts);
+    return Buffer.concat([Buffer.from([tag, 0x82, body.length >> 8, body.length & 0xff]), body]);
+  };
+  const extension = (oid: Buffer, value: string) =>
+    der(0x30, Buffer.from([0x06, oid.length]), oid, der(0x04, utf8String(value)));
+  const extensions = [
+    extension(REPOSITORY_ID_OID, REPOSITORY_ID),
+    extension(OWNER_ID_OID, OWNER_ID),
+    extension(REPOSITORY_REF_OID, ref),
+  ];
+  return der(0x30, der(0x30, der(0xa3, der(0x30, ...extensions))));
+}
+
 type Mutation = { name: string; mutate: (der: Buffer) => Buffer; says: string };
 
 const MUTATIONS: Mutation[] = [
@@ -181,6 +198,22 @@ const MUTATIONS: Mutation[] = [
         Buffer.concat([Buffer.from([0x13, REPOSITORY_ID.length]), Buffer.from(REPOSITORY_ID)]),
       ),
     says: `Source Repository Identifier is not ${REPOSITORY_ID}`,
+  },
+  // The identity still names the workflow on main: another branch only called it.
+  {
+    name: 'another branch as its ref',
+    mutate: (der) => replaceOnce(der, utf8String('refs/heads/main'), utf8String('refs/heads/evil')),
+    says: 'Source Repository Ref is neither refs/heads/main nor refs/heads/dev',
+  },
+  {
+    name: 'a tag as its ref',
+    mutate: (der) => replaceOnce(der, utf8String('refs/heads/main'), utf8String('refs/tags/v9.99')),
+    says: 'Source Repository Ref is neither refs/heads/main nor refs/heads/dev',
+  },
+  {
+    name: 'no ref extension',
+    mutate: (der) => replaceOnce(der, REPOSITORY_REF_OID, Buffer.from('2B0601040183BF300163', 'hex')),
+    says: 'no single Source Repository Ref',
   },
   {
     name: 'a truncated certificate',
@@ -263,6 +296,17 @@ for (const [label, check] of [
       const dir = workDir();
       const bundle = bundleWithCertificate(POST_RENAME, certificateDer(POST_RENAME), dir, 'same.bundle');
       expect(check(bundle, dir).exitCode).toBe(0);
+    });
+
+    test('a run on main or on dev is accepted, and nothing that only looks like one', () => {
+      const dir = workDir();
+      const exit = (ref: string) =>
+        check(bundleWithCertificate(POST_RENAME, certificateWithRef(ref), dir, 'ref.bundle'), dir).exitCode;
+      expect(exit('refs/heads/main')).toBe(0);
+      expect(exit('refs/heads/dev')).toBe(0);
+      for (const ref of ['refs/heads/dev2', 'refs/heads/de', 'refs/heads/x/dev', 'refs/tags/dev', 'dev']) {
+        expect(exit(ref), ref).toBe(1);
+      }
     });
 
     for (const mutation of MUTATIONS) {
@@ -434,13 +478,21 @@ describe('install.sh — cosign verification', () => {
     const accepted = (value: string) => patterns.filter((pattern) => new RegExp(pattern).test(value)).length;
 
     expect(accepted(identity('automagik-si'))).toBe(1);
+    expect(accepted(identity('automagik-si', 'sign-attest.yml', 'refs/heads/dev'))).toBe(1);
     expect(accepted(identity('automagik-dev'))).toBe(1);
     for (const refused of [
       identity('automagik-other'),
       identity('automagik-si-team'),
       identity('automagik-si', 'release-publish.yml'),
       identity('automagik-dev', 'another.yml'),
-      identity('automagik-si', 'sign-attest.yml', 'refs/heads/dev'),
+      identity('automagik-si', 'release-publish.yml', 'refs/heads/dev'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/heads/dev-evil'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/heads/feat/dev'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/heads/v7'),
+      identity('automagik-si', 'sign-attest.yml', 'refs/tags/dev'),
+      identity('automagik-other', 'sign-attest.yml', 'refs/heads/dev'),
+      // Nothing under the name before the rename was signed from dev.
+      identity('automagik-dev', 'sign-attest.yml', 'refs/heads/dev'),
       identity('automagik-dev', 'sign-attest.yml', 'refs/tags/v1'),
       `${identity('automagik-si')}-suffix`,
       `prefix-${identity('automagik-dev')}`,
@@ -611,6 +663,9 @@ describe.skipIf(!HAS_JQ)('install.sh — gh attestation verification', () => {
     ['another repository id', (c: Record<string, string>) => Object.assign(c, { sourceRepositoryIdentifier: '1' })],
     ['another owner id', (c: Record<string, string>) => Object.assign(c, { sourceRepositoryOwnerIdentifier: '1' })],
     ['no repository id', (c: Record<string, string>) => Reflect.deleteProperty(c, 'sourceRepositoryIdentifier')],
+    ['another ref', (c: Record<string, string>) => Object.assign(c, { sourceRepositoryRef: 'refs/heads/evil' })],
+    ['a tag as its ref', (c: Record<string, string>) => Object.assign(c, { sourceRepositoryRef: 'refs/tags/dev' })],
+    ['no ref', (c: Record<string, string>) => Reflect.deleteProperty(c, 'sourceRepositoryRef')],
   ] as const) {
     test(`an attestation gh verifies is not enough with ${name}`, () => {
       const dir = workDir();
@@ -624,6 +679,18 @@ describe.skipIf(!HAS_JQ)('install.sh — gh attestation verification', () => {
       expect(result.exitCode).toBe(4);
     });
   }
+
+  test('an attestation of a run on dev is accepted', () => {
+    const result = downloadAndVerify({
+      bundle: PRE_RENAME,
+      gh: {
+        repo: 'automagik-si/genie',
+        result: resultFile(workDir(), (c) => Object.assign(c, { sourceRepositoryRef: 'refs/heads/dev' })),
+      },
+    });
+    expect(result.stderr).toContain('gh attestation: OK');
+    expect(result.exitCode).toBe(0);
+  });
 
   test('an empty verification result is not an acceptance', () => {
     const dir = workDir();

@@ -26,7 +26,7 @@ afterEach(() => {
 interface Stubs {
   cosignExit?: number;
   slsaExit?: number;
-  /** cosign accepts only an identity naming this repository (default: any). */
+  /** cosign accepts only an identity holding this text (default: any). */
   cosignAccepts?: string;
   /** The bundle laid beside the tarball (default: the real post-rename one). */
   bundleFrom?: string;
@@ -44,7 +44,7 @@ function fixture(stubs: Stubs & { bundle?: boolean; intoto?: boolean }) {
   const stub = join(root, 'stub');
   mkdirSync(stub, { recursive: true });
   const accepts = stubs.cosignAccepts
-    ? `case "$*" in *"/${stubs.cosignAccepts}/"*) exit 0 ;; *) exit 1 ;; esac`
+    ? `case "$*" in *"${stubs.cosignAccepts}"*) exit 0 ;; *) exit 1 ;; esac`
     : `exit ${stubs.cosignExit ?? 0}`;
   writeFileSync(join(stub, 'cosign'), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${join(root, 'cosign.log')}'\n${accepts}\n`);
   writeFileSync(
@@ -106,7 +106,7 @@ describe('verify-release.sh (F31b — real asset scheme)', () => {
   });
 
   test('a release signed under the current name is checked against that name', () => {
-    const { root, stub, tarball } = fixture({ cosignAccepts: 'automagik-si/genie' });
+    const { root, stub, tarball } = fixture({ cosignAccepts: '/automagik-si/genie/' });
     const run = verifyLocal(stub, tarball);
     expect(run.exitCode).toBe(0);
     const cosign = readFileSync(join(root, 'cosign.log'), 'utf8').trim().split('\n');
@@ -115,27 +115,48 @@ describe('verify-release.sh (F31b — real asset scheme)', () => {
       '--certificate-identity-regexp ^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$ ',
     );
     expect(cosign[0]).toContain('--certificate-oidc-issuer https://token.actions.githubusercontent.com ');
-    expect(readFileSync(join(root, 'slsa.log'), 'utf8')).toContain('--source-uri github.com/automagik-si/genie ');
+    expect(readFileSync(join(root, 'slsa.log'), 'utf8')).toContain(
+      '--source-uri github.com/automagik-si/genie --source-branch main',
+    );
     expect(run.stdout.toString()).toContain('repository id 1030039430');
   });
 
-  test('a release signed before the rename verifies under the name it was signed with', () => {
-    const { root, stub, tarball } = fixture({ cosignAccepts: 'automagik-dev/genie', bundleFrom: PRE_RENAME_BUNDLE });
+  test('a release signed from dev must carry provenance from dev', () => {
+    const { root, stub, tarball } = fixture({ cosignAccepts: 'refs/heads/dev$' });
     const run = verifyLocal(stub, tarball);
     expect(run.exitCode).toBe(0);
     const cosign = readFileSync(join(root, 'cosign.log'), 'utf8').trim().split('\n');
     expect(cosign).toHaveLength(2);
     expect(cosign[1]).toContain(
+      '--certificate-identity-regexp ^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/dev$ ',
+    );
+    expect(readFileSync(join(root, 'slsa.log'), 'utf8')).toContain(
+      '--source-uri github.com/automagik-si/genie --source-branch dev',
+    );
+  });
+
+  test('a release signed before the rename verifies under the name it was signed with', () => {
+    const { root, stub, tarball } = fixture({ cosignAccepts: '/automagik-dev/genie/', bundleFrom: PRE_RENAME_BUNDLE });
+    const run = verifyLocal(stub, tarball);
+    expect(run.exitCode).toBe(0);
+    const cosign = readFileSync(join(root, 'cosign.log'), 'utf8').trim().split('\n');
+    expect(cosign).toHaveLength(3);
+    expect(cosign[2]).toContain(
       '--certificate-identity-regexp ^https://github\\.com/automagik-dev/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$ ',
     );
-    expect(readFileSync(join(root, 'slsa.log'), 'utf8')).toContain('--source-uri github.com/automagik-dev/genie ');
+    expect(readFileSync(join(root, 'slsa.log'), 'utf8')).toContain(
+      '--source-uri github.com/automagik-dev/genie --source-branch main',
+    );
   });
 
   test('a third repository name is never offered to cosign', () => {
-    const { root, stub, tarball } = fixture({ cosignAccepts: 'another-owner/genie' });
+    const { root, stub, tarball } = fixture({ cosignAccepts: '/another-owner/genie/' });
     const run = verifyLocal(stub, tarball);
     expect(run.exitCode).toBe(2);
-    expect(readFileSync(join(root, 'cosign.log'), 'utf8').trim().split('\n')).toHaveLength(2);
+    const offered = readFileSync(join(root, 'cosign.log'), 'utf8').trim().split('\n');
+    expect(offered).toHaveLength(3);
+    // The old name with the dev branch was never a signer.
+    expect(offered.filter((call) => /automagik-dev.*refs\/heads\/dev/.test(call))).toEqual([]);
   });
 
   test('a bundle cosign accepts exits 2 when its certificate carries another repository id', () => {
