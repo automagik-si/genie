@@ -165,7 +165,7 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_CHANNEL: ${{ inputs.channel }}
+          RELEASE_EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
           PACKAGE_VERSION="$(node -p "require('./package.json').version")"
@@ -179,9 +179,11 @@ jobs:
             exit 1
           }
           if [[ "${VERSION}" != "${PACKAGE_VERSION}" ]]; then
-            case "${INPUT_CHANNEL}" in
-              stable)
-                echo "Authenticated ${INPUT_CHANNEL} promotion stamps immutable version ${VERSION} over source ${PACKAGE_VERSION}"
+            # A release somebody starts gets a fresh version over its source
+            # commit. version.yml commits the version before it starts one.
+            case "${RELEASE_EVENT}" in
+              workflow_dispatch)
+                echo "A release started by hand stamps version ${VERSION} over source ${PACKAGE_VERSION}"
                 ;;
               *)
                 echo "::error::requested release version '${VERSION}' does not match source package '${PACKAGE_VERSION}'"

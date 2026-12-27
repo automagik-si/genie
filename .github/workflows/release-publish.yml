@@ -27,8 +27,8 @@ name: Release Publish
 #     genie-<version>-<platform>.tar.gz
 
 on:
-  # Reusable from the release chain of main or dev. Stable manual recovery
-  # routes through release.yml; dev routes through version.yml. There is no
+  # Reusable from the release chain of main or dev. A release started by hand
+  # comes through release.yml, an automatic dev one through version.yml. No
   # caller-admission job, no candidate smoke and no separate security gate
   # (owner decision 2026-11-05); publish waits on the signed delivery evidence
   # and its production-verifier compatibility check.
@@ -541,9 +541,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
-      # No reviewers: dev stays automatic. The environment is restricted
-      # to main and dev and holds the sole credential (the RELEASE_MANIFESTS App
-      # key) allowed to push the .well-known manifests through their rulesets.
+      # No reviewers: dev stays automatic. The environment admits only the
+      # branches that release (main; dev has to be added before the first
+      # release from there) and holds the sole credential (the
+      # RELEASE_MANIFESTS App key) allowed to push the .well-known manifests.
       name: release-manifests
     permissions:
       contents: read
@@ -569,7 +570,8 @@ jobs:
     #   3. Store its credentials as environment secrets in the
     #      `release-manifests` environment (Settings → Environments):
     #      RELEASE_MANIFESTS_APP_ID and RELEASE_MANIFESTS_APP_PRIVATE_KEY.
-    #   4. Add the App as a bypass actor on the `main` ruleset:
+    #   4. Add the App as a bypass actor on the ruleset of each branch that
+    #      releases (main 9203218, dev 30533166):
     #      gh api repos/automagik-si/genie/rulesets/9203218 -X PUT \
     #        -f 'bypass_actors[][actor_type=Integration]' \
     #        -F 'bypass_actors[][actor_id]=<APP_ID>' \

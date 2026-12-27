@@ -160,10 +160,31 @@ function verifyTarball(path: string, version: string): void {
   }
 }
 
+/** The delivery evidence of one tarball, checked against the branch that signed it. */
+export function deliveryAttestationCommand(descriptorPath: string, signer: 'main' | 'dev'): string[] {
+  return [
+    'gh',
+    'attestation',
+    'verify',
+    descriptorPath,
+    '--bundle',
+    `${descriptorPath}.sigstore.json`,
+    '--repo',
+    repository,
+    '--predicate-type',
+    DELIVERY_EVIDENCE_PREDICATE_TYPE,
+    '--cert-identity',
+    deliveryEvidenceWorkflowIdentity(repository, signer),
+    '--source-ref',
+    `refs/heads/${signer}`,
+    '--format',
+    'json',
+  ];
+}
+
 function verifyDescriptor(path: string, name: string, version: string, channel: 'stable' | 'dev'): string {
   nonempty(`${path}.bundle`, `signature sidecar of ${name}`);
   nonempty(`${path}.intoto.jsonl`, `provenance sidecar of ${name}`);
-  const signer = controlBranch();
   const descriptorPath = `${path}.${channel}.delivery.json`;
   const descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'));
   const platform = platforms.find((value) => name === `genie-${version}-${value}.tar.gz`);
@@ -182,27 +203,7 @@ function verifyDescriptor(path: string, name: string, version: string, channel: 
   runNetwork(['bash', join(import.meta.dir, 'verify-release.sh'), '--local', path], `signature verification (${name})`);
   nonempty(`${descriptorPath}.sigstore.json`, `delivery-evidence attestation of ${name}`);
   const verified = JSON.parse(
-    runNetwork(
-      [
-        'gh',
-        'attestation',
-        'verify',
-        descriptorPath,
-        '--bundle',
-        `${descriptorPath}.sigstore.json`,
-        '--repo',
-        repository,
-        '--predicate-type',
-        DELIVERY_EVIDENCE_PREDICATE_TYPE,
-        '--cert-identity',
-        deliveryEvidenceWorkflowIdentity(repository, signer),
-        '--source-ref',
-        `refs/heads/${signer}`,
-        '--format',
-        'json',
-      ],
-      `delivery-evidence attestation (${name})`,
-    ),
+    runNetwork(deliveryAttestationCommand(descriptorPath, controlBranch()), `delivery-evidence attestation (${name})`),
   );
   if (
     !Array.isArray(verified) ||

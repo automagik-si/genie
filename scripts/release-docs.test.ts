@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..');
@@ -258,11 +259,15 @@ describe('Group E release and documentation contracts', () => {
   });
 
   test('the release chain signs for the branch it runs on, and names no branch itself', () => {
-    for (const path of ['sign-attest.yml', 'release-publish.yml']) {
+    const chain = { 'sign-attest.yml': { RELEASE_EVENT: '${{ github.event_name }}' }, 'release-publish.yml': {} };
+    for (const [path, more] of Object.entries(chain)) {
       const workflow = read(`.github/workflows/${path}`);
-      expect(workflow).toContain('CONTROL_REF: ${{ github.ref }}');
+      // Every step and every script they call reads the branch from here.
+      expect((Bun.YAML.parse(workflow) as { env: unknown }).env).toEqual({ CONTROL_REF: '${{ github.ref }}', ...more });
       const code = workflow.split('\n').filter((line) => !/^\s*#/.test(line));
-      expect(code.filter((line) => /refs\/heads\/main|--source-branch main|origin\/main/.test(line))).toEqual(
+      expect(
+        code.filter((line) => /refs\/heads\/(main|dev)|--source-branch (main|dev)|origin[ /](main|dev)/.test(line)),
+      ).toEqual(
         // The one place that decides which branch may sign what.
         path === 'sign-attest.yml'
           ? [
@@ -275,9 +280,16 @@ describe('Group E release and documentation contracts', () => {
 
   test('only main signs a stable release, and dev signs only what was built from dev', () => {
     const workflow = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
-      jobs: { prepare: { steps: Array<{ name: string; run?: string }> } };
+      jobs: {
+        prepare: { needs?: unknown; steps: Array<{ name: string; run?: string }> };
+        provenance: { needs: unknown };
+        sign: { needs: unknown };
+      };
     };
-    // It is the first step of the first job: nothing has been signed yet.
+    // It is the first step of the first job, and both jobs that sign wait for that one.
+    expect(workflow.jobs.prepare.needs).toBeUndefined();
+    expect(workflow.jobs.provenance.needs).toEqual(['prepare']);
+    expect(workflow.jobs.sign.needs).toEqual(['prepare', 'provenance']);
     const step = workflow.jobs.prepare.steps[0];
     expect(step.name).toBe('Refuse a branch and channel that may not be signed');
     const allowed: string[] = [];
@@ -296,6 +308,31 @@ describe('Group E release and documentation contracts', () => {
       'refs/heads/main dev dev',
       'refs/heads/dev dev dev',
     ]);
+  });
+
+  test('a release started by hand may carry a fresh version over the source, an automatic one may not', () => {
+    const workflow = Bun.YAML.parse(read('.github/workflows/build-tarballs.yml')) as {
+      jobs: { build: { steps: Array<{ id?: string; run?: string; env?: Record<string, string> }> } };
+    };
+    const step = workflow.jobs.build.steps.find(({ id }) => id === 'ver');
+    expect(step?.env?.RELEASE_EVENT).toBe('${{ github.event_name }}');
+    const root = mkdtempSync(join(tmpdir(), 'genie-stamp-'));
+    try {
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '6.261226.1' }));
+      const resolve = (version: string, event: string) => {
+        const env = { PATH: process.env.PATH, GITHUB_OUTPUT: join(root, 'out'), INPUT_CHANNEL: 'dev' };
+        return Bun.spawnSync(['bash', '-c', step?.run as string], {
+          cwd: root,
+          env: { ...env, INPUT_VERSION: version, RELEASE_EVENT: event },
+        }).exitCode;
+      };
+      expect(resolve('6.261228.2', 'workflow_dispatch')).toBe(0);
+      expect(readFileSync(join(root, 'out'), 'utf8')).toBe('version=6.261228.2\n');
+      expect(resolve('6.261228.2', 'workflow_run')).toBe(1);
+      expect(resolve('6.261226.1', 'workflow_run')).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('delivery evidence becomes publicly immutable before exact manifest CAS', () => {
@@ -485,8 +522,7 @@ describe('Group E release and documentation contracts', () => {
     expect(version).toContain('git tag "v${VERSION}" HEAD');
     expect(version).toContain('name: Push fresh immutable promotion tag');
     expect(version).toContain('git push origin "refs/tags/v${VERSION}"');
-    expect(build).toContain('stable)');
-    expect(build).toContain('Authenticated ${INPUT_CHANNEL} promotion stamps immutable version');
+    expect(build).toContain('A release started by hand stamps version ${VERSION} over source');
     const buildCall = release.split('\n  build:')[1]?.split('\n  sign-attest:')[0] ?? '';
     expect(buildCall).toContain('channel: ${{ inputs.channel }}');
     expect(assets).toContain('refusing to mutate an incomplete published immutable release');
