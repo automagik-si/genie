@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import {
   DELIVERY_EVIDENCE_PREDICATE_TYPE,
   DELIVERY_EVIDENCE_REPOSITORY,
-  DELIVERY_EVIDENCE_WORKFLOW_IDENTITY,
+  deliveryEvidenceWorkflowIdentity,
 } from '../src/lib/delivery-evidence-verify.js';
 import { extractTarball, sha256File } from './release-archive-safety.js';
 import { assertReleaseVersion, verifyReleasePayloadVersion } from './release-payload-version.js';
@@ -44,6 +44,13 @@ export const DSH_PLUGIN_MEMBERS = [
 export const LOADER_PLUGIN_MEMBERS = ['agent.cordis.yml', 'cordis.patch.yml', 'README.md', 'dist/index.js'] as const;
 
 const repository = DELIVERY_EVIDENCE_REPOSITORY;
+
+/** The branch whose workflow files signed the release: main, unless CONTROL_REF names dev. */
+export function controlBranch(ref: string = process.env.CONTROL_REF ?? 'refs/heads/main'): 'main' | 'dev' {
+  if (ref === 'refs/heads/main') return 'main';
+  if (ref === 'refs/heads/dev') return 'dev';
+  throw new Error(`a release is signed from main or dev, not from ${ref}`);
+}
 
 /**
  * Network-step budgets. A flat cap across every step is what produced the
@@ -156,6 +163,7 @@ function verifyTarball(path: string, version: string): void {
 function verifyDescriptor(path: string, name: string, version: string, channel: 'stable' | 'dev'): string {
   nonempty(`${path}.bundle`, `signature sidecar of ${name}`);
   nonempty(`${path}.intoto.jsonl`, `provenance sidecar of ${name}`);
+  const signer = controlBranch();
   const descriptorPath = `${path}.${channel}.delivery.json`;
   const descriptor = JSON.parse(readFileSync(descriptorPath, 'utf8'));
   const platform = platforms.find((value) => name === `genie-${version}-${value}.tar.gz`);
@@ -187,9 +195,9 @@ function verifyDescriptor(path: string, name: string, version: string, channel: 
         '--predicate-type',
         DELIVERY_EVIDENCE_PREDICATE_TYPE,
         '--cert-identity',
-        DELIVERY_EVIDENCE_WORKFLOW_IDENTITY,
+        deliveryEvidenceWorkflowIdentity(repository, signer),
         '--source-ref',
-        'refs/heads/main',
+        `refs/heads/${signer}`,
         '--format',
         'json',
       ],

@@ -6,10 +6,16 @@ set -euo pipefail
 : "${VERSION:?VERSION is required}"
 [[ "$RELEASE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || exit 2
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+# The branch whose workflow files run this release, and so the one the signature names.
+: "${CONTROL_REF:?CONTROL_REF is required}"
+case "$CONTROL_REF" in
+  refs/heads/main|refs/heads/dev) ;;
+  *) echo "a release is signed from main or dev, not from ${CONTROL_REF}" >&2; exit 2 ;;
+esac
 
 BUILDER_ID='https://github.com/slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@refs/tags/v2.1.0'
-CONTROL_URI="git+https://github.com/${RELEASE_REPOSITORY}@refs/heads/main"
-STABLE_ENTRY_POINT='.github/workflows/release.yml'
+CONTROL_URI="git+https://github.com/${RELEASE_REPOSITORY}@${CONTROL_REF}"
+DISPATCH_ENTRY_POINT='.github/workflows/release.yml'
 AUTOMATED_ENTRY_POINT='.github/workflows/version.yml'
 
 verify_common() {
@@ -17,6 +23,7 @@ verify_common() {
   jq -e \
     --arg builder_id "$BUILDER_ID" \
     --arg control_uri "$CONTROL_URI" \
+    --arg control_ref "$CONTROL_REF" \
     --arg control_sha "$control_sha" \
     --arg entry_point "$entry_point" \
     --arg event_name "$event_name" \
@@ -29,7 +36,7 @@ verify_common() {
       .predicate.invocation.configSource.digest.sha1 == $control_sha and
       .predicate.invocation.configSource.entryPoint == $entry_point and
       .predicate.invocation.environment.github_event_name == $event_name and
-      .predicate.invocation.environment.github_ref == "refs/heads/main" and
+      .predicate.invocation.environment.github_ref == $control_ref and
       .predicate.invocation.environment.github_sha1 == $control_sha and
       any(.predicate.materials[];
         .uri == $control_uri and .digest.sha1 == $control_sha)
@@ -113,18 +120,24 @@ verify_exact() {
   : "${SOURCE_BRANCH:?SOURCE_BRANCH is required}"
   : "${SOURCE_CI_RUN_ID:?SOURCE_CI_RUN_ID is required}"
   : "${CONTROL_SHA:?CONTROL_SHA is required}"
+  : "${RELEASE_EVENT:?RELEASE_EVENT is required}"
   [[ -f "$input" ]] || exit 64
   [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 2
   [[ "$SOURCE_CI_RUN_ID" =~ ^[0-9]+$ ]] || exit 2
   case "$CHANNEL" in stable|dev) ;; *) exit 2 ;; esac
   case "$SOURCE_BRANCH" in main|dev) ;; *) exit 2 ;; esac
-  if [[ "$CHANNEL" == "stable" ]]; then
-    verify_common "$input" "$CONTROL_SHA" "$STABLE_ENTRY_POINT" workflow_dispatch
-    verify_dispatch_parameters "$input" true
-  else
-    verify_common "$input" "$CONTROL_SHA" "$AUTOMATED_ENTRY_POINT" workflow_run
-    verify_automated_event "$input" true
-  fi
+  # A person starts release.yml, for either channel. version.yml starts dev by itself, never stable.
+  case "${CHANNEL}:${RELEASE_EVENT}" in
+    stable:workflow_dispatch|dev:workflow_dispatch)
+      verify_common "$input" "$CONTROL_SHA" "$DISPATCH_ENTRY_POINT" workflow_dispatch
+      verify_dispatch_parameters "$input" true
+      ;;
+    dev:workflow_run)
+      verify_common "$input" "$CONTROL_SHA" "$AUTOMATED_ENTRY_POINT" workflow_run
+      verify_automated_event "$input" true
+      ;;
+    *) exit 2 ;;
+  esac
 }
 
 verify_exact_subject() {
@@ -133,12 +146,12 @@ verify_exact_subject() {
   [[ "$ARTIFACT_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 2
   verify_exact "$input"
   jq -ce \
-    --arg channel "$CHANNEL" \
+    --arg release_event "$RELEASE_EVENT" \
     --arg artifact_sha256 "$ARTIFACT_SHA256" \
     '
       select(any(.subject[]?; .digest.sha256 == $artifact_sha256)) |
       .predicate.invocation as $invocation |
-      (if $channel == "stable" then
+      (if $release_event == "workflow_dispatch" then
         $invocation.parameters.event_inputs |
         {
           sourceSha: .source_sha,
@@ -171,7 +184,7 @@ verify_reusable() {
   [[ "$control_sha" =~ ^[0-9a-f]{40}$ ]] || exit 3
   entry_point="$(jq -er '.predicate.invocation.configSource.entryPoint | strings' "$input")" || exit 3
   case "$entry_point" in
-    "$STABLE_ENTRY_POINT")
+    "$DISPATCH_ENTRY_POINT")
       verify_common "$input" "$control_sha" "$entry_point" workflow_dispatch
       verify_dispatch_parameters "$input" false
       ;;

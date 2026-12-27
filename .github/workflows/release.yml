@@ -2,7 +2,9 @@ name: Release
 
 # Release orchestrator: build -> sign-attest -> publish. Automated dev releases
 # are called by version.yml with the exact tag SHA and source CI run; stable is
-# a manual dispatch. There is no approval step and no caller/provenance guard
+# a manual dispatch from main. A dev release can be started by hand too, from
+# main or dev: the branch the run starts on is the one that signs, and
+# sign-attest.yml refuses every other combination. There is no approval step and no caller/provenance guard
 # (owner decision 2026-11-05): signing, the signed delivery evidence and the
 # production-verifier compatibility check are the release's remaining checks.
 
@@ -14,11 +16,12 @@ on:
         required: true
         type: string
       channel:
-        description: 'Release channel (stable is the only manual channel)'
+        description: 'Release channel (stable only from main)'
         required: true
         type: choice
         options:
           - stable
+          - dev
       source_sha:
         description: 'Exact commit SHA to build (the v<version> commit for dev)'
         required: true

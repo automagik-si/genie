@@ -12,6 +12,7 @@ import { stampReleasePayloadVersion } from './release-payload-version';
 import {
   DSH_PLUGIN_MEMBERS,
   LOADER_PLUGIN_MEMBERS,
+  controlBranch,
   runNetwork,
   verifyArtifacts,
 } from './verify-dsh-genie-board-release';
@@ -398,4 +399,9 @@ exit 1`);
     );
     expect(forbidden.calls()).toBe(1);
   });
+});
+test('the delivery evidence is checked against the branch that signed, main unless told dev', () => {
+  expect(controlBranch('refs/heads/main')).toBe('main');
+  expect(controlBranch('refs/heads/dev')).toBe('dev');
+  for (const ref of ['refs/heads/feature', 'refs/tags/dev', 'dev', '']) expect(() => controlBranch(ref)).toThrow(ref);
 });

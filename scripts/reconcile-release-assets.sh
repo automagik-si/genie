@@ -17,6 +17,14 @@ DIST_DIR="${DIST_DIR:-dist}"
   echo "invalid release repository: ${RELEASE_REPOSITORY}" >&2
   exit 2
 }
+# The branch whose workflow files run this release, and so the one the signature names.
+: "${CONTROL_REF:?CONTROL_REF is required}"
+case "$CONTROL_REF" in
+  refs/heads/main|refs/heads/dev) ;;
+  *) echo "a release is signed from main or dev, not from ${CONTROL_REF}" >&2; exit 2 ;;
+esac
+# release-generic-provenance.sh and release-native-predicate.sh read it too.
+export CONTROL_REF
 [[ -d "$DIST_DIR" && ! -L "$DIST_DIR" ]] || {
   echo "release asset directory must be a physical directory: ${DIST_DIR}" >&2
   exit 3
@@ -234,30 +242,30 @@ verify_inventory() {
     tarball="$inventory/genie-${VERSION}-${platform}.tar.gz"
     cosign verify-blob \
       --bundle "${tarball}.bundle" \
-      --certificate-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@refs/heads/main" \
+      --certificate-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@${CONTROL_REF}" \
       --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
       "$tarball"
     generic_result="$WORK_ROOT/generic-${platform}.json"
     slsa-verifier verify-artifact "$tarball" \
       --provenance-path "${tarball}.intoto.jsonl" \
       --source-uri "github.com/${RELEASE_REPOSITORY}" \
-      --source-branch main \
+      --source-branch "${CONTROL_REF#refs/heads/}" \
       --print-provenance >"$generic_result"
     bash "$(dirname "$0")/release-generic-provenance.sh" verify-reusable "$generic_result"
     result="$WORK_ROOT/native-${platform}.json"
     gh_retry gh attestation verify "$tarball" \
       --repo "$RELEASE_REPOSITORY" \
       --predicate-type "https://github.com/${RELEASE_REPOSITORY}/release-tarballs/v1" \
-      --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@refs/heads/main" \
-      --source-ref refs/heads/main \
+      --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@${CONTROL_REF}" \
+      --source-ref "$CONTROL_REF" \
       --format json >"$result"
     remote_control_sha="$(bash "$(dirname "$0")/release-native-predicate.sh" reusable-control-sha "$result")"
     exact_result="$WORK_ROOT/native-exact-${platform}.json"
     gh_retry gh attestation verify "$tarball" \
       --repo "$RELEASE_REPOSITORY" \
       --predicate-type "https://github.com/${RELEASE_REPOSITORY}/release-tarballs/v1" \
-      --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@refs/heads/main" \
-      --source-ref refs/heads/main \
+      --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@${CONTROL_REF}" \
+      --source-ref "$CONTROL_REF" \
       --source-digest "$remote_control_sha" \
       --signer-digest "$remote_control_sha" \
       --format json >"$exact_result"
@@ -278,8 +286,8 @@ verify_inventory() {
         --bundle "$bundle" \
         --repo "$RELEASE_REPOSITORY" \
         --predicate-type "https://github.com/${RELEASE_REPOSITORY}/delivery-evidence/v1" \
-        --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/release-publish.yml@refs/heads/main" \
-        --source-ref refs/heads/main \
+        --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/release-publish.yml@${CONTROL_REF}" \
+        --source-ref "$CONTROL_REF" \
         --format json >"$delivery_result"
       jq -e --slurpfile descriptor "$descriptor" \
         'length == 1 and .[0].verificationResult.statement.predicate == $descriptor[0]' \

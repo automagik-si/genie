@@ -11,7 +11,7 @@ name: Release Publish
 # signatures from Sigstore Rekor without any custom verification server.
 #
 # Trigger chain:
-#   release.yml@main (stable) OR version.yml@main (dev)
+#   release.yml (stable from main, dev from main or dev) OR version.yml (dev)
 #     → Build Tarballs → Sign + Attest → THIS
 # All artifacts are from one workflow run; there is no standalone dispatch or
 # external run-id recovery path.
@@ -22,12 +22,12 @@ name: Release Publish
 #   # OR via cosign:
 #   cosign verify-blob \
 #     --bundle genie-<version>-<platform>.tar.gz.bundle \
-#     --certificate-identity-regexp "^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/main$" \
+#     --certificate-identity-regexp "^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/(main|dev)$" \
 #     --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
 #     genie-<version>-<platform>.tar.gz
 
 on:
-  # Reusable from the main-controlled release chain. Stable manual recovery
+  # Reusable from the release chain of main or dev. Stable manual recovery
   # routes through release.yml; dev routes through version.yml. There is no
   # caller-admission job, no candidate smoke and no separate security gate
   # (owner decision 2026-11-05); publish waits on the signed delivery evidence
@@ -68,6 +68,10 @@ concurrency:
   queue: max
   cancel-in-progress: false   # never cancel an in-flight publish
 
+env:
+  # The branch whose workflow files run: it signs, and its .well-known/v2 names the version.
+  CONTROL_REF: ${{ github.ref }}
+
 permissions:
   contents: read               # each privileged job narrows/elevates explicitly
   attestations: read           # verify any complete published inventory before reuse
@@ -99,7 +103,7 @@ jobs:
           # release carries 12 that can never be extended, and
           # reconcile-channel-manifests.sh now derives a deterministic
           # midnight-UTC released_at that no longer cmp-matches the wall-clock
-          # timestamps already committed to main. Both failures land AFTER the
+          # timestamps already committed. Both failures land AFTER the
           # release is published and locked, so refuse the run here instead.
           # Always allocate a fresh version (version.yml allocates max-plus-one
           # and pushes a fresh tag). See automagik-si/genie#2674.
@@ -151,7 +155,7 @@ jobs:
 
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
-          # Release controls come from the main commit that runs this
+          # Release controls come from the commit that runs this
           # workflow. Candidate bytes arrive only through signed artifacts.
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -538,8 +542,8 @@ jobs:
     timeout-minutes: 10
     environment:
       # No reviewers: dev stays automatic. The environment is restricted
-      # to main and holds the sole credential (the RELEASE_MANIFESTS App key)
-      # allowed to push the .well-known manifests through the main ruleset.
+      # to main and dev and holds the sole credential (the RELEASE_MANIFESTS App
+      # key) allowed to push the .well-known manifests through their rulesets.
       name: release-manifests
     permissions:
       contents: read
@@ -575,7 +579,7 @@ jobs:
     #      RELEASE_MANIFESTS_DEPLOY_KEY environment secret.
     #
     # The App token is minted per run and expires in ~1h, so no long-lived
-    # push credential to main exists anywhere.
+    # push credential to main or dev exists anywhere.
     # (Kept in the workflow header because docs/ is a submodule; mirror this
     #  into docs/release-process.mdx when that submodule is next updated.)
     # -----------------------------------------------------------------------
@@ -597,8 +601,8 @@ jobs:
             missing=1
           fi
           if [[ "${missing}" -ne 0 ]]; then
-            echo "::error::Without App credentials actions/checkout silently falls back to github-actions[bot], whose push to protected main is rejected (misreported below as a CAS race)." >&2
-            echo "::error::Fix: create an org-owned App with contents:read+write on automagik-si/genie only, store its id/private key as the RELEASE_MANIFESTS_APP_ID and RELEASE_MANIFESTS_APP_PRIVATE_KEY environment secrets, and add the App as an Integration bypass actor on the 'main' ruleset. See this job's HUMAN SETUP header." >&2
+            echo "::error::Without App credentials actions/checkout silently falls back to github-actions[bot], whose push to a protected branch is rejected (misreported below as a CAS race)." >&2
+            echo "::error::Fix: create an org-owned App with contents:read+write on automagik-si/genie only, store its id/private key as the RELEASE_MANIFESTS_APP_ID and RELEASE_MANIFESTS_APP_PRIVATE_KEY environment secrets, and add the App as an Integration bypass actor on the ruleset of main and of dev. See this job's HUMAN SETUP header." >&2
             exit 1
           fi
 
@@ -623,9 +627,10 @@ jobs:
           path: ${{ runner.temp }}/candidate-manifests
 
       # ---------------------------------------------------------------------
-      # Per-channel manifest pointers — committed to main so install.sh +
-      # `genie update` can resolve the current version for each channel via:
-      #   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/.well-known/v2/<channel>.json
+      # Per-channel manifest pointers — committed to the branch that signed, so
+      # install.sh + `genie update` can resolve the current version for each
+      # channel. They read both branches and take the newer answer:
+      #   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/<main|dev>/.well-known/v2/<channel>.json
       #
       # Filename map (per wish release-channel-dev, 2026-05-11):
       #   stable → latest.json     (kept for back-compat with v1 manifest layout)
@@ -648,16 +653,17 @@ jobs:
           git config user.name "release-bot"
           git config user.email "release-bot@namastex.com"
           # Preserve the helper from this admitted control commit. Each retry
-          # evaluates it against a freshly fetched main tree; a concurrent
+          # evaluates it against a freshly fetched tree; a concurrent
           # writer can cause a non-fast-forward, never a lost/downgraded update.
           MANIFEST_RECONCILER="${RUNNER_TEMP}/reconcile-channel-manifests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.sh"
           cp scripts/reconcile-channel-manifests.sh "$MANIFEST_RECONCILER"
           CANDIDATE_MANIFEST_DIR="${RUNNER_TEMP}/candidate-manifests"
           manifests_reconciled=false
+          BRANCH="${CONTROL_REF#refs/heads/}"
 
           for attempt in 1 2 3 4 5; do
-            git fetch origin main
-            git switch --detach origin/main
+            git fetch origin "$BRANCH"
+            git switch --detach "origin/${BRANCH}"
 
             # Stable fans out to the downstream dev pointer, but each file
             # moves independently and monotonically. An older delayed release
@@ -669,7 +675,7 @@ jobs:
             # are what a genie released before the repository rename reads, and
             # they stay on the last releases it can verify. This job writes
             # .well-known/v2/ only, and stops if the frozen pair differs from
-            # the main it just fetched.
+            # the branch it just fetched.
             if ! git diff --quiet HEAD -- .well-known/latest.json .well-known/dev.json ||
               [[ -n "$(git status --porcelain -- .well-known/latest.json .well-known/dev.json)" ]]; then
               echo "::error::release-manifest.frozen .well-known/latest.json and .well-known/dev.json must not change"
@@ -692,23 +698,23 @@ jobs:
             # Classify the push failure: a non-fast-forward is a genuine CAS
             # race worth retrying; a permission/branch-protection rejection is
             # NOT — retry-looping on it just wastes 5 attempts and misreports a
-            # 403 as "lost a concurrent main update" (the historic misdiagnosis
+            # 403 as "lost a concurrent update" (the historic misdiagnosis
             # that hid the missing-credential bug). Fail loudly and immediately.
-            if push_output="$(git push origin "HEAD:refs/heads/main" 2>&1)"; then
+            if push_output="$(git push origin "HEAD:${CONTROL_REF}" 2>&1)"; then
               printf '%s\n' "$push_output"
               manifests_reconciled=true
               break
             fi
             printf '%s\n' "$push_output" >&2
             if printf '%s' "$push_output" | grep -qiE 'protected branch|GH006|permission to .* denied|not authorized|403|forbidden|remote rejected'; then
-              echo "::error::manifest push to main was REJECTED for lack of permission — this is NOT a concurrent-update CAS race. Either the RELEASE_MANIFESTS App lacks contents:write on ${GITHUB_REPOSITORY}, or it is not a bypass actor on the 'main' ruleset (an empty bypass_actors list rejects every direct push GH013). See this job's HUMAN SETUP header." >&2
+              echo "::error::manifest push to ${BRANCH} was REJECTED for lack of permission — this is NOT a concurrent-update CAS race. Either the RELEASE_MANIFESTS App lacks contents:write on ${GITHUB_REPOSITORY}, or it is not a bypass actor on the ruleset of ${BRANCH} (an empty bypass_actors list rejects every direct push GH013). See this job's HUMAN SETUP header." >&2
               exit 1
             fi
-            echo "::warning ::release-manifest.cas_retry attempt ${attempt}/5: non-fast-forward from a concurrent main update; recomputing"
+            echo "::warning ::release-manifest.cas_retry attempt ${attempt}/5: non-fast-forward from a concurrent update of ${BRANCH}; recomputing"
           done
 
           if [[ "$manifests_reconciled" != true ]]; then
-            echo "::error::manifest push to main failed after 5 monotonic retries; release pointer was not advanced"
+            echo "::error::manifest push to ${BRANCH} failed after 5 monotonic retries; release pointer was not advanced"
             exit 1
           fi
 

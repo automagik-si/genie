@@ -244,7 +244,7 @@ describe('Group E release and documentation contracts', () => {
     expect(signing).toContain('bash scripts/release-native-predicate.sh create');
     expect(signing).toContain('bash scripts/release-native-predicate.sh verify');
     expect(signing).toContain('bash scripts/release-generic-provenance.sh verify-exact');
-    expect(signing).toContain('if [[ "$CHANNEL" == "stable" ]]');
+    expect(signing).toContain('if [[ "$RELEASE_EVENT" == "workflow_dispatch" ]]');
     expect(read('scripts/release-generic-provenance.sh')).toContain(
       "AUTOMATED_ENTRY_POINT='.github/workflows/version.yml'",
     );
@@ -255,6 +255,47 @@ describe('Group E release and documentation contracts', () => {
     // identity, so --signer-workflow must never reappear beside it (observed
     // 2026-07-20: the combination hard-fails gh attestation verify).
     expect(signing).not.toContain('--signer-workflow');
+  });
+
+  test('the release chain signs for the branch it runs on, and names no branch itself', () => {
+    for (const path of ['sign-attest.yml', 'release-publish.yml']) {
+      const workflow = read(`.github/workflows/${path}`);
+      expect(workflow).toContain('CONTROL_REF: ${{ github.ref }}');
+      const code = workflow.split('\n').filter((line) => !/^\s*#/.test(line));
+      expect(code.filter((line) => /refs\/heads\/main|--source-branch main|origin\/main/.test(line))).toEqual(
+        // The one place that decides which branch may sign what.
+        path === 'sign-attest.yml'
+          ? [
+              '            refs/heads/main:stable:main|refs/heads/main:dev:main|refs/heads/main:dev:dev|refs/heads/dev:dev:dev) ;;',
+            ]
+          : [],
+      );
+    }
+  });
+
+  test('only main signs a stable release, and dev signs only what was built from dev', () => {
+    const workflow = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
+      jobs: { prepare: { steps: Array<{ name: string; run?: string }> } };
+    };
+    // It is the first step of the first job: nothing has been signed yet.
+    const step = workflow.jobs.prepare.steps[0];
+    expect(step.name).toBe('Refuse a branch and channel that may not be signed');
+    const allowed: string[] = [];
+    for (const ref of ['refs/heads/main', 'refs/heads/dev', 'refs/heads/feature', 'refs/tags/main', '']) {
+      for (const channel of ['stable', 'dev', '']) {
+        for (const source of ['main', 'dev', '']) {
+          const env = { PATH: process.env.PATH, CONTROL_REF: ref, CHANNEL: channel, SOURCE_BRANCH: source };
+          const { exitCode } = Bun.spawnSync(['bash', '-c', step.run as string], { env });
+          if (exitCode === 0) allowed.push(`${ref} ${channel} ${source}`);
+        }
+      }
+    }
+    expect(allowed).toEqual([
+      'refs/heads/main stable main',
+      'refs/heads/main dev main',
+      'refs/heads/main dev dev',
+      'refs/heads/dev dev dev',
+    ]);
   });
 
   test('delivery evidence becomes publicly immutable before exact manifest CAS', () => {
@@ -303,7 +344,7 @@ describe('Group E release and documentation contracts', () => {
     expect(publishJob).not.toContain('- stable-release-security-gate');
     expect(publishJob).toContain('name: delivery-candidate-manifests');
     expect(manifestsJob).toContain('needs: finalize');
-    expect(manifestsJob).toContain('git push origin "HEAD:refs/heads/main"');
+    expect(manifestsJob).toContain('git push origin "HEAD:${CONTROL_REF}"');
     expect(finalizeJob).toContain('needs: publish');
     expect(finalizeJob).toContain('name: delivery-candidate-manifests');
     expect(finalizeJob.indexOf('bash scripts/reconcile-release-note.sh finalize')).toBeGreaterThan(-1);
@@ -397,14 +438,14 @@ describe('Group E release and documentation contracts', () => {
     expect(publish).not.toContain("inputs.channel == 'stable'");
   });
 
-  test('stable is a manual dispatch with no approval step while dev remains automated', () => {
+  test('stable is a manual dispatch with no approval step; dev is automated and can be started by hand', () => {
     const release = read('.github/workflows/release.yml');
     const version = read('.github/workflows/version.yml');
     const manualInputs = release.split('workflow_dispatch:')[1]?.split('workflow_call:')[0] ?? '';
     const manualChannel = manualInputs.split('channel:')[1]?.split('source_sha:')[0] ?? '';
     expect(release).toContain('workflow_call:');
     expect(manualChannel).toContain('- stable');
-    expect(manualChannel).not.toContain('- dev');
+    expect(manualChannel.match(/- (\w+)$/gm)).toEqual(['- stable', '- dev']);
     expect(release).toContain('group: release-${{ inputs.version }}');
     expect(release).toContain('queue: max');
     expect(release).toContain('cancel-in-progress: false');
@@ -727,7 +768,7 @@ describe('Group E release and documentation contracts', () => {
     expect(workflow).toContain('cp scripts/reconcile-channel-manifests.sh "$MANIFEST_RECONCILER"');
     expect(workflow).toContain('bash "$MANIFEST_RECONCILER"');
     expect(workflow).toContain('for attempt in 1 2 3 4 5; do');
-    expect(workflow).toContain('git push origin "HEAD:refs/heads/main"');
+    expect(workflow).toContain('git push origin "HEAD:${CONTROL_REF}"');
     expect(helper).toContain('genie-agent-sync-migration-v1');
     expect(helper).toContain('older than `5.260711.6`');
     expect(helper).toContain('create_args=(release create');

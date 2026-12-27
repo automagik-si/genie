@@ -69,6 +69,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The branch whose workflow files run. Fulcio writes it into the certificate.
+  CONTROL_REF: ${{ github.ref }}
+  RELEASE_EVENT: ${{ github.event_name }}
+
 jobs:
   # ---------------------------------------------------------------------------
   # prepare — resolve version, download every same-run tarball,
@@ -82,6 +87,24 @@ jobs:
       version: ${{ steps.hash.outputs.version }}
       hashes:  ${{ steps.hash.outputs.hashes }}
     steps:
+      # Before anything is signed: a signature enters a public log for good.
+      # Installed clients trust main and dev, and take a release signed from dev
+      # only when it was built from dev. Stable from dev waits for the switch
+      # to one branch.
+      - name: Refuse a branch and channel that may not be signed
+        shell: bash
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+        run: |
+          case "${CONTROL_REF}:${CHANNEL}:${SOURCE_BRANCH}" in
+            refs/heads/main:stable:main|refs/heads/main:dev:main|refs/heads/main:dev:dev|refs/heads/dev:dev:dev) ;;
+            *)
+              echo "::error::release.signer_refused a ${CHANNEL} release built from ${SOURCE_BRANCH} may not be signed from ${CONTROL_REF}"
+              exit 1
+              ;;
+          esac
+
       - name: Download all tarball artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -302,13 +325,11 @@ jobs:
         run: |
           set -euo pipefail
           TARBALL="dist/genie-${VERSION}-${PLATFORM}.tar.gz"
-          # Cert identity is pinned to THIS workflow file path; the @<ref>
-          # tail varies by trigger (workflow_run pushes default-branch ref;
-          # workflow_dispatch pushes the dispatched ref). The regex tolerates
-          # the ref while keeping the workflow path immutable.
+          # Pinned to THIS workflow file on the branch that runs it: the default
+          # branch for workflow_run, the chosen one for workflow_dispatch.
           cosign verify-blob \
             --bundle "${TARBALL}.bundle" \
-            --certificate-identity-regexp "^https://github\\.com/${{ github.repository }}/\\.github/workflows/sign-attest\\.yml@refs/heads/main$" \
+            --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/sign-attest.yml@${CONTROL_REF}" \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             "${TARBALL}"
 
@@ -321,9 +342,10 @@ jobs:
           SOURCE_SHA:       ${{ inputs.source_sha }}
           SOURCE_BRANCH:    ${{ inputs.source_branch }}
           SOURCE_CI_RUN_ID: ${{ inputs.source_ci_run_id }}
-          # Required by release-generic-provenance.sh verify-exact on the
-          # automated channels: it binds the provenance's triggering
-          # workflow_run head to this value and exits 2 when it is absent.
+          # Required by release-generic-provenance.sh verify-exact when
+          # version.yml started the release: it binds the provenance's
+          # triggering workflow_run head to this value and exits 2 when it is
+          # absent. Empty when a person started it.
           TRIGGER_SHA:      ${{ inputs.trigger_sha }}
           CONTROL_SHA:      ${{ github.sha }}
         run: |
@@ -334,13 +356,13 @@ jobs:
             verify-artifact "${TARBALL}"
             --provenance-path "${TARBALL}.intoto.jsonl"
             --source-uri "github.com/${{ github.repository }}"
-            --source-branch main
+            --source-branch "${CONTROL_REF#refs/heads/}"
           )
           # slsa-verifier's --build-workflow-input applies only to a top-level
           # workflow_dispatch. Automated dev runs have version.yml's
           # workflow_run context; the helper below binds that signed event to
           # the exact successful CI run instead.
-          if [[ "$CHANNEL" == "stable" ]]; then
+          if [[ "$RELEASE_EVENT" == "workflow_dispatch" ]]; then
             VERIFY_ARGS+=(
               --build-workflow-input "version=${VERSION}"
               --build-workflow-input "channel=${CHANNEL}"
@@ -374,8 +396,8 @@ jobs:
           gh attestation verify "${TARBALL}" \
             --repo "$RELEASE_REPOSITORY" \
             --predicate-type "https://github.com/${RELEASE_REPOSITORY}/release-tarballs/v1" \
-            --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@refs/heads/main" \
-            --source-ref refs/heads/main \
+            --cert-identity "https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@${CONTROL_REF}" \
+            --source-ref "$CONTROL_REF" \
             --source-digest "$CONTROL_SHA" \
             --signer-digest "$CONTROL_SHA" \
             --format json >"$RESULT"
@@ -414,7 +436,7 @@ jobs:
           echo "-> Expecting cosign verify-blob to REJECT mutated tarball"
           if cosign verify-blob \
               --bundle "${TARBALL}.bundle" \
-              --certificate-identity-regexp "^https://github\\.com/${{ github.repository }}/\\.github/workflows/sign-attest\\.yml@refs/heads/main$" \
+              --certificate-identity "https://github.com/${{ github.repository }}/.github/workflows/sign-attest.yml@${CONTROL_REF}" \
               --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
               "${MUTATED}" > /tmp/cosign-tamper.log 2>&1; then
             echo "::error::cosign verify-blob accepted a mutated tarball — signing contract broken"
@@ -427,7 +449,7 @@ jobs:
           if slsa-verifier verify-artifact "${MUTATED}" \
               --provenance-path "${TARBALL}.intoto.jsonl" \
               --source-uri "github.com/${{ github.repository }}" \
-              --source-branch main \
+              --source-branch "${CONTROL_REF#refs/heads/}" \
               --build-workflow-input "version=${VERSION}" \
               --build-workflow-input "channel=${CHANNEL}" \
               --build-workflow-input "source_sha=${SOURCE_SHA}" \
@@ -443,8 +465,8 @@ jobs:
           if gh attestation verify "${MUTATED}" \
               --repo "${{ github.repository }}" \
               --predicate-type "https://github.com/${{ github.repository }}/release-tarballs/v1" \
-              --cert-identity "https://github.com/${{ github.repository }}/.github/workflows/sign-attest.yml@refs/heads/main" \
-              --source-ref refs/heads/main \
+              --cert-identity "https://github.com/${{ github.repository }}/.github/workflows/sign-attest.yml@${CONTROL_REF}" \
+              --source-ref "$CONTROL_REF" \
               --source-digest "$CONTROL_SHA" \
               --signer-digest "$CONTROL_SHA" > /tmp/gh-tamper.log 2>&1; then
             echo "::error::gh attestation verify accepted a mutated tarball — Attestations API contract broken"

@@ -34,7 +34,7 @@ name: Build Tarballs
 
 on:
   # Privileged release builds enter only through trusted release.yml. The
-  # source checkout is an explicit CI-approved SHA; github.ref remains main.
+  # source checkout is an explicit CI-approved SHA; github.ref is the branch that signs.
   workflow_call:
     inputs:
       version:
