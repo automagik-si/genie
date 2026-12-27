@@ -319,7 +319,7 @@ describe('every place that names the old manifest location', () => {
     expect(update).toContain("const MANIFEST_DIRECTORY = '.well-known/v2';");
     expect(update.split('${MANIFEST_DIRECTORY}/${manifestFileName(channel)}').length - 1).toBe(2);
     const install = readFileSync(join(REPO_ROOT, 'install.sh'), 'utf8');
-    expect(install).toContain('MANIFEST_BASE="https://raw.githubusercontent.com/${REPO}/main/.well-known/v2"');
+    expect(install).toContain('${MANIFEST_BASE}/${2}/.well-known/v2/$(manifest_file_for_channel "$1")');
     expect(install).toContain(
       'MANIFEST_API_BASE="https://api.github.com/repositories/${EXPECTED_REPOSITORY_ID}/contents/.well-known/v2"',
     );

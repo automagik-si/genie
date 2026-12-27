@@ -216,6 +216,8 @@ describe('genie upgrade', () => {
     expect(result.events).toContain(`ask Upgrade v${INSTALLED} → v${NEXT}? [y/N]`);
     expect(result.events).toContain(`fetch ${RAW_URL}`);
     expect(result.events).toContain(`fetch ${API_URL}`);
+    expect(result.events).toContain(`fetch ${RAW_URL.replace('/main/', '/dev/')}`);
+    expect(result.events).toContain(`fetch ${API_URL.replace('ref=main', 'ref=dev')}`);
     expect(delivered(result.events)).toEqual([`delivery ${NEXT}`]);
     expect(result.events).toContain('finalize');
     expect(result.output).toContain('no supported way back');
@@ -276,6 +278,36 @@ describe('genie upgrade', () => {
     expect(result.code).toBe(0);
     expect(result.output).toContain('Genie 7 is not released yet');
     expect(result.output).toContain('`genie update`');
+    expect(delivered(result.events)).toEqual([]);
+  });
+
+  test('one branch without the file does not hide the other', () => {
+    const silent = { raw: null, api: null };
+    const absent = { raw: missing, api: missing };
+    const newer = '7.261223.1';
+    const upgradeTo = (main: object, onDev: object) => upgrade({ options: { yes: true }, ...main, onDev });
+
+    expect(delivered(upgradeTo(absent, { raw: found(), api: found() }).events)).toEqual([`delivery ${NEXT}`]);
+    rmSync(events, { force: true });
+    expect(delivered(upgradeTo({}, { raw: found(newer), api: silent.api }).events)).toEqual([`delivery ${newer}`]);
+    rmSync(events, { force: true });
+    // main says 404 and dev does not answer: nobody knows, so nobody says "not released".
+    const unknown = upgradeTo(absent, silent);
+    expect(unknown.code).toBe(1);
+    expect(unknown.output).toContain('Could not reach');
+    expect(unknown.output).not.toContain('not released');
+  });
+
+  // A silent branch may hold a newer version, so an old one must not pass for the newest.
+  test.each([
+    ['dev is silent and main has a manifest', {}, { raw: null, api: null }],
+    ['main is silent and dev has a manifest', { raw: null, api: null }, { raw: found(), api: found() }],
+    ['dev only answers errors', {}, { raw: { status: 500, body: '' }, api: { status: 403, body: 'rate limit' } }],
+  ])('stops when %s', (_name, main, onDev) => {
+    const result = upgrade({ options: { yes: true }, ...main, onDev });
+
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('Could not reach');
     expect(delivered(result.events)).toEqual([]);
   });
 

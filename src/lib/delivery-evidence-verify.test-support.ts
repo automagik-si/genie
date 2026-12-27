@@ -11,6 +11,7 @@ import {
   type DeliveryEvidenceVerificationDependencies,
   FULCIO_SOURCE_REPOSITORY_ID_OID,
   FULCIO_SOURCE_REPOSITORY_OWNER_ID_OID,
+  FULCIO_SOURCE_REPOSITORY_REF_OID,
   type VerifiedDeliveryEvidence,
   type VerifyDownloadedDeliveryEvidenceInput,
   deliveryEvidencePredicateType,
@@ -53,19 +54,22 @@ export function testCertificateExtension(oid: string, value: string): { oid: str
 
 /**
  * The signer a verified release certificate of `repository` reports: its
- * workflow identity, the GitHub OIDC issuer, and both pinned numeric ids.
+ * workflow identity, the GitHub OIDC issuer, both pinned numeric ids, and a run
+ * on the branch the identity names.
  * Tests override one field at a time to prove each is checked.
  */
 export function testDeliveryEvidenceSigner(
   repository: DeliveryEvidenceRepository = DELIVERY_EVIDENCE_REPOSITORY,
   overrides: Partial<DeliveryEvidenceSigner> = {},
 ): DeliveryEvidenceSigner {
+  const subjectAlternativeName = overrides.subjectAlternativeName ?? deliveryEvidenceWorkflowIdentity(repository);
   return {
-    subjectAlternativeName: deliveryEvidenceWorkflowIdentity(repository),
+    subjectAlternativeName,
     issuer: DELIVERY_EVIDENCE_OIDC_ISSUER,
     extensions: [
       testCertificateExtension(FULCIO_SOURCE_REPOSITORY_ID_OID, DELIVERY_EVIDENCE_REPOSITORY_ID),
       testCertificateExtension(FULCIO_SOURCE_REPOSITORY_OWNER_ID_OID, DELIVERY_EVIDENCE_REPOSITORY_OWNER_ID),
+      testCertificateExtension(FULCIO_SOURCE_REPOSITORY_REF_OID, subjectAlternativeName.split('@')[1] ?? ''),
     ],
     ...overrides,
   };

@@ -34,11 +34,12 @@ set -euo pipefail
 # scripts/check-fingerprint-pinning.sh WITNESSES array.
 #
 # A release verifies only when its certificate carries the OIDC issuer, the
-# signing workflow at refs/heads/main under one of the two spellings of this
-# repository's name, AND both of GitHub's numeric ids for this repository and
-# for its owner. A rename changes the name and neither id.
+# signing workflow at refs/heads/main or refs/heads/dev of this repository (at
+# refs/heads/main only under the name it had before the 2026-11 rename), AND
+# both of GitHub's numeric ids for this repository and for its owner. A rename
+# changes the name and neither id.
 #
-# certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
+# certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/(main|dev)$
 # certificate-identity-regexp (pre-rename releases): ^https://github\.com/automagik-dev/genie/\.github/workflows/sign-attest\.yml@refs/heads/main$
 # certificate-oidc-issuer:     https://token.actions.githubusercontent.com
 # provenance source-uri:       github.com/automagik-si/genie
@@ -49,11 +50,12 @@ REPO="automagik-si/genie"
 # The name this repository carried until the 2026-11 rename. Releases published
 # before it are signed under this spelling. Nothing is downloaded from it.
 PRE_RENAME_REPO="automagik-dev/genie"
-ACCEPTED_REPOS=("$REPO" "$PRE_RENAME_REPO")
+# Each accepted signer: a spelling of the name and the branch it signed from.
+ACCEPTED_SIGNERS=("$REPO main" "$REPO dev" "$PRE_RENAME_REPO main")
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
 workflow_identity_regexp() {
-  printf '^https://github\\.com/%s/\\.github/workflows/sign-attest\\.yml@refs/heads/main$\n' "$1"
+  printf '^https://github\\.com/%s/\\.github/workflows/sign-attest\\.yml@refs/heads/%s$\n' "$1" "$2"
 }
 
 # release_certificate_carries_pinned_ids: reads the two ids from the certificate
@@ -109,14 +111,16 @@ verify_one() {
   done
 
   echo "-> cosign verify-blob --bundle (certificate identity + OIDC issuer pinned)"
-  local repo signed_as=""
-  for repo in "${ACCEPTED_REPOS[@]}"; do
+  local signer repo branch signed_as="" signed_branch=""
+  for signer in "${ACCEPTED_SIGNERS[@]}"; do
+    read -r repo branch <<<"${signer}"
     if cosign verify-blob \
         --bundle "${bundle}" \
-        --certificate-identity-regexp "$(workflow_identity_regexp "${repo}")" \
+        --certificate-identity-regexp "$(workflow_identity_regexp "${repo}" "${branch}")" \
         --certificate-oidc-issuer "${OIDC_ISSUER}" \
         "${tarball}"; then
       signed_as="${repo}"
+      signed_branch="${branch}"
       break
     fi
   done
@@ -132,15 +136,16 @@ verify_one() {
   fi
 
   echo "-> slsa-verifier verify-artifact"
-  # --source-branch main matches reconcile-release-assets.sh: provenance
-  # generated from any other branch of the repo must not satisfy this leg.
+  # --source-branch is the branch the certificate above was issued to, as in
+  # reconcile-release-assets.sh: provenance generated from any other branch of
+  # the repo must not satisfy this leg.
   # The source is the repository under the spelling the release was signed
   # with; slsa-verifier compares names and has no option for the numeric ids,
   # which the step above already checked for this same tarball.
   if ! slsa-verifier verify-artifact "${tarball}" \
       --provenance-path "${provenance}" \
       --source-uri "github.com/${signed_as}" \
-      --source-branch main; then
+      --source-branch "${signed_branch}"; then
     echo "error: SLSA provenance verification failed — exit 4" >&2
     exit 4
   fi
@@ -155,7 +160,7 @@ verify_one() {
     fi
   fi
 
-  echo "OK: $(basename "${tarball}") is cosign-signed AND SLSA-attested by ${signed_as} (repository id ${EXPECTED_REPOSITORY_ID})"
+  echo "OK: $(basename "${tarball}") is cosign-signed AND SLSA-attested by ${signed_as} from ${signed_branch} (repository id ${EXPECTED_REPOSITORY_ID})"
 }
 
 main() {

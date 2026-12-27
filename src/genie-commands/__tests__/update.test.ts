@@ -713,15 +713,18 @@ describe('formatVerifyBanner', () => {
 
 describe('manifestUrlForChannel (G5)', () => {
   test('stable maps to .well-known/v2/latest.json', () => {
-    expect(manifestUrlForChannel('stable')).toBe(
+    expect(manifestUrlForChannel('stable', 'main')).toBe(
       'https://raw.githubusercontent.com/automagik-si/genie/main/.well-known/v2/latest.json',
+    );
+    expect(manifestUrlForChannel('stable', 'dev')).toBe(
+      'https://raw.githubusercontent.com/automagik-si/genie/dev/.well-known/v2/latest.json',
     );
   });
 
   test('dev gets its own per-channel file', () => {
     // Canonical taxonomy: stable / dev. beta + canary + homolog retired —
     // no longer accepted by the ReleaseChannel type.
-    expect(manifestUrlForChannel('dev')).toBe(
+    expect(manifestUrlForChannel('dev', 'main')).toBe(
       'https://raw.githubusercontent.com/automagik-si/genie/main/.well-known/v2/dev.json',
     );
   });
@@ -1060,6 +1063,98 @@ describe('fetchLatestManifest (G5)', () => {
     expect(tie?.manifestBytes).toBe(cdnBytes);
   });
 
+  // Releases are announced on main until it is retired, and on dev from then on.
+  const byBranch =
+    (dev: string | null, main: string | null) =>
+    async (url: string): Promise<string | null> =>
+      /\/genie\/dev\/|ref=dev$/.test(url) ? dev : main;
+
+  test('the branch with the newer version wins, whichever it is', async () => {
+    const older = manifestJson('4.260509.5');
+    const newer = manifestJson('4.260509.6');
+    for (const fetcher of [byBranch(newer, older), byBranch(older, newer)]) {
+      const notes: string[] = [];
+      const manifest = await fetchLatestManifest('stable', { fetcher, onNote: (m) => notes.push(m) });
+      expect(manifest?.manifestBytes).toBe(newer);
+      // The older copy on the other branch is expected, so nobody is told about it.
+      expect(notes).toEqual([]);
+    }
+  });
+
+  test('a branch that has no such file leaves the decision to the other one', async () => {
+    const only = manifestJson('4.260509.5');
+    for (const fetcher of [byBranch(only, ''), byBranch('', only)]) {
+      expect((await fetchLatestManifest('stable', { fetcher }))?.manifestBytes).toBe(only);
+    }
+    expect(await fetchLatestManifest('stable', { fetcher: byBranch('', '') })).toBeNull();
+  });
+
+  // One of the two copies is old at any time. If the branch with the new one is
+  // silent, the old version must not become a downgrade or an "up to date".
+  test('a branch without a usable answer ends it, and is named', async () => {
+    const good = manifestJson('4.260509.5');
+    for (const bad of [null, '<html>', JSON.stringify({ message: 'API rate limit exceeded' })]) {
+      for (const [branch, fetcher] of [
+        ['dev', byBranch(bad, good)],
+        ['main', byBranch(good, bad)],
+      ] as const) {
+        const notes: string[] = [];
+        expect(await fetchLatestManifest('stable', { fetcher, onNote: (m) => notes.push(m) })).toBeNull();
+        expect(notes).toEqual([`manifest: no usable answer for branch ${branch}, which may hold a newer version`]);
+      }
+    }
+  });
+
+  // Through the real fetcher: if a 404 ever became "no answer", deleting main would
+  // stop updates on every installed host, and nothing could repair that from here.
+  test('only a 404 says that a branch has no such file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'genie-manifest-fetch-'));
+    const path = process.env.PATH;
+    const good = manifestJson('4.260509.5');
+    const whenMainSays = async (status: number, body: string) => {
+      writeFileSync(
+        join(dir, 'curl'),
+        `#!/bin/sh\ncase "$*" in */genie/dev/*|*ref=dev) printf '%s\\n200' '${good}';; *) printf '%s\\n${status}' '${body}';; esac\n`,
+        { mode: 0o755 },
+      );
+      return (await fetchLatestManifest('stable'))?.manifestBytes ?? null;
+    };
+    process.env.PATH = `${dir}:${path}`;
+    try {
+      expect(await whenMainSays(404, '404: Not Found')).toBe(good);
+      expect(await whenMainSays(200, manifestJson('4.260509.4'))).toBe(good);
+      for (const status of [200, 204, 304, 403, 429, 500, 503]) expect(await whenMainSays(status, '')).toBeNull();
+      expect(await whenMainSays(403, manifestJson('4.260509.9'))).toBeNull();
+    } finally {
+      process.env.PATH = path;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('one source is enough for each branch, and both sources of both branches are asked', async () => {
+    const manifest = await fetchLatestManifest('stable', {
+      fetcher: async (url) => {
+        const onDev = /\/genie\/dev\/|ref=dev$/.test(url);
+        const fromApi = url.startsWith('https://api.github.com/');
+        if (onDev === fromApi) return null;
+        return manifestJson(onDev ? '4.260509.5' : '4.260509.6');
+      },
+    });
+    expect(manifest?.version).toBe('4.260509.6');
+    const asked: string[] = [];
+    await fetchLatestManifest('stable', {
+      fetcher: async (url) => {
+        asked.push(url);
+        return null;
+      },
+    });
+    expect(asked.sort()).toEqual(
+      (['dev', 'main'] as const)
+        .flatMap((branch) => [manifestUrlForChannel('stable', branch), manifestApiUrlForChannel('stable', branch)])
+        .sort(),
+    );
+  });
+
   test('either source alone still answers', async () => {
     const cdnOnly = await fetchLatestManifest('stable', { fetcher: bySource(manifestJson('4.260509.5'), null) });
     expect(cdnOnly?.version).toBe('4.260509.5');
@@ -1120,15 +1215,15 @@ describe('fetchLatestManifest (G5)', () => {
     expect(notes).toEqual([]);
   });
 
-  test('the API URL names the same file on main by repository id, and the fetcher asks for its raw bytes', () => {
+  test('the API URL names the same file by repository id, and the fetcher asks for its raw bytes', () => {
     // The numeric-id form is what the API redirects a renamed repository to
     // (observed 2026-11-11: /repos/<old name>/contents/... answers 301 to it),
     // so this source keeps answering whatever the repository is called.
-    expect(manifestApiUrlForChannel('stable')).toBe(
+    expect(manifestApiUrlForChannel('stable', 'main')).toBe(
       'https://api.github.com/repositories/1030039430/contents/.well-known/v2/latest.json?ref=main',
     );
-    expect(manifestApiUrlForChannel('dev')).toBe(
-      'https://api.github.com/repositories/1030039430/contents/.well-known/v2/dev.json?ref=main',
+    expect(manifestApiUrlForChannel('dev', 'dev')).toBe(
+      'https://api.github.com/repositories/1030039430/contents/.well-known/v2/dev.json?ref=dev',
     );
     // Without the raw Accept header the API answers with a JSON envelope whose
     // digest is not the manifest's, which would break the byte binding above.
@@ -1736,6 +1831,26 @@ describe('downloadAndVerifyTarball (G5)', () => {
       '--cert-oidc-issuer',
       'https://token.actions.githubusercontent.com',
     ]);
+  });
+
+  test('a stable signed from dev verifies, and the tarball must be attested by dev as well', async () => {
+    const fixture = buildReleaseFixture();
+    fixture.descriptor.sourceBranch = 'dev';
+    const { runner, calls } = stubGh(tmp, fixture, { success: true, output: '' });
+    const subjectAlternativeName =
+      'https://github.com/automagik-si/genie/.github/workflows/release-publish.yml@refs/heads/dev';
+
+    await downloadAndVerifyTarball(fixture.manifest, HOST_PLATFORM_ID, tmp, {
+      ...opts(runner),
+      evidenceVerification: testDeliveryEvidenceSeam(
+        '1758000000',
+        testDeliveryEvidenceSigner('automagik-si/genie', { subjectAlternativeName }),
+      ),
+    });
+
+    expect(calls[1].args).toContain(
+      '^https://github\\.com/automagik-si/genie/\\.github/workflows/sign-attest\\.yml@refs/heads/dev$',
+    );
   });
 
   test.each([

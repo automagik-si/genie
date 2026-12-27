@@ -19,6 +19,8 @@ interface Scenario {
   /** upgrade: what each of the two manifest sources answers; null is unreachable. */
   raw?: { status: number; body: string } | null;
   api?: { status: number; body: string } | null;
+  /** upgrade: the same two answers for the dev branch; without it both branches answer alike. */
+  onDev?: Pick<Scenario, 'raw' | 'api'>;
   /** A terminal is attached, and this is what gets typed into it. */
   terminal?: boolean;
   /** Real terminal detection over a stdin and stdout that both claim to be one. */
@@ -74,8 +76,9 @@ if (scenario.verb === 'update') {
     ...shared,
     fetchUpgradeSource: async (url) => {
       record(`fetch ${url}`);
-      const source = url.startsWith('https://api.github.com/') ? scenario.api : scenario.raw;
-      return source ?? null;
+      // `onDev` answers for the dev branch; without it both branches answer alike.
+      const { raw, api } = scenario.onDev && /\/genie\/dev\/|ref=dev$/.test(url) ? scenario.onDev : scenario;
+      return (url.startsWith('https://api.github.com/') ? api : raw) ?? null;
     },
     ...(scenario.terminal
       ? {
