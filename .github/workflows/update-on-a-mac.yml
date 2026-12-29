@@ -1,0 +1,30 @@
+name: Update on a Mac
+
+# Runs only on its own branch: an older Genie from main, updated on a real Mac to
+# the newest version of the channel, back, and again. Reads releases, changes none.
+on:
+  push:
+    branches: [test/update-on-a-mac]
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: ${{ matrix.start }} to ${{ matrix.channel }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+        start: ["6.261227.1", "6.261225.6"]
+        channel: [dev]
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+      - name: Update there and back
+        run: |
+          home="$(mktemp -d "$RUNNER_TEMP/home.XXXXXX")"
+          HOME="$home" GENIE_UPDATE_TEST_HOME="$home" bash scripts/update-there-and-back.sh "${{ matrix.start }}" "${{ matrix.channel }}"
