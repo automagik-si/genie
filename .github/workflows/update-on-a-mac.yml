@@ -1,7 +1,7 @@
 name: Update on a Mac
 
 # Runs only on its own branch: an older Genie from main, updated on a real Mac to
-# the newest version of the channel, back, and again. Reads releases, changes none.
+# one exact version of the channel, back, and again. Reads releases, changes none.
 on:
   push:
     branches: [test/update-on-a-mac]
@@ -27,8 +27,8 @@ jobs:
         start: ["6.261227.1", "6.261225.6"]
         login: [true, false]
         exclude:
-          # Macs are short: the older one once, the newer one both ways.
-          - { start: "6.261225.6", login: true }
+          # Passed on 29 Dec in run 52608136479. Take these two lines out for the next version.
+          - { start: "6.261227.1" }
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
