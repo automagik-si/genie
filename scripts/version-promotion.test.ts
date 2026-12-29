@@ -93,6 +93,8 @@ describe('version.yml version push', () => {
       ],
       ['release-version.push_refused', "fatal: unable to access 'https://github.com/': Could not resolve host\n"],
       ['release-version.push_refused', ''],
+      ['release-version.tag-collision', "remote: error: cannot lock ref 'refs/tags/v6.261225.9': reference exists\n"],
+      ['release-version.push_refused', "error: cannot lock ref 'refs/heads/dev': Unable to create 'dev.lock'\n"],
     ];
     for (const [code, refusal] of refusals) {
       const run = push(refusal);
@@ -183,7 +185,7 @@ describe('version.yml when dev moved on after the CI run', () => {
   const VERSION = '6.261229.9';
 
   /** Makes the version child of `work` in a fresh clone, lets `land` change dev, then runs the push step. */
-  function release(land: (writer: string) => void) {
+  function release(land: (writer: string) => void, hook?: string) {
     const { root, origin, writer, work } = repository();
     const runner = join(root, 'runner');
     git(root, 'clone', '-q', origin, runner);
@@ -198,6 +200,7 @@ describe('version.yml when dev moved on after the CI run', () => {
     land(writer);
     const landed = git(writer, 'rev-parse', 'HEAD');
     if (landed !== work) git(writer, 'push', '-q', 'origin', 'dev');
+    if (hook !== undefined) writeFileSync(join(origin, 'hooks', 'pre-receive'), hook, { mode: 0o755 });
     const run = runStep(workflow, 'Atomically push the CI-bound dev release identity', runner, {
       VERSION,
       SOURCE_SHA: child,
@@ -235,6 +238,30 @@ describe('version.yml when dev moved on after the CI run', () => {
     const message = git(run.origin, 'show', '-s', '--format=%B', 'dev');
     expect(admits(message)).toBe(false);
     expect(message.split('\n')[0].length).toBeLessThanOrEqual(100);
+  });
+
+  test('an empty commit landed: it brings no CI run, so the release goes out', () => {
+    const run = release((writer) => git(writer, 'commit', '-q', '--allow-empty', '-m', 'chore: again'));
+    expect(run.code, run.err).toBe(0);
+    expect(run.output).toContain('release_ready=true');
+    expect(git(run.origin, 'rev-parse', `v${VERSION}`)).toBe(run.child);
+    expect(git(run.origin, 'rev-parse', 'dev^1', 'dev^2').split('\n')).toEqual([run.landed, run.child]);
+  });
+
+  test('dev moves while the server takes the push: a race, not a used number', () => {
+    // The hook runs after the server has told the pusher where dev is.
+    const hook = `#!/bin/sh
+unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+[ -e moved ] && exit 0
+touch moved
+new=$(git -c user.name=t -c user.email=t@t commit-tree 'dev^{tree}' -p dev -m 'chore: again')
+git update-ref refs/heads/dev "$new"
+`;
+    const run = release(() => {}, hook);
+    expect(run.code, run.out + run.err).toBe(0);
+    expect(run.err).toContain("cannot lock ref 'refs/heads/dev'");
+    expect(run.output).toContain('release_ready=true');
+    expect(git(run.origin, 'rev-parse', 'dev^2')).toBe(run.child);
   });
 
   test('other work landed, alone or with channel files: its own CI run releases, this one gives up', () => {
@@ -275,6 +302,11 @@ describe('stable-tag.yml', () => {
   const today = () => new Date().toISOString().slice(2, 10).replaceAll('-', '');
   const release = (version: string) => `releases/tags/v${version} `;
 
+  function channels(repo: string, latest: string, dev: string) {
+    writeFileSync(join(repo, '.well-known/v2/latest.json'), `{"version":"${latest}"}\n`);
+    put(repo, '.well-known/v2/dev.json', `{"version":"${dev}"}\n`, 'chore(release): advance eligible manifests');
+  }
+
   /** A dev release v6.261229.2: a version commit on `work`, tagged and on dev. */
   function published() {
     const repo = repository();
@@ -285,8 +317,12 @@ describe('stable-tag.yml', () => {
       'chore(version): bump to 6.261229.2 [auto-version]',
     );
     git(repo.writer, 'tag', 'v6.261229.2');
+    // The stable release of before the switch: its commit is on main, not on dev.
+    const main = git(repo.writer, 'commit-tree', `${repo.work}^{tree}`, '-m', 'chore: promotion');
+    git(repo.writer, 'tag', 'v6.261227.1', main);
+    channels(repo.writer, '6.261227.1', '6.261229.2');
     git(repo.writer, 'push', '-q', 'origin', 'dev', '--tags');
-    return { ...repo, child };
+    return { ...repo, child, head: git(repo.writer, 'rev-parse', 'HEAD') };
   }
   const run = (cwd: string, version: string, gh: Record<string, string>) =>
     runStep(
@@ -301,7 +337,7 @@ describe('stable-tag.yml', () => {
     );
 
   test('tags the commit of the dev release with the next number and prints the exact command', () => {
-    const { origin, writer, child } = published();
+    const { origin, writer, child, head } = published();
     const before = today();
     git(writer, 'tag', `v6.${before}.9`);
     git(writer, 'tag', `v6.${before}.10`);
@@ -317,7 +353,7 @@ describe('stable-tag.yml', () => {
     expect(made.output).toContain(
       `gh workflow run release.yml --repo o/r --ref dev -f version=${version} -f channel=stable -f source_sha=${child} -f source_branch=dev -f source_ci_run_id=77\n`,
     );
-    expect(git(origin, 'rev-parse', 'dev')).toBe(child);
+    expect(git(origin, 'rev-parse', 'dev')).toBe(head);
   });
 
   test('a version commit whose own CI run was cancelled uses the run of the commit under it', () => {
@@ -346,7 +382,7 @@ describe('stable-tag.yml', () => {
       ['not_a_dev_release', '6.261229.2', { [release('6.261229.2')]: 'true true' }],
       ['tag_missing', '6.261229.7', out('6.261229.7')],
       ['not_on_dev', '6.261229.3', out('6.261229.3')],
-      ['older_than_stable', '6.261226.1', out('6.261226.1')],
+      ['not_newest', '6.261226.1', out('6.261226.1')],
       ['ci_missing', '6.261229.2', out('6.261229.2')],
     ];
     for (const [code, version, gh] of cases) {
@@ -355,7 +391,35 @@ describe('stable-tag.yml', () => {
       expect(refused.out).toContain(`::error ::release-stable.${code} `);
       expect(refused.output).toBe('');
     }
-    expect(git(origin, 'tag', '--list')).toBe('v6.261229.2');
+    expect(git(origin, 'tag', '--list').split('\n')).toEqual(['v6.261227.1', 'v6.261229.2']);
+  });
+
+  test('compares commits, not numbers, with what the channels have', () => {
+    const { writer, child } = published();
+    const next = put(writer, 'package.json', '{\n  "version": "6.261229.3"\n}\n', 'chore(version): bump to 6.261229.3');
+    git(writer, 'tag', 'v6.261229.3');
+    const gh = (version: string, sha: string) => ({ [release(version)]: 'false true', [`head_sha=${sha}&`]: '79' });
+    // .2 became the stable .4, a higher number than .3, which has more work.
+    git(writer, 'tag', 'v6.261229.4', child);
+    channels(writer, '6.261229.4', '6.261229.4');
+    expect(run(writer, '6.261229.2', gh('6.261229.2', child)).out).toContain(
+      '::error ::release-stable.already_stable ',
+    );
+    const made = run(writer, '6.261229.3', gh('6.261229.3', next));
+    expect(made.code, made.out + made.err).toBe(0);
+    expect(made.output).toContain(`source_sha=${next} `);
+    // With .3 on the dev channel, .2 would take its work away there.
+    channels(writer, '6.261227.1', '6.261229.3');
+    expect(run(writer, '6.261229.2', gh('6.261229.2', child)).out).toContain('::error ::release-stable.not_newest ');
+    channels(writer, '6.261227.1', '6.261229.8');
+    expect(run(writer, '6.261229.3', gh('6.261229.3', next)).out).toContain(
+      '::error ::release-stable.channel_unknown ',
+    );
+  });
+
+  test('reads dev as it is when the run starts, not when it was asked for', () => {
+    const { jobs } = Bun.YAML.parse(stable) as { jobs: Record<string, { steps: Array<{ with?: { ref?: string } }> }> };
+    expect(jobs['stable-tag'].steps[0].with?.ref).toBe('dev');
   });
 
   test('it runs on dev only, by hand only, and may not start a release', () => {

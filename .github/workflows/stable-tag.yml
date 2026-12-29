@@ -35,6 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
+          ref: dev              # as it is now, not as it was before a wait in the queue
           fetch-depth: 0
           persist-credentials: false
 
@@ -55,9 +56,14 @@ jobs:
           SOURCE_SHA="$(git rev-parse --verify --quiet "refs/tags/v${DEV_VERSION}^{commit}")" ||
             refuse tag_missing "v${DEV_VERSION} has no tag"
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD || refuse not_on_dev "v${DEV_VERSION} is not on dev"
-          STABLE="$(jq -er .version .well-known/v2/latest.json)"
-          [[ "$DEV_VERSION" != "$STABLE" && "$(printf '%s\n' "$STABLE" "$DEV_VERSION" | sort -V | tail -1)" == "$DEV_VERSION" ]] ||
-            refuse older_than_stable "v${DEV_VERSION} is older than the stable v${STABLE}: this would take work away from everyone"
+          # A stable release goes to the dev channel too, under a higher number. From an older
+          # commit it would take work away there. Numbers cannot tell that, only commits can.
+          commit_of() { git rev-parse --verify --quiet "refs/tags/v$(jq -er .version ".well-known/v2/$1.json")^{commit}"; }
+          NEWEST_SHA="$(commit_of dev)" || refuse channel_unknown "the current dev release has no tag"
+          STABLE_SHA="$(commit_of latest)" || refuse channel_unknown "the current stable release has no tag"
+          [[ "$SOURCE_SHA" != "$STABLE_SHA" ]] || refuse already_stable "v${DEV_VERSION} is what everyone has"
+          git merge-base --is-ancestor "$NEWEST_SHA" "$SOURCE_SHA" ||
+            refuse not_newest "v${DEV_VERSION} lacks work that the dev channel has: choose the newest dev release"
 
           # The CI run of this very commit, or of the commit it only adds a version to:
           # a later push to dev cancels the run of a version commit.
