@@ -116,6 +116,8 @@ describe('hidden installer promoter command', () => {
     expect(JSON.parse(output[0] as string)).toMatchObject({ outcome: 'committed', canonicalLink });
   });
 
+  // Measured: 0.7 s quiet, 5.9 s and killed at Bun's 5 s default on the gate host under twelve
+  // parallel suites. 3x that 5 s: three full promotions, each with its fsyncs.
   test('repeated installs keep only the two newest prior binaries', () => {
     const f = fixture();
     for (const digit of ['4', '3', '2']) {
@@ -128,7 +130,7 @@ describe('hidden installer promoter command', () => {
       'genie-prior-22222222-2222-4222-8222-222222222222',
       'genie-prior-33333333-2222-4222-8222-222222222222',
     ]);
-  });
+  }, 15_000);
 
   test('acquires the lifecycle lease before promotion and releases it after', () => {
     const f = fixture();
