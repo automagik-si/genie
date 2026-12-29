@@ -278,7 +278,13 @@ git update-ref refs/heads/dev "$new"
       git(writer, 'merge', '-q', '--no-ff', '-m', 'Merge side', 'side');
     };
     const besideThem = (writer: string) => put(writer, '.well-known/v2/dev.json.bak', 'x\n', 'chore: other file');
-    for (const land of [work, mixed, merged, besideThem]) {
+    // More names than a pipe holds: grep -q must not cut the list off and call it empty.
+    const huge = (writer: string) => {
+      mkdirSync(join(writer, 'many'));
+      for (let i = 0; i < 4000; i++) writeFileSync(join(writer, 'many', `${i}-${'x'.repeat(40)}.txt`), '');
+      return work(writer);
+    };
+    for (const land of [work, mixed, merged, besideThem, huge]) {
       const run = release(land);
       expect(run.code, run.err).toBe(0);
       expect(run.out).toContain('release-race.next-tag-pin-skipped.detected');
@@ -415,6 +421,25 @@ describe('stable-tag.yml', () => {
     expect(run(writer, '6.261229.3', gh('6.261229.3', next)).out).toContain(
       '::error ::release-stable.channel_unknown ',
     );
+  });
+
+  test('a dev release that only main names still counts, and a missing main does not matter', () => {
+    const { origin, writer, child } = published();
+    const next = put(writer, 'package.json', '{\n  "version": "6.261229.3"\n}\n', 'chore(version): bump to 6.261229.3');
+    git(writer, 'tag', 'v6.261229.3');
+    git(writer, 'push', '-q', 'origin', 'dev');
+    git(writer, 'switch', '-q', '-c', 'main', child);
+    channels(writer, '6.261227.1', '6.261229.3');
+    git(writer, 'push', '-q', 'origin', 'main');
+    git(writer, 'switch', '-q', 'dev');
+    const ask = (version: string, sha: string) =>
+      run(writer, version, { [release(version)]: 'false true', [`head_sha=${sha}&`]: '80' });
+    expect(ask('6.261229.2', child).out).toContain('::error ::release-stable.not_newest ');
+    const made = ask('6.261229.3', next);
+    expect(made.code, made.out + made.err).toBe(0);
+    git(origin, 'branch', '-q', '-D', 'main');
+    git(writer, 'fetch', '-q', '--prune', 'origin');
+    expect(ask('6.261229.2', child).code).toBe(0);
   });
 
   test('reads dev as it is when the run starts, not when it was asked for', () => {

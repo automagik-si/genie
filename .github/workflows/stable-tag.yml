@@ -58,12 +58,20 @@ jobs:
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD || refuse not_on_dev "v${DEV_VERSION} is not on dev"
           # A stable release goes to the dev channel too, under a higher number. From an older
           # commit it would take work away there. Numbers cannot tell that, only commits can.
-          commit_of() { git rev-parse --verify --quiet "refs/tags/v$(jq -er .version ".well-known/v2/$1.json")^{commit}"; }
-          NEWEST_SHA="$(commit_of dev)" || refuse channel_unknown "the current dev release has no tag"
-          STABLE_SHA="$(commit_of latest)" || refuse channel_unknown "the current stable release has no tag"
+          # Installed Genies read main's files too, and main has its own while it signs releases.
+          commit_of() {
+            local version
+            version="$(git show "$1:.well-known/v2/$2.json" | jq -er .version)" &&
+              git rev-parse --verify --quiet "refs/tags/v${version}^{commit}"
+          }
+          STABLE_SHA="$(commit_of HEAD latest)" || refuse channel_unknown "the current stable release has no tag"
           [[ "$SOURCE_SHA" != "$STABLE_SHA" ]] || refuse already_stable "v${DEV_VERSION} is what everyone has"
-          git merge-base --is-ancestor "$NEWEST_SHA" "$SOURCE_SHA" ||
-            refuse not_newest "v${DEV_VERSION} lacks work that the dev channel has: choose the newest dev release"
+          for branch in HEAD origin/main; do
+            git rev-parse --verify --quiet "${branch}^{commit}" >/dev/null || continue
+            NEWEST_SHA="$(commit_of "$branch" dev)" || refuse channel_unknown "the current dev release has no tag"
+            git merge-base --is-ancestor "$NEWEST_SHA" "$SOURCE_SHA" ||
+              refuse not_newest "v${DEV_VERSION} lacks work that the dev channel has: choose the newest dev release"
+          done
 
           # The CI run of this very commit, or of the commit it only adds a version to:
           # a later push to dev cancels the run of a version commit.

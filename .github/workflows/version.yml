@@ -211,14 +211,14 @@ jobs:
             printf '%s\n' "$push_output" >&2
             # A tag collision is a version-derivation defect, not a race: exiting
             # 0 here would drop the release with a green run and no diagnosis.
-            if printf '%s' "$push_output" | grep -qiE "already exists|cannot lock ref 'refs/tags/|tag .* exists"; then
+            if grep -qiE "already exists|cannot lock ref 'refs/tags/|tag .* exists" <<<"$push_output"; then
               echo "::error ::release-version.tag-collision v${VERSION} already exists; version derivation picked a used build number"
               exit 1
             fi
             # Only git's own word that dev moved on, before or during this push, is the
             # race. Everything else, such as a branch rule that does not except the App,
             # would drop releases unseen.
-            if ! printf '%s' "$push_output" | grep -qE "\\((fetch first|non-fast-forward)\\)|cannot lock ref 'refs/heads/dev': is at"; then
+            if ! grep -qE "\\((fetch first|non-fast-forward)\\)|cannot lock ref 'refs/heads/dev': is at" <<<"$push_output"; then
               echo "::error ::release-version.push_refused v${VERSION} was not pushed to dev, and not because dev moved on"
               exit 1
             fi
@@ -226,13 +226,15 @@ jobs:
             # own CI run, which makes the release: skip rather than mis-tag. The channel
             # files of an earlier release bring none, so this release would be lost.
             # Neither does a commit without any file. -m lists the files of a merge too.
+            # No pipe into grep -q: it stops at its first match, and under pipefail a long
+            # list then counts as no match.
             git fetch --quiet origin dev
             git merge-base --is-ancestor "$TRIGGER_SHA" origin/dev || {
               echo "::error ::release-version.dev_rewritten dev no longer contains ${SHORT_SHA}"
               exit 1
             }
             landed="$(git log -m --format= --name-only "${TRIGGER_SHA}..origin/dev" | sort -u)"
-            if [[ -n "$landed" ]] && printf '%s\n' "$landed" | grep -qvxE '\.well-known/v2/(latest|dev)\.json'; then
+            if [[ -n "$landed" ]] && grep -qvxE '\.well-known/v2/(latest|dev)\.json' <<<"$landed"; then
               echo "::notice ::release-race.next-tag-pin-skipped.detected dev advanced past triggering SHA ${SHORT_SHA}; tag push skipped — next merge will republish"
               exit 0
             fi
