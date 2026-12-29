@@ -111,6 +111,8 @@ function invoke(
       SOURCE_BRANCH: 'dev',
       SOURCE_CI_RUN_ID: '123456',
       CONTROL_SHA,
+      CONTROL_REF: 'refs/heads/main',
+      RELEASE_EVENT: 'workflow_run',
       ARTIFACT_SHA256,
       ...overrides,
     },
@@ -129,8 +131,43 @@ describe('verified generic SLSA provenance policy', () => {
       invoke('verify-exact', dispatchStatement(), {
         CHANNEL: 'stable',
         SOURCE_BRANCH: 'main',
+        RELEASE_EVENT: 'workflow_dispatch',
       }).exitCode,
     ).toBe(0);
+  });
+
+  test('a dev release started by hand is bound to its inputs, and to the branch it ran on', () => {
+    const onDev = JSON.parse(JSON.stringify(dispatchStatement()).replaceAll('refs/heads/main', 'refs/heads/dev'));
+    Object.assign(onDev.predicate.invocation.parameters.event_inputs, { channel: 'dev', source_branch: 'dev' });
+    const byHand = { RELEASE_EVENT: 'workflow_dispatch', TRIGGER_SHA: '' };
+    const fromDev = { ...byHand, CONTROL_REF: 'refs/heads/dev' };
+    expect(invoke('verify-exact', onDev, fromDev).exitCode).toBe(0);
+    expect(invoke('verify-reusable', onDev, fromDev).exitCode).toBe(0);
+    const subject = invoke('verify-exact-subject', onDev, fromDev);
+    expect(subject.exitCode).toBe(0);
+    expect(JSON.parse(subject.stdout.toString())).toMatchObject({ sourceSha: SOURCE_SHA, sourceBranch: 'dev' });
+
+    // Signed on one branch, claimed for the other: refused both ways round.
+    expect(invoke('verify-exact', onDev, byHand).exitCode).not.toBe(0);
+    expect(invoke('verify-reusable', onDev, byHand).exitCode).not.toBe(0);
+    expect(invoke('verify-reusable', dispatchStatement(), fromDev).exitCode).not.toBe(0);
+    // Only one of the three places that name the branch differs.
+    const halfway = structuredClone(onDev);
+    halfway.predicate.invocation.environment.github_ref = 'refs/heads/main';
+    expect(invoke('verify-exact', halfway, fromDev).exitCode).not.toBe(0);
+
+    expect(invoke('verify-exact', onDev, { ...fromDev, SOURCE_SHA: 'c'.repeat(40) }).exitCode).not.toBe(0);
+    // A release by hand does not pass as an automated one, or the other way round.
+    expect(invoke('verify-exact', onDev, { CONTROL_REF: 'refs/heads/dev' }).exitCode).not.toBe(0);
+    expect(invoke('verify-exact', automatedStatement(), byHand).exitCode).not.toBe(0);
+  });
+
+  test('refuses a third branch, a missing branch, and a stable release nobody started', () => {
+    for (const ref of ['refs/heads/feature', 'refs/tags/main', 'main', 'refs/heads/dev2', '']) {
+      const result = invoke('verify-exact', automatedStatement(), { CONTROL_REF: ref });
+      expect([ref, result.exitCode === 0]).toEqual([ref, false]);
+    }
+    expect(invoke('verify-exact', dispatchStatement(), { CHANNEL: 'stable', SOURCE_BRANCH: 'main' }).exitCode).toBe(2);
   });
 
   test('rejects automated control or authorizing CI identity drift in every signed field', () => {

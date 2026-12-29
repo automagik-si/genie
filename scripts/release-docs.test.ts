@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..');
@@ -244,7 +245,7 @@ describe('Group E release and documentation contracts', () => {
     expect(signing).toContain('bash scripts/release-native-predicate.sh create');
     expect(signing).toContain('bash scripts/release-native-predicate.sh verify');
     expect(signing).toContain('bash scripts/release-generic-provenance.sh verify-exact');
-    expect(signing).toContain('if [[ "$CHANNEL" == "stable" ]]');
+    expect(signing).toContain('if [[ "$RELEASE_EVENT" == "workflow_dispatch" ]]');
     expect(read('scripts/release-generic-provenance.sh')).toContain(
       "AUTOMATED_ENTRY_POINT='.github/workflows/version.yml'",
     );
@@ -255,6 +256,83 @@ describe('Group E release and documentation contracts', () => {
     // identity, so --signer-workflow must never reappear beside it (observed
     // 2026-07-20: the combination hard-fails gh attestation verify).
     expect(signing).not.toContain('--signer-workflow');
+  });
+
+  test('the release chain signs for the branch it runs on, and names no branch itself', () => {
+    const chain = { 'sign-attest.yml': { RELEASE_EVENT: '${{ github.event_name }}' }, 'release-publish.yml': {} };
+    for (const [path, more] of Object.entries(chain)) {
+      const workflow = read(`.github/workflows/${path}`);
+      // Every step and every script they call reads the branch from here.
+      expect((Bun.YAML.parse(workflow) as { env: unknown }).env).toEqual({ CONTROL_REF: '${{ github.ref }}', ...more });
+      const code = workflow.split('\n').filter((line) => !/^\s*#/.test(line));
+      expect(
+        code.filter((line) => /refs\/heads\/(main|dev)|--source-branch (main|dev)|origin[ /](main|dev)/.test(line)),
+      ).toEqual(
+        // The one place that decides which branch may sign what.
+        path === 'sign-attest.yml'
+          ? [
+              '            refs/heads/main:stable:main|refs/heads/main:dev:main|refs/heads/main:dev:dev|refs/heads/dev:dev:dev) ;;',
+            ]
+          : [],
+      );
+    }
+  });
+
+  test('only main signs a stable release, and dev signs only what was built from dev', () => {
+    const workflow = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
+      jobs: {
+        prepare: { needs?: unknown; steps: Array<{ name: string; run?: string }> };
+        provenance: { needs: unknown };
+        sign: { needs: unknown };
+      };
+    };
+    // It is the first step of the first job, and both jobs that sign wait for that one.
+    expect(workflow.jobs.prepare.needs).toBeUndefined();
+    expect(workflow.jobs.provenance.needs).toEqual(['prepare']);
+    expect(workflow.jobs.sign.needs).toEqual(['prepare', 'provenance']);
+    const step = workflow.jobs.prepare.steps[0];
+    expect(step.name).toBe('Refuse a branch and channel that may not be signed');
+    const allowed: string[] = [];
+    for (const ref of ['refs/heads/main', 'refs/heads/dev', 'refs/heads/feature', 'refs/tags/main', '']) {
+      for (const channel of ['stable', 'dev', '']) {
+        for (const source of ['main', 'dev', '']) {
+          const env = { PATH: process.env.PATH, CONTROL_REF: ref, CHANNEL: channel, SOURCE_BRANCH: source };
+          const { exitCode } = Bun.spawnSync(['bash', '-c', step.run as string], { env });
+          if (exitCode === 0) allowed.push(`${ref} ${channel} ${source}`);
+        }
+      }
+    }
+    expect(allowed).toEqual([
+      'refs/heads/main stable main',
+      'refs/heads/main dev main',
+      'refs/heads/main dev dev',
+      'refs/heads/dev dev dev',
+    ]);
+  });
+
+  test('a release started by hand may carry a fresh version over the source, an automatic one may not', () => {
+    const workflow = Bun.YAML.parse(read('.github/workflows/build-tarballs.yml')) as {
+      jobs: { build: { steps: Array<{ id?: string; run?: string; env?: Record<string, string> }> } };
+    };
+    const step = workflow.jobs.build.steps.find(({ id }) => id === 'ver');
+    expect(step?.env?.RELEASE_EVENT).toBe('${{ github.event_name }}');
+    const root = mkdtempSync(join(tmpdir(), 'genie-stamp-'));
+    try {
+      writeFileSync(join(root, 'package.json'), JSON.stringify({ version: '6.261226.1' }));
+      const resolve = (version: string, event: string) => {
+        const env = { PATH: process.env.PATH, GITHUB_OUTPUT: join(root, 'out'), INPUT_CHANNEL: 'dev' };
+        return Bun.spawnSync(['bash', '-c', step?.run as string], {
+          cwd: root,
+          env: { ...env, INPUT_VERSION: version, RELEASE_EVENT: event },
+        }).exitCode;
+      };
+      expect(resolve('6.261228.2', 'workflow_dispatch')).toBe(0);
+      expect(readFileSync(join(root, 'out'), 'utf8')).toBe('version=6.261228.2\n');
+      expect(resolve('6.261228.2', 'workflow_run')).toBe(1);
+      expect(resolve('6.261226.1', 'workflow_run')).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('delivery evidence becomes publicly immutable before exact manifest CAS', () => {
@@ -303,7 +381,7 @@ describe('Group E release and documentation contracts', () => {
     expect(publishJob).not.toContain('- stable-release-security-gate');
     expect(publishJob).toContain('name: delivery-candidate-manifests');
     expect(manifestsJob).toContain('needs: finalize');
-    expect(manifestsJob).toContain('git push origin "HEAD:refs/heads/main"');
+    expect(manifestsJob).toContain('git push origin "HEAD:${CONTROL_REF}"');
     expect(finalizeJob).toContain('needs: publish');
     expect(finalizeJob).toContain('name: delivery-candidate-manifests');
     expect(finalizeJob.indexOf('bash scripts/reconcile-release-note.sh finalize')).toBeGreaterThan(-1);
@@ -397,14 +475,14 @@ describe('Group E release and documentation contracts', () => {
     expect(publish).not.toContain("inputs.channel == 'stable'");
   });
 
-  test('stable is a manual dispatch with no approval step while dev remains automated', () => {
+  test('stable is a manual dispatch with no approval step; dev is automated and can be started by hand', () => {
     const release = read('.github/workflows/release.yml');
     const version = read('.github/workflows/version.yml');
     const manualInputs = release.split('workflow_dispatch:')[1]?.split('workflow_call:')[0] ?? '';
     const manualChannel = manualInputs.split('channel:')[1]?.split('source_sha:')[0] ?? '';
     expect(release).toContain('workflow_call:');
     expect(manualChannel).toContain('- stable');
-    expect(manualChannel).not.toContain('- dev');
+    expect(manualChannel.match(/- (\w+)$/gm)).toEqual(['- stable', '- dev']);
     expect(release).toContain('group: release-${{ inputs.version }}');
     expect(release).toContain('queue: max');
     expect(release).toContain('cancel-in-progress: false');
@@ -444,8 +522,7 @@ describe('Group E release and documentation contracts', () => {
     expect(version).toContain('git tag "v${VERSION}" HEAD');
     expect(version).toContain('name: Push fresh immutable promotion tag');
     expect(version).toContain('git push origin "refs/tags/v${VERSION}"');
-    expect(build).toContain('stable)');
-    expect(build).toContain('Authenticated ${INPUT_CHANNEL} promotion stamps immutable version');
+    expect(build).toContain('A release started by hand stamps version ${VERSION} over source');
     const buildCall = release.split('\n  build:')[1]?.split('\n  sign-attest:')[0] ?? '';
     expect(buildCall).toContain('channel: ${{ inputs.channel }}');
     expect(assets).toContain('refusing to mutate an incomplete published immutable release');
@@ -727,7 +804,7 @@ describe('Group E release and documentation contracts', () => {
     expect(workflow).toContain('cp scripts/reconcile-channel-manifests.sh "$MANIFEST_RECONCILER"');
     expect(workflow).toContain('bash "$MANIFEST_RECONCILER"');
     expect(workflow).toContain('for attempt in 1 2 3 4 5; do');
-    expect(workflow).toContain('git push origin "HEAD:refs/heads/main"');
+    expect(workflow).toContain('git push origin "HEAD:${CONTROL_REF}"');
     expect(helper).toContain('genie-agent-sync-migration-v1');
     expect(helper).toContain('older than `5.260711.6`');
     expect(helper).toContain('create_args=(release create');

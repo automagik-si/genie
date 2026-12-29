@@ -60,6 +60,9 @@ interface FakeState {
   uploadLandThenFail?: number;
   uploadCorruptFirst?: boolean;
   controlSha?: string;
+  /** The branch the fake signatures name, and the one the run claims. */
+  signedRef?: string;
+  controlRef?: string;
   secondControlSha?: string;
   remoteAssets?: unknown;
   invalidGeneric?: boolean;
@@ -235,7 +238,7 @@ if (args[0] === 'attestation' && args[1] === 'verify') {
   const statement = {
     predicateType: 'https://github.com/automagik-dev/genie/release-tarballs/v1',
     predicate: {
-      runDetails: { builder: { id: 'https://github.com/automagik-dev/genie/.github/workflows/sign-attest.yml@refs/heads/main' } },
+      runDetails: { builder: { id: 'https://github.com/automagik-dev/genie/.github/workflows/sign-attest.yml@' + (state.signedRef ?? 'refs/heads/main') } },
       buildDefinition: {
         buildType: 'https://github.com/automagik-dev/genie/release-tarballs/v1',
         externalParameters: {
@@ -244,7 +247,7 @@ if (args[0] === 'attestation' && args[1] === 'verify') {
         },
         resolvedDependencies: [
           { uri: 'git+https://github.com/automagik-dev/genie@refs/heads/dev', digest: { gitCommit: sourceSha } },
-          { uri: 'git+https://github.com/automagik-dev/genie@refs/heads/main', digest: { gitCommit: predicateControlSha } },
+          { uri: 'git+https://github.com/automagik-dev/genie@' + (state.signedRef ?? 'refs/heads/main'), digest: { gitCommit: predicateControlSha } },
         ],
       },
     },
@@ -297,19 +300,19 @@ console.log(JSON.stringify({
     buildType: 'https://github.com/slsa-framework/slsa-github-generator/generic@v1',
     invocation: {
       configSource: {
-        uri: 'git+https://github.com/automagik-dev/genie@refs/heads/main',
+        uri: 'git+https://github.com/automagik-dev/genie@' + (state.signedRef ?? 'refs/heads/main'),
         digest: { sha1: state.controlSha },
         entryPoint: '.github/workflows/version.yml',
       },
       environment: {
-        github_event_name: 'workflow_run', github_ref: 'refs/heads/main', github_sha1: state.controlSha,
+        github_event_name: 'workflow_run', github_ref: state.signedRef ?? 'refs/heads/main', github_sha1: state.controlSha,
         github_event_payload: { workflow_run: {
           id: 123, path: '.github/workflows/ci.yml', event: 'push', status: 'completed', conclusion: 'success',
           head_branch: headBranch, repository: { full_name: 'automagik-dev/genie' },
         } },
       },
     },
-    materials: [{ uri: 'git+https://github.com/automagik-dev/genie@refs/heads/main', digest: { sha1: state.controlSha } }],
+    materials: [{ uri: 'git+https://github.com/automagik-dev/genie@' + (state.signedRef ?? 'refs/heads/main'), digest: { sha1: state.controlSha } }],
   },
 }));
 save();
@@ -334,6 +337,7 @@ save();
       CHANNEL: channel,
       CANDIDATE_MANIFEST_DIR: candidates,
       RELEASE_REPOSITORY: 'automagik-dev/genie',
+      CONTROL_REF: state.controlRef ?? 'refs/heads/main',
       DIST_DIR: dist,
       GH_RETRY_SLEEPS: '0 0 0 0',
       GH_RETRY_LOOKUP_LAG_SLEEP: '0',
@@ -510,6 +514,35 @@ describe('exact GitHub release asset reconciliation', () => {
       expect(delivery.args).toContain(
         'https://github.com/automagik-dev/genie/.github/workflows/release-publish.yml@refs/heads/main',
       );
+    }
+  }, 60_000);
+
+  test('a release signed from dev is checked against dev in every call, and never against main', () => {
+    const dev = { controlRef: 'refs/heads/dev', signedRef: 'refs/heads/dev' };
+    const { result, state } = run({ draft: false, assets: localAssets('published'), ...dev });
+    expectExitCode(result, 0);
+    const verifications = [
+      ...calls(state, 'cosign'),
+      ...calls(state, 'slsa-verifier'),
+      ...calls(state, 'gh', 'attestation verify'),
+    ];
+    expect(verifications).toHaveLength(20);
+    for (const { tool, args } of verifications) {
+      const line = args.join(' ');
+      expect(line).not.toContain('refs/heads/main');
+      expect(line).toContain(tool === 'slsa-verifier' ? '--source-branch dev' : '.yml@refs/heads/dev');
+    }
+  }, 60_000);
+
+  test('a signature of the other branch, or a third branch, publishes nothing', () => {
+    for (const refs of [
+      { controlRef: 'refs/heads/dev', signedRef: 'refs/heads/main' },
+      { controlRef: 'refs/heads/main', signedRef: 'refs/heads/dev' },
+      { controlRef: 'refs/heads/feature', signedRef: 'refs/heads/feature' },
+    ]) {
+      const { result, state } = run({ draft: false, assets: localAssets('published'), ...refs });
+      expect([refs.controlRef, result.exitCode === 0]).toEqual([refs.controlRef, false]);
+      expect(uploadCalls(state)).toHaveLength(0);
     }
   }, 60_000);
 

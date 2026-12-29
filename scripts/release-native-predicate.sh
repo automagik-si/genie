@@ -7,8 +7,14 @@ set -euo pipefail
 
 [[ "$RELEASE_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || exit 2
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 2
+# The branch whose workflow files run this release, and so the one the signature names.
+: "${CONTROL_REF:?CONTROL_REF is required}"
+case "$CONTROL_REF" in
+  refs/heads/main|refs/heads/dev) ;;
+  *) echo "a release is signed from main or dev, not from ${CONTROL_REF}" >&2; exit 2 ;;
+esac
 
-BUILDER_ID="https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@refs/heads/main"
+BUILDER_ID="https://github.com/${RELEASE_REPOSITORY}/.github/workflows/sign-attest.yml@${CONTROL_REF}"
 BUILD_TYPE="https://github.com/${RELEASE_REPOSITORY}/release-tarballs/v1"
 # The statement predicateType is the custom buildType URI, NOT
 # https://slsa.dev/provenance/v1: GitHub's attestation persistence API runs
@@ -34,7 +40,7 @@ require_exact_identity() {
   case "$CHANNEL" in stable|dev) ;; *) exit 2 ;; esac
   case "$SOURCE_BRANCH" in main|dev) ;; *) exit 2 ;; esac
   SOURCE_URI="git+https://github.com/${RELEASE_REPOSITORY}@refs/heads/${SOURCE_BRANCH}"
-  CONTROL_URI="git+https://github.com/${RELEASE_REPOSITORY}@refs/heads/main"
+  CONTROL_URI="git+https://github.com/${RELEASE_REPOSITORY}@${CONTROL_REF}"
 }
 
 create_predicate() {
@@ -169,7 +175,7 @@ verify_exact_subject() {
 # Promotion reuses the exact already-published assets. Their original source
 # branch/control commit may differ from the promotion run, so validate that the
 # signed predicate is internally consistent and was produced by the pinned
-# main-branch signer, while retaining the exact release version/repository.
+# signer on CONTROL_REF, while retaining the exact release version/repository.
 reusable_control_sha() {
   local input="${1:-}"
   [[ -f "$input" ]] || exit 64
@@ -179,6 +185,7 @@ reusable_control_sha() {
     --arg build_type "$BUILD_TYPE" \
     --arg version "$VERSION" \
     --arg repository "$RELEASE_REPOSITORY" \
+    --arg control_ref "$CONTROL_REF" \
     'first(
       .[] |
       .verificationResult.statement as $statement |
@@ -198,7 +205,7 @@ reusable_control_sha() {
           .uri == ("git+https://github.com/" + $repository + "@refs/heads/" + $parameters.source_branch) and
           .digest.gitCommit == $parameters.source_sha) and
         any($statement.predicate.buildDefinition.resolvedDependencies[];
-          .uri == ("git+https://github.com/" + $repository + "@refs/heads/main") and
+          .uri == ("git+https://github.com/" + $repository + "@" + $control_ref) and
           .digest.gitCommit == $parameters.control_sha)
       ) |
       $parameters.control_sha

@@ -12,6 +12,8 @@ import { stampReleasePayloadVersion } from './release-payload-version';
 import {
   DSH_PLUGIN_MEMBERS,
   LOADER_PLUGIN_MEMBERS,
+  controlBranch,
+  deliveryAttestationCommand,
   runNetwork,
   verifyArtifacts,
 } from './verify-dsh-genie-board-release';
@@ -398,4 +400,18 @@ exit 1`);
     );
     expect(forbidden.calls()).toBe(1);
   });
+});
+test('the delivery evidence is checked against the branch that signed, main unless told dev', () => {
+  expect(controlBranch('refs/heads/main')).toBe('main');
+  expect(controlBranch('refs/heads/dev')).toBe('dev');
+  for (const ref of ['refs/heads/feature', 'refs/tags/dev', 'dev', '']) expect(() => controlBranch(ref)).toThrow(ref);
+  for (const branch of ['main', 'dev'] as const) {
+    const command = deliveryAttestationCommand('/d/x.delivery.json', branch);
+    expect(command[command.indexOf('--cert-identity') + 1]).toBe(
+      `https://github.com/${DELIVERY_EVIDENCE_REPOSITORY}/.github/workflows/release-publish.yml@refs/heads/${branch}`,
+    );
+    expect(command[command.indexOf('--source-ref') + 1]).toBe(`refs/heads/${branch}`);
+  }
+  const script = readFileSync(join(import.meta.dir, 'verify-dsh-genie-board-release.ts'), 'utf8');
+  expect(script).toContain('deliveryAttestationCommand(descriptorPath, controlBranch())');
 });

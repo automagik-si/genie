@@ -22,6 +22,7 @@ const env = {
   SOURCE_BRANCH: 'dev',
   SOURCE_CI_RUN_ID: '123456',
   CONTROL_SHA,
+  CONTROL_REF: 'refs/heads/main',
   RUN_ID: '987654',
   RUN_ATTEMPT: '2',
   ARTIFACT_SHA256,
@@ -58,6 +59,28 @@ describe('native release attestation predicate', () => {
         digest: { gitCommit: CONTROL_SHA },
       },
     ]);
+  });
+
+  test('names the branch that signs, and is refused for the other one', () => {
+    const root = mkdtempSync(join(tmpdir(), 'genie-native-branch-'));
+    roots.push(root);
+    const predicatePath = join(root, 'predicate.json');
+    const resultPath = join(root, 'result.json');
+    const fromDev = { CONTROL_REF: 'refs/heads/dev' };
+    expect(invoke('create', predicatePath, fromDev).exitCode).toBe(0);
+    const predicate = JSON.parse(readFileSync(predicatePath, 'utf8'));
+    expect(predicate.runDetails.builder.id).toBe(
+      'https://github.com/automagik-dev/genie/.github/workflows/sign-attest.yml@refs/heads/dev',
+    );
+    const statement = { predicateType: predicate.buildDefinition.buildType, subject: [], predicate };
+    writeFileSync(resultPath, JSON.stringify([{ verificationResult: { statement } }]));
+    for (const mode of ['verify', 'verify-reusable'] as const) {
+      expect([mode, invoke(mode, resultPath, fromDev).exitCode]).toEqual([mode, 0]);
+      expect([mode, invoke(mode, resultPath).exitCode === 0]).toEqual([mode, false]);
+    }
+    for (const ref of ['refs/heads/feature', 'refs/tags/main', '']) {
+      expect([ref, invoke('create', predicatePath, { CONTROL_REF: ref }).exitCode === 0]).toEqual([ref, false]);
+    }
   });
 
   test('verification requires the exact source and control identities', () => {
