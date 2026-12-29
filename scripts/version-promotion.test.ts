@@ -458,3 +458,24 @@ describe('stable-tag.yml', () => {
     expect(parsed.jobs['stable-tag'].permissions).toEqual({ contents: 'write', actions: 'read' });
   });
 });
+
+describe('release-publish.yml when the push of the channel files is refused', () => {
+  const lines = read('release-publish.yml').split('\n');
+  const from = lines.findIndex((line) => line.includes('if ! grep -qE "cannot lock ref'));
+  const condition = lines
+    .slice(from, from + 2)
+    .join('\n')
+    .replace(/^\s*if /, '')
+    .replace(/; then$/, '');
+  const forbidden = (message: string) =>
+    spawnSync('bash', ['-c', condition], { env: { ...process.env, push_output: message } }).status === 0;
+
+  test('dev moving during the push is tried again, a missing permission is not', () => {
+    expect(from).toBeGreaterThan(0);
+    const race = `remote: error: cannot lock ref 'refs/heads/dev': is at ${'a'.repeat(40)} but expected ${'b'.repeat(40)}`;
+    expect(forbidden(`${race}\n ! [remote rejected] HEAD -> dev (failed to update ref)`)).toBe(false);
+    expect(forbidden(' ! [rejected] HEAD -> dev (fetch first)')).toBe(false);
+    expect(forbidden(' ! [remote rejected] HEAD -> dev (push declined due to repository rule violations)')).toBe(true);
+    expect(forbidden('remote: Permission to o/r.git denied to app[bot].')).toBe(true);
+  });
+});

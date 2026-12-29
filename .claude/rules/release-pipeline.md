@@ -7,6 +7,7 @@ paths:
   - .github/workflows/release.yml
   - .github/workflows/release-publish.yml
   - .github/workflows/sign-attest.yml
+  - install.sh
   - scripts/reconcile-channel-manifests.sh
 ---
 
@@ -22,6 +23,7 @@ paths:
 - **`release.yml` signs only on `dev`, and only what was built from `dev`.** Started by hand it needs an unused version above the current stable, its tag on the commit, that commit in full, and its CI run. The run does not check that these belong together, and most mistakes stop it only after a first signature is in the public log: take the values Stable Tag prints. A Genie older than v6.261226.1 does not accept the result and needs two updates, the first to the last version `main` signed.
 - To check the board in a release signed from `main`, run `scripts/verify-dsh-genie-board-release.ts` with `CONTROL_REF=refs/heads/main`; its default is `dev`. This note stays out of `plugins/dsh-genie-board/`: any change there, the README too, needs a new board version, and the plugin lane publishes it.
 - A merge or a tag does not prove delivery. Check that the channel manifest and its signed descriptor name the version you expect.
+- **A change to `install.sh` is live for every new install the moment it is merged into `dev`**: people pipe it from there into a shell, with no release and no signature in between. Give it a pull request of its own with an independent reader, and try a fresh install and an update with it, on Linux and on a Mac, before the merge.
 - **Only the release App may push to `dev` directly**; the ruleset there has no other exception. Never add GitHub's own Actions token (`GITHUB_TOKEN`) to it: a workflow on any branch can use that one.
 - Keep the `release-manifests` environment, open only to a branch that releases: it holds the App's key, which pushes version commits and writes the manifests.
 

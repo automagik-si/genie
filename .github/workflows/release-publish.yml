@@ -706,7 +706,9 @@ jobs:
               break
             fi
             printf '%s\n' "$push_output" >&2
-            if printf '%s' "$push_output" | grep -qiE 'protected branch|GH006|permission to .* denied|not authorized|403|forbidden|remote rejected'; then
+            # A branch that moved while GitHub took the push is "remote rejected" too, but a race.
+            if ! grep -qE "cannot lock ref '[^']+': is at" <<<"$push_output" &&
+              grep -qiE 'protected branch|GH006|permission to .* denied|not authorized|403|forbidden|remote rejected' <<<"$push_output"; then
               echo "::error::manifest push to ${BRANCH} was REJECTED for lack of permission — this is NOT a concurrent-update CAS race. Either the RELEASE_MANIFESTS App lacks contents:write on ${GITHUB_REPOSITORY}, or it is not a bypass actor on the ruleset of ${BRANCH} (an empty bypass_actors list rejects every direct push GH013). See this job's HUMAN SETUP header." >&2
               exit 1
             fi

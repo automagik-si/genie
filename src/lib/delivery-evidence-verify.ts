@@ -70,8 +70,8 @@ export type DeliveryEvidenceSignerBranch = 'main' | 'dev';
 
 /**
  * The branches a release of `repository` may be signed from. `main` signed
- * them until v6.261227.1, `dev` signs them since. Older releases stay
- * verifiable, so both are accepted. No evidence under the old name was signed
+ * them until it was retired in the last days of 2026, `dev` signs them since.
+ * Older releases stay verifiable, so both are accepted. No evidence under the old name was signed
  * from `dev`, so it gains nothing.
  */
 export function deliveryEvidenceSignerBranches(
