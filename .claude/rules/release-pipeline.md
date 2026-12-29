@@ -16,10 +16,11 @@ paths:
 - **A merge into `dev`** publishes a dev release once CI is green. `version.yml` makes the version commit, pushes it with its tag as the release App, and calls `release.yml`: build, sign and attest, publish.
 - **A promotion to `main`** only tags a stable version. Someone then starts Release by hand; there is no approval step, no guard and no smoke test after that (owner decision). What protects a release is the signing, the signed delivery evidence, and the job that checks every package with the shipped verifier.
 - `version.yml` runs from its copy on `main`, so a change to it works only after it reaches `main`.
-- **A dev release that failed after its tag was pushed cannot be run again.** A new Version run makes a sibling commit and skips the release. Merge any commit into `dev`, and the next run ships the same tree under a new number. Re-running failed jobs inside the same attempt is fine; a version that was published is refused.
+- **`version.yml` cannot repeat a dev release that failed after its tag was pushed.** A new Version run makes a sibling commit and skips the release. Merge any commit into `dev`, and the next run ships the same tree under a new number. Re-running failed jobs inside the same attempt is fine; a version that was published is refused.
+- **`release.yml` can be started by hand on `dev` with `channel=dev`**, and is then signed from `dev`; stable is signed from `main` only. It needs an unused version above the current stable, its tag on the commit, that commit in full, and its CI run. The run does not check that these belong together, and most mistakes stop it only after a first signature is in the public log. A Genie older than v6.261226.1 does not accept the result.
 - A merge or a tag does not prove delivery. Check that the channel manifest and its signed descriptor name the version you expect.
 - **Only the release App may push to `dev` directly**; the ruleset there has no other exception. Never add GitHub's own Actions token (`GITHUB_TOKEN`) to it: a workflow on any branch can use that one.
-- Keep the `release-manifests` environment, open to `main` only: it holds the App's key, which pushes version commits and writes the manifests.
+- Keep the `release-manifests` environment, open only to branches that release (`main`, and `dev` once the owner has added it): it holds the App's key, which pushes version commits and writes the manifests.
 
 ## How `genie update` verifies
 

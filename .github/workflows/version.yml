@@ -62,7 +62,7 @@ jobs:
     permissions:
       contents: write        # push the promotion tag
     # Holds the key of the release App, the one actor that may push to a
-    # protected dev. Its branch policy lets only a run on main read it.
+    # protected dev. Its branch policy admits only branches that release.
     environment: release-manifests
     outputs:
       release_ready: ${{ steps.commit_and_tag.outputs.release_ready || steps.promoted_tag.outputs.release_ready }}

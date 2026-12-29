@@ -479,6 +479,8 @@ bun scripts/verify-dsh-genie-board-release.ts --signed-artifact-dir dist --versi
 bun scripts/verify-dsh-genie-board-release.ts --release vVERSION --channel stable
 ```
 
+For a release signed from `dev`, set `CONTROL_REF=refs/heads/dev`; the default is `main`.
+
 Unsigned mode proves packaging only. Signed modes require `cosign`,
 `slsa-verifier`, and `gh` in PATH. They verify descriptor digests, cosign identity,
 SLSA provenance, and the signed delivery endorsement binding the descriptor to

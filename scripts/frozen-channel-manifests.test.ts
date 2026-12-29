@@ -131,7 +131,7 @@ describe('reconcile-channel-manifests.sh never touches the frozen pair', () => {
 
       test(`${repository}, ${channel}: the commit step, fed pre-endorsed candidates, writes .well-known/v2 only`, () => {
         // The pipeline runs the script twice: once in an empty directory to produce
-        // the candidates the descriptors bind, once on main with those candidates.
+        // the candidates the descriptors bind, once on the branch with those candidates.
         const candidates = mkdtempSync(join(tmpdir(), 'genie-frozen-candidates-'));
         roots.push(candidates);
         expect(reconcile(candidates, { VERSION, CHANNEL: channel, RELEASE_REPOSITORY: repository }).exitCode).toBe(0);
@@ -249,7 +249,7 @@ describe('every place that names the old manifest location', () => {
       if (lines.length > 0) found[path] = lines;
     }
     expect(found).toEqual({
-      // Stops the manifest commit when the frozen pair differs from the fetched main.
+      // Stops the manifest commit when the frozen pair differs from the fetched branch.
       '.github/workflows/release-publish.yml': [
         'if ! git diff --quiet HEAD -- .well-known/latest.json .well-known/dev.json ||',
         '[[ -n "$(git status --porcelain -- .well-known/latest.json .well-known/dev.json)" ]]; then',
@@ -310,7 +310,7 @@ describe('every place that names the old manifest location', () => {
       }
     }
     expect(pushes).toEqual([
-      'release-publish.yml: if push_output="$(git push origin "HEAD:refs/heads/main" 2>&1)"; then',
+      'release-publish.yml: if push_output="$(git push origin "HEAD:${CONTROL_REF}" 2>&1)"; then',
     ]);
   });
 
