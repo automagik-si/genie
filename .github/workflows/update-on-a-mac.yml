@@ -8,10 +8,16 @@ on:
 
 permissions:
   contents: read
+  attestations: read
+
+env:
+  # The exact version that has to arrive, and the channel it comes from. Change both for the next try.
+  EXPECTED: "6.261229.2"
+  CHANNEL: dev
 
 jobs:
   update:
-    name: ${{ matrix.start }} to ${{ matrix.channel }} on ${{ matrix.os }}
+    name: ${{ matrix.start }} on ${{ matrix.os }}, gh logged in ${{ matrix.login }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -19,12 +25,18 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-24.04]
         start: ["6.261227.1", "6.261225.6"]
-        channel: [dev]
+        login: [true, false]
+        exclude:
+          # Macs are short: the older one once, the newer one both ways.
+          - { start: "6.261225.6", login: true }
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           persist-credentials: false
       - name: Update there and back
+        env:
+          LOGIN_TOKEN: ${{ matrix.login && github.token || '' }}
+          START: ${{ matrix.start }}
         run: |
           home="$(mktemp -d "$RUNNER_TEMP/home.XXXXXX")"
-          HOME="$home" GENIE_UPDATE_TEST_HOME="$home" bash scripts/update-there-and-back.sh "${{ matrix.start }}" "${{ matrix.channel }}"
+          HOME="$home" GENIE_UPDATE_TEST_HOME="$home" bash scripts/update-there-and-back.sh "$START" "$EXPECTED" "$CHANNEL"
