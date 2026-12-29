@@ -1579,6 +1579,10 @@ function stubGh(
   return { runner, calls };
 }
 
+/** What gh 2.96 prints on a host where it is installed, not logged in, and the hourly limit of the address is spent. */
+const GH_LIMIT_SPENT =
+  "HTTP 403: API rate limit exceeded for 203.0.113.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.) (https://api.github.com/repos/automagik-si/genie/releases/tags/v6.261229.2)";
+
 describe('classifyAttestationCrossCheck', () => {
   test('a zero exit is a verified cross-check', () => {
     expect(classifyAttestationCrossCheck({ success: true, output: '' })).toEqual({ kind: 'verified' });
@@ -1594,6 +1598,8 @@ describe('classifyAttestationCrossCheck', () => {
     ['gh too old for attestation', 'unknown command "attestation" for "gh"'],
     ['verify round-trip timed out', 'Timed out after 60000ms'],
     ['offline host', 'dial tcp: lookup api.github.com: no such host'],
+    ['hourly limit spent, gh not logged in', GH_LIMIT_SPENT],
+    ['secondary limit', 'HTTP 403: You have exceeded a secondary rate limit.'],
   ])('treats %s as unavailable, not as a bad signature', (_label, output) => {
     expect(classifyAttestationCrossCheck({ success: false, output }).kind).toBe('unavailable');
   });
@@ -1601,6 +1607,7 @@ describe('classifyAttestationCrossCheck', () => {
   test.each([
     ['no attestation on the artifact', 'no matching attestation found for subject'],
     ['identity mismatch', 'verification failed: certificate identity mismatch'],
+    ['a refusal that is no limit', 'HTTP 403: Resource not accessible by integration'],
   ])('treats %s as a hard failure', (_label, output) => {
     expect(classifyAttestationCrossCheck({ success: false, output }).kind).toBe('failed');
   });
@@ -1726,8 +1733,8 @@ describe('downloadAndVerifyTarball (G5)', () => {
     expect(calls.map((call) => call.cmd)).toEqual(['gh', 'gh']);
   });
 
-  test.each(GH_ABSENT_OUTPUTS)(
-    'falls back to the public release URL when gh cannot run at all (%s)',
+  test.each([...GH_ABSENT_OUTPUTS, ['hourly limit spent', GH_LIMIT_SPENT]])(
+    'falls back to the public release URL when gh cannot help (%s)',
     async (_label, ghAbsent) => {
       const fixture = buildReleaseFixture();
       const { runner, calls } = stubGh(

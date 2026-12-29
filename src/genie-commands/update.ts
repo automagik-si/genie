@@ -791,7 +791,8 @@ const RELEASE_DOWNLOAD_TIMEOUT_MS = 300_000;
  * Outcome of the ADVISORY `gh attestation verify` cross-check.
  *
  * `unavailable` means the cross-check could not run at all (no gh, a gh too old
- * for `gh attestation`, no GitHub credential, or the network round-trip failed)
+ * for `gh attestation`, no GitHub credential, GitHub's hourly limit spent, or the
+ * network round-trip failed)
  * — a public release must still install on such a host, so the update proceeds
  * on the offline delivery-evidence proof alone and says so in one line.
  * `failed` means gh RAN and reported the tarball does not verify: that is a
@@ -828,6 +829,7 @@ const ATTESTATION_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
   /\bENOENT\b|\bEACCES\b|\bEPERM\b/,
   /timed out after|i\/o timeout|deadline exceeded/i,
   /no such host|network is unreachable|connection refused|connection reset|dial tcp|TLS handshake|EAI_AGAIN|proxy/i,
+  /API rate limit exceeded|secondary rate limit/i,
 ];
 
 /** Collapse a subprocess transcript into one transcript-safe line. */
