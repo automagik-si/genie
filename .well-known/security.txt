@@ -13,14 +13,14 @@ Contact: mailto:dpo@namastex.ai
 Contact: https://github.com/automagik-si/genie/security/advisories/new
 Expires: 2027-04-23T00:00:00.000Z
 Preferred-Languages: en, pt-BR
-Canonical: https://raw.githubusercontent.com/automagik-si/genie/main/.well-known/security.txt
-Policy: https://github.com/automagik-si/genie/blob/main/SECURITY.md
-Acknowledgments: https://github.com/automagik-si/genie/blob/main/SECURITY.md#acknowledgments
+Canonical: https://raw.githubusercontent.com/automagik-si/genie/dev/.well-known/security.txt
+Policy: https://github.com/automagik-si/genie/blob/dev/SECURITY.md
+Acknowledgments: https://github.com/automagik-si/genie/blob/dev/SECURITY.md#acknowledgments
 
 # Release signing is cosign KEYLESS ONLY. There is no public-key fingerprint
 # to pin — operators cross-check the lines below against SECURITY.md and
 # run the pin gate. See:
-#   - https://github.com/automagik-si/genie/blob/main/SECURITY.md#release-signing--pinned-identity-cosign-keyless
+#   - https://github.com/automagik-si/genie/blob/dev/SECURITY.md#release-signing--pinned-identity-cosign-keyless
 
 # BEGIN SIGNING_IDENTITY_PIN
 # certificate-identity-regexp: ^https://github\.com/automagik-si/genie/\.github/workflows/sign-attest\.yml@refs/heads/(main|dev)$

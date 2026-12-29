@@ -14,7 +14,7 @@ name: Signing Identity Pin
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
     paths:
       - 'SECURITY.md'
       - '.well-known/security.txt'
@@ -23,7 +23,7 @@ on:
       - 'scripts/check-fingerprint-pinning.sh'
       - '.github/workflows/signing-identity-pin.yml'
   pull_request:
-    branches: [main, dev]
+    branches: [dev]
     paths:
       - 'SECURITY.md'
       - '.well-known/security.txt'

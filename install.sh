@@ -2,7 +2,7 @@
 #
 # Genie CLI installer — GitHub Releases consumer (post genie-distribution-cutover G4).
 #
-# Audit: curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh > install.sh; less install.sh; bash install.sh
+# Audit: curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/dev/install.sh > install.sh; less install.sh; bash install.sh
 #
 # Trust anchor (cosign keyless OIDC). There is no long-lived public key to pin.
 # A release is installed only when its verified certificate carries the OIDC
@@ -19,10 +19,10 @@
 # source-repository-owner-id:  245047546
 #
 # Default flow (gh attestation verify, falls back to cosign verify-blob):
-#   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/dev/install.sh | bash
 #
 # A chosen release instead of the channel's latest, 5.260901.1 or newer:
-#   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | GENIE_VERSION=X.Y.Z bash
+#   curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/dev/install.sh | GENIE_VERSION=X.Y.Z bash
 #
 # Release verification is mandatory; INSECURE bypasses are rejected with exit 4 (see SECURITY.md).
 #
@@ -187,7 +187,7 @@ release_certificate_carries_pinned_ids() {
 # <<< release-certificate-ids
 
 # Per-channel manifest URL: stable → latest.json, others → <channel>.json, in
-# .well-known/v2/. Releases are announced on main until it is retired and on dev
+# .well-known/v2/. Releases were announced on main until it was retired, and on dev
 # from then on, and the branch that is not in use keeps an older copy, so both
 # are read and the newer version wins. The pair one level up
 # (.well-known/latest.json, dev.json) is what a genie released before the

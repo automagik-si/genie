@@ -534,6 +534,30 @@ describe('exact GitHub release asset reconciliation', () => {
     }
   }, 60_000);
 
+  test('a stable release is built from the branch that signs it', () => {
+    // localAssets builds a stable release from main.
+    const fromDev = (dist: string) => {
+      for (const name of namesFor('stable').filter((entry) => entry.endsWith('.delivery.json'))) {
+        const path = join(dist, name);
+        writeFileSync(path, readFileSync(path, 'utf8').replace('"sourceBranch":"main"', '"sourceBranch":"dev"'));
+      }
+    };
+    for (const signer of ['main', 'dev']) {
+      for (const source of ['main', 'dev']) {
+        const refs = { controlRef: `refs/heads/${signer}`, signedRef: `refs/heads/${signer}` };
+        const { result, state } = run(
+          { draft: true, assets: {}, ...refs },
+          source === 'dev' ? fromDev : undefined,
+          'stable',
+        );
+        const refused = result.stderr.toString().includes('delivery descriptor schema or binding is invalid');
+        expect([signer, source, refused]).toEqual([signer, source, signer !== source]);
+        // Refused before the first call to GitHub.
+        expect((state.calls ?? []).length === 0).toBe(refused);
+      }
+    }
+  }, 60_000);
+
   test('a signature of the other branch, or a third branch, publishes nothing', () => {
     for (const refs of [
       { controlRef: 'refs/heads/dev', signedRef: 'refs/heads/main' },

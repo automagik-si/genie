@@ -32,7 +32,7 @@ function fixture() {
   return { root, version, tarball, manifest, output: join(root, 'descriptor.json') };
 }
 
-function run(f: ReturnType<typeof fixture>, output = f.output) {
+function run(f: ReturnType<typeof fixture>, output = f.output, sourceBranch = 'dev') {
   return Bun.spawnSync(
     [
       'bun',
@@ -54,7 +54,7 @@ function run(f: ReturnType<typeof fixture>, output = f.output) {
       '--source-sha',
       'a'.repeat(40),
       '--source-branch',
-      'dev',
+      sourceBranch,
       '--source-ci-run-id',
       '12345',
       '--control-sha',
@@ -115,6 +115,15 @@ describe('canonical delivery evidence descriptor builder', () => {
     const replay = join(first.root, 'replay.json');
     expect(run(first, replay).exitCode).toBe(0);
     expect(readFileSync(replay)).toEqual(readFileSync(first.output));
+  });
+
+  test('refuses a release that was not built from dev', () => {
+    const f = fixture();
+    for (const branch of ['main', 'feature']) {
+      const refused = run(f, f.output, branch);
+      expect(refused.exitCode).toBe(2);
+      expect(refused.stderr.toString()).toContain('a release is built from dev');
+    }
   });
 
   test('the digest binds exact raw manifest bytes, including formatting', () => {

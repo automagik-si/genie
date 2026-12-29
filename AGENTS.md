@@ -19,7 +19,7 @@ Tests use real git repositories in temporary directories, and set `GENIE_HOME` t
 
 - `src/genie.ts`: CLI entry. `src/genie-commands/` holds install, update, upgrade, uninstall, doctor and setup; `src/term-commands/` the rest.
 - `src/lib/v5/`: SQLite state. `TAXONOMY.md` there is its contract.
-- `skills/`: the shipped skills, delivered to every agent home by the skills channel. Without the binary, `npx skills add automagik-si/genie` installs them from `main`.
+- `skills/`: the shipped skills, delivered to every agent home by the skills channel. Without the binary, `npx skills add automagik-si/genie` installs them from `dev`.
 - `.claude/workflows/`: the shipped workflows. `crates/`: genie-rs. `plugins/`: the DSH packages and the Herdr mod.
 - `.genie/`: wishes, reviewed designs, `INDEX.md` and `roadmap.json` are in git; `genie.db` is not.
 - `brand/`: a byte copy from automagik. Change it there and copy again.
@@ -71,7 +71,8 @@ An answer settles only the question it answers. A change the owner was not asked
 
 ## Traps outside one path
 
-- `main` is being retired, but installed Genies, `install.sh`, `npx skills add` and the release workflows still read it, and a merge there is live at once. Do not merge into it, push to it, rename it or delete it without the owner's yes for exactly that.
+- `main` is retired but not gone: older Genies and old installer links still read it. Do not merge into it, push to it, rename it or delete it without the owner's yes for exactly that.
+- `install.sh` is fetched straight from `dev`, so a merge that changes it is live at once, before any release.
 - `.well-known/latest.json` and `.well-known/dev.json` are frozen for binaries from before the repository rename. The live pair is in `.well-known/v2/`.
 - The release tarball keeps an empty `plugins/genie/`, and its eight top-level members are fixed: older versions refuse to update otherwise.
 - `<GENIE_HOME>/skills-install.json` decides what `genie uninstall` may delete. A new field is optional, or every record on disk becomes invalid.

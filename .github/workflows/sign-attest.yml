@@ -88,9 +88,8 @@ jobs:
       hashes:  ${{ steps.hash.outputs.hashes }}
     steps:
       # Before anything is signed: a signature enters a public log for good.
-      # Installed clients trust main and dev, and take a release signed from dev
-      # only when it was built from dev. Stable from dev waits for the switch
-      # to one branch.
+      # Installed clients take a release signed from dev only when it was built
+      # from dev. They still trust main too, but nothing is signed there any more.
       - name: Refuse a branch and channel that may not be signed
         shell: bash
         env:
@@ -98,7 +97,7 @@ jobs:
           SOURCE_BRANCH: ${{ inputs.source_branch }}
         run: |
           case "${CONTROL_REF}:${CHANNEL}:${SOURCE_BRANCH}" in
-            refs/heads/main:stable:main|refs/heads/main:dev:main|refs/heads/main:dev:dev|refs/heads/dev:dev:dev) ;;
+            refs/heads/dev:stable:dev|refs/heads/dev:dev:dev) ;;
             *)
               echo "::error::release.signer_refused a ${CHANNEL} release built from ${SOURCE_BRANCH} may not be signed from ${CONTROL_REF}"
               exit 1

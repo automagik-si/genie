@@ -116,7 +116,7 @@ const FETCH_LATEST_TIMEOUT_MS = 5_000;
 const RELEASES_SLUG = DELIVERY_EVIDENCE_REPOSITORY;
 /**
  * The branches that can carry the channel manifests, first choice first. Releases
- * are announced on `main` until it is retired and on `dev` from then on, and the
+ * were announced on `main` until it was retired, and on `dev` from then on, and the
  * branch that is not in use keeps an older copy. So both are read and the newer
  * version wins.
  */
@@ -565,7 +565,7 @@ export function ensureCanonicalInstall(): string {
       `Live genie binary is at ${live}, not ${target}.`,
       '  This install pre-dates the GH-Releases cutover (wish G5). `genie update`',
       '  only manages binaries under ~/.genie/bin/. To migrate, re-run:',
-      `    curl -fsSL ${RAW_BASE_URL}/${RELEASES_SLUG}/main/install.sh | bash`,
+      `    curl -fsSL ${RAW_BASE_URL}/${RELEASES_SLUG}/dev/install.sh | bash`,
       '  …which downloads the latest signed tarball, installs the canonical layout,',
       '  and points your $PATH at ~/.genie/bin/genie.',
     ].join('\n'),
@@ -3759,7 +3759,7 @@ async function runRollback(): Promise<DeferredUpdateTerminal | null> {
   // names the supported recovery instead of silently doing nothing.
   return new DeferredUpdateTerminal(
     1,
-    `Rollback refused: automatic rollback was retired with the Codex plugin lifecycle. Install the version you want instead (5.260901.1 or newer): curl -fsSL ${RAW_BASE_URL}/${RELEASES_SLUG}/main/install.sh | GENIE_VERSION=X.Y.Z bash`,
+    `Rollback refused: automatic rollback was retired with the Codex plugin lifecycle. Install the version you want instead (5.260901.1 or newer): curl -fsSL ${RAW_BASE_URL}/${RELEASES_SLUG}/dev/install.sh | GENIE_VERSION=X.Y.Z bash`,
     undefined,
     true,
   );

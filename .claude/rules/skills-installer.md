@@ -13,7 +13,7 @@ The doc comments in `src/lib/skills-installer.ts` explain each function. These a
 ## Installing
 
 - **skills.sh is the one skills channel.** `genie install` and `genie update` run the pinned CLI (`SKILLS_CLI_VERSION`) over the local delivered tree: `npx -y skills@<pin> add <GENIE_HOME>/skills --skill '*' --agent <detected agents> -y --copy -g`.
-- **Never a GitHub ref.** The CLI ignores `@<ref>` and serves the default branch, so the signed tarball's own `skills/` is the only pinned source. `npx skills add automagik-si/genie`, the way without the binary, follows `main`.
+- **Never a GitHub ref.** The CLI ignores `@<ref>` and serves the default branch, so the signed tarball's own `skills/` is the only pinned source. `npx skills add automagik-si/genie`, the way without the binary, follows that branch, `dev`.
 - **Never `--all`.** It means `--agent '*'`, which creates a home for every agent in the CLI's registry, installed or not. Genie names only detected agents and creates no product home. With no agent detected the channel is skipped, not failed, and Node is checked only after an agent is found.
 - `src/lib/skills-agents.ts` copies the CLI's agent registry. When you raise the pin, check on a real host that the registry, `KNOWN_AGENT_SKILL_HOMES` and the discovery scan still match what the CLI writes.
 - `KNOWN_AGENT_SKILL_HOMES` leaves out `.codex/skills` and `.cursor/skills` because the CLI creates neither; Codex reads `~/.agents/skills`. Listing them makes doctor warn for ever.

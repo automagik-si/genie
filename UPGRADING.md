@@ -26,7 +26,7 @@ Run `genie doctor` after installation or update before resuming lifecycle mutati
 that installs a release you choose. Run it with the version you want, then run `genie doctor`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | GENIE_VERSION=X.Y.Z bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/dev/install.sh | GENIE_VERSION=X.Y.Z bash
 ```
 
 `X.Y.Z` is a release number without the leading `v`, 5.260901.1 or newer and of major 6. It passes the same signature,
@@ -74,7 +74,7 @@ this fix refuse every later update. This was reproduced on macOS. They print:
 recovers with the release it downloads:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/automagik-si/genie/dev/install.sh | bash
 ```
 
 If it still refuses, or installs a release without the fix, move the folder `~/.genie/.install-transaction-<id>` out of

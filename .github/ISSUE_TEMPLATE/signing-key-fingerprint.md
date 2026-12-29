@@ -17,7 +17,7 @@ assignees: []
   4. After publishing, pin the issue in the repo (Issues > this issue > ... > Pin).
   5. The values MUST be byte-identical to both published copies:
        - SECURITY.md (root of this repo)
-       - .well-known/security.txt (this repository, raw `main`)
+       - .well-known/security.txt (this repository, raw `dev`)
      If either drifts, operators treat ALL of them as compromised and
      escalate across the six required in-repo witnesses.
   6. Never delete or edit a historical issue — open a new one per change and
@@ -55,7 +55,7 @@ source-repository-owner-id:  245047546
 Operators MUST verify the values above match every published copy:
 
 - [ ] `SECURITY.md` at repo root
-- [ ] `.well-known/security.txt` — raw: `https://raw.githubusercontent.com/automagik-si/genie/main/.well-known/security.txt`
+- [ ] `.well-known/security.txt` — raw: `https://raw.githubusercontent.com/automagik-si/genie/dev/.well-known/security.txt`
 - [ ] The other in-repo witnesses: `.github/cosign.pub`, `scripts/verify-release.sh`, `install.sh`
 
 If any channel diverges, treat the release as unverified, do not install or run

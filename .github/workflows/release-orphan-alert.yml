@@ -229,25 +229,21 @@ jobs:
             if [[ "$AGE" -lt "$AGE_MIN_S" || "$AGE" -gt "$AGE_MAX_S" ]]; then
               continue
             fi
-            # Promotion-tag predicate. version.yml mints a v* tag on exactly
-            # two paths:
-            #   dev — it rewrites the version fields present, commits the
+            # Promotion-tag predicate. Two workflows mint a v* tag:
+            #   version.yml — it rewrites the version fields present, commits the
             #     version-only child `chore(version): bump to <version>
             #     [auto-version]` on top of the commit that passed CI, and
             #     pushes that child and `refs/tags/v<version>` to dev in one
             #     `git push --atomic`. It then calls release.yml itself
             #     (release_ready=true, channel=dev), so a missing Release
             #     really is a broken pipeline: THIS is the orphan we file.
-            #   main promotion — it tags main's promotion HEAD as it stands
-            #     (`git tag "v${VERSION}" HEAD`, no source rewrite, no child
-            #     commit), pushes the tag alone, and sets channel=stable with
-            #     release_ready=false so release-automated is skipped on
-            #     purpose: stable is never auto-dispatched, because a
-            #     maintainer must start Release by hand. Such a tag
+            #   stable-tag.yml — by hand, it tags the commit of a published dev release
+            #     (no source rewrite, no child commit) and pushes the tag alone:
+            #     a maintainer must start Release by hand. Such a tag
             #     legitimately has no Release until
             #     that human dispatch, which may be days later or never.
             # So: a tag whose own commit is not that `[auto-version]` child
-            # for this exact version was minted on the promotion path, and
+            # for this exact version was minted for a stable release, and
             # filing an incident for it alarms on the designed human gate.
             TAG_SUBJECT=$(git log -1 --format=%s "$TAG" 2>/dev/null || echo '')
             # An unreadable subject is not evidence of a promotion tag — it is

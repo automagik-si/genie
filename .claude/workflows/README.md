@@ -105,13 +105,11 @@ The static half of this contract is enforced by `scripts/workflows-meta.test.ts`
 
 `genie update` reads published GitHub Releases, and a release is published only when
 `release-publish.yml` runs — which is reachable ONLY through `release.yml`'s
-`workflow_call` from `version.yml` on `main`, or through a manual dispatch that offers
-`channel: stable` alone. Two consequences were observed on 2026-09-22:
+`workflow_call` from `version.yml` on `dev`, or through a manual dispatch. Two consequences
+were observed on 2026-09-22:
 
-- **Promotion withholds publication by design.** The `dev → main` path tags the version
-  and then runs a step named `Require human initiation for stable release`, so the
-  `Release stable` job is `completed/skipped` and `.well-known` is not rewritten. A
-  promotion therefore moves the tree and the tag without moving the channel.
+- **A stable tag alone publishes nothing, by design.** The workflow `Stable Tag`
+  makes the tag and prints the command that releases it. Until somebody runs that command, `.well-known` is not rewritten and the stable channel does not move.
 - **An orphan tag is not recoverable by re-running.** When the tip of `dev` is an
   `[auto-version]` commit whose CI result is a `pull_request` event that the merge
   superseded, `version.yml` skips, and the version becomes a tag with no release. The

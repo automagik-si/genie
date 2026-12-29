@@ -17,8 +17,7 @@ name: genie plugin lane
 on:
   push:
     branches: [dev]
-    # The lane's own script and workflow too: a fix to either re-runs it, since a manual run
-    # needs the workflow on the default branch (main), and this one lives on dev.
+    # The lane's own script and workflow too: a fix to either re-runs it.
     paths:
       - 'plugins/genie-dsh/**'
       - 'plugins/dsh-genie-board/**'

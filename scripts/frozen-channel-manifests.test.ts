@@ -256,10 +256,6 @@ describe('every place that names the old manifest location', () => {
         'echo "::error::release-manifest.frozen .well-known/latest.json and .well-known/dev.json must not change"',
       ],
       // Pathspec exclusions of a tree comparison.
-      '.github/workflows/version.yml': [
-        "':(exclude).well-known/latest.json' \\",
-        "':(exclude).well-known/dev.json' \\",
-      ],
     });
   });
 
