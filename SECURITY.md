@@ -105,7 +105,7 @@ The current Genie CLI does not ship a `genie sec` command. Do not treat older ro
 
 Release-channel authority comes from the repository-hosted `.well-known/v2/latest.json` and `dev.json` manifests. The pair one directory up, `.well-known/latest.json` and `.well-known/dev.json`, is what a genie released before the 2026-11 repository rename reads; it is frozen on v6.261108.1 and v6.261109.9 and no release changes it. Every dev or stable promotion creates a fresh monotonic version and immutable tag from its CI-approved channel source. The exact release becomes public and immutable before the eligible manifest advances; published release bytes and state are never edited. GitHub's release metadata remains a non-authoritative convenience: stable releases are non-prerelease and marked Latest, while dev releases are prereleases and never Latest. A fixed migration caveat may be appended to human-authored release notes.
 
-Immutable-release cutover order is security-critical. Seal the candidate and drain every Version and Release run started under the old `main` workflows before enabling repository immutability; enable it before the separately approved merge to `main`. Immutability protects only releases created after enablement, so any release published by the mutable predecessor must fail closed and must not advance a channel manifest. The first version eligible for stable promotion after cutover must be freshly built and published by the merged draft-first release control.
+Immutable-release cutover order is security-critical. Seal the candidate and drain every Version and Release run started under the old `main` workflows before enabling repository immutability; enable it before the separately approved merge to `main`. Immutability protects only releases created after enablement, so any release published by the mutable predecessor must fail closed and must not advance a channel manifest. The first version eligible for stable promotion after cutover must be freshly built and published by the merged draft-first release control. That cutover is done, and releases are immutable; the order stays here as the record.
 
 <!-- BEGIN SIGNING_IDENTITY_PIN -->
 
@@ -126,7 +126,7 @@ source-repository-owner-id:  245047546
 | Channel | Path / URL | Purpose |
 |---------|------------|---------|
 | In-repo canonical | [`SECURITY.md`](./SECURITY.md) (this file) | Ships with every release tarball; read-only after tag |
-| In-repo mirror, readable without a clone | [`.well-known/security.txt`](./.well-known/security.txt) — `https://raw.githubusercontent.com/automagik-si/genie/main/.well-known/security.txt` | RFC 9116 discovery document carried by this repository |
+| In-repo mirror, readable without a clone | [`.well-known/security.txt`](./.well-known/security.txt) — `https://raw.githubusercontent.com/automagik-si/genie/dev/.well-known/security.txt` | RFC 9116 discovery document carried by this repository |
 
 A fourth in-repo witness — [`.github/cosign.pub`](./.github/cosign.pub) — carries the same values inside a NO-PINNED-KEY sentinel so tooling that naively reads a PEM file fails closed rather than trusting a fabricated key. The shipped verifier and installer are the fifth and sixth required in-repo witnesses. The CI gate (`scripts/check-fingerprint-pinning.sh`) asserts all six required in-repo witnesses agree on every PR that touches any of them.
 
@@ -148,13 +148,13 @@ A v7 release on those manifests must pass every check:
 | Tarball has exactly the v6 top-level members, and still has `plugins/genie/` | refuses before installing |
 | New binary accepts `update --post-delivery-converge` and exits 0 (2 means "action required") | installs v7, then reports failed convergence and exits 1 |
 
-**Signed from `dev`.** `main` is being retired as a branch. A v6 host whose release already carries this paragraph also accepts `release-publish.yml@refs/heads/dev`, with the same two repository ids and a run on `dev`, and then requires `sourceBranch` `dev` on both channels: `main` cannot sign a stable release built from `dev`, nor `dev` one built from `main`. Such a host reads the manifests on `dev` and on `main` and takes the newer version; if one of the two branches does not answer, it changes nothing. An older v6 host knows only `main`, so it needs a release signed from `main` that carries this rule before it can follow.
+**Signed from `dev`.** Releases are built and signed on `dev`; `main` is retired. Installed Genies still trust its signature, and its old workflow could still make one if a maintainer started it by hand, but no version file would name that release: nobody and no workflow writes to `main` once it is locked. A v6 host whose release already carries this paragraph also accepts `release-publish.yml@refs/heads/dev`, with the same two repository ids and a run on `dev`, and then requires `sourceBranch` `dev` on both channels: `main` cannot sign a stable release built from `dev`, nor `dev` one built from `main`. Such a host reads the manifests on `dev` and on `main` and takes the newer version; if one of the two branches does not answer, it changes nothing. An older v6 host knows only `main`, so it needs a release signed from `main` that carries this rule before it can follow: `main` stays as it is, naming the last such release.
 
 A refused update still records the selected channel in `config.json`.
 
 While those manifests name a v7 stable, no v6 release can be published on either channel: `release-publish.yml` refuses a version older than the committed stable. Manifest reconciliation also never moves a channel back.
 
-Publishing v7 under a different manifest path avoids all of the above: `genie update` in v6 reads only `.well-known/v2/latest.json` and `dev.json`, so v6 hosts stay on v6 until someone runs `genie upgrade`. A v6 hotfix for a host that knows only `main` then still needs `main` to publish it: `release-publish.yml@refs/heads/main` has to keep producing schema-v1 releases with `sourceBranch` `main` for stable. v6 also tells users to run `install.sh` from `main`, so that file has to keep installing from these two manifests.
+Publishing v7 under a different manifest path avoids all of the above: `genie update` in v6 reads only `.well-known/v2/latest.json` and `dev.json`, so v6 hosts stay on v6 until someone runs `genie upgrade`. v6 also tells users to run `install.sh`, older releases from `main` and newer ones from `dev`, so that file has to keep installing from these two manifests on both branches.
 
 ### Verify a release locally
 
@@ -213,12 +213,12 @@ scripts/check-fingerprint-pinning.sh
 
 The script greps each of the six required in-repo witnesses (`SECURITY.md`, `.well-known/security.txt`, `.github/ISSUE_TEMPLATE/signing-key-fingerprint.md`, `.github/cosign.pub`, `scripts/verify-release.sh`, and `install.sh`) for every canonical line above and exits non-zero if any witness is missing a line or carries a divergent value. The same script runs as a GitHub Actions gate (`.github/workflows/signing-identity-pin.yml`) on every PR that touches any of the pinning channels.
 
-One-liner for operators without the repo cloned (checks the two published copies, both from `main`). It fails closed: a fetch that fails, a copy with no pin block, or copies that differ all end in a non-zero exit, and only a fetched, non-empty, identical pin prints the `agree` line.
+One-liner for operators without the repo cloned (checks the two published copies, both from `dev`). It fails closed: a fetch that fails, a copy with no pin block, or copies that differ all end in a non-zero exit, and only a fetched, non-empty, identical pin prints the `agree` line.
 
 ```bash
 (
   set -o pipefail
-  u=https://raw.githubusercontent.com/automagik-si/genie/main
+  u=https://raw.githubusercontent.com/automagik-si/genie/dev
   pin() { awk '/BEGIN SIGNING_IDENTITY_PIN/,/END SIGNING_IDENTITY_PIN/' \
             | grep -E 'certificate-identity-regexp|certificate-oidc-issuer|provenance source-uri|source-repository-(owner-)?id'; }
   a=$(curl -fsSL "$u/SECURITY.md" | pin) && [ -n "$a" ] &&

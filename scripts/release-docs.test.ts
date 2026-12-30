@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -37,14 +46,14 @@ function read(relativePath: string): string {
   return readFileSync(join(ROOT, relativePath), 'utf8');
 }
 
-const RAW_MAIN = 'https://raw.githubusercontent.com/automagik-si/genie/main';
+const RAW_DEV = 'https://raw.githubusercontent.com/automagik-si/genie/dev';
 
 /** The operator one-liner in SECURITY.md that compares the two published pin copies. */
 function pinCrossCheckScript(): string {
   const blocks = [...read('SECURITY.md').matchAll(/```bash\n([\s\S]*?)```/g)].map((match) => match[1]);
   const matching = blocks.filter((block) => block.includes('curl') && block.includes('SIGNING_IDENTITY_PIN'));
   expect(matching).toHaveLength(1);
-  expect(matching[0]).toContain(RAW_MAIN);
+  expect(matching[0]).toContain(RAW_DEV);
   return matching[0];
 }
 
@@ -59,7 +68,7 @@ async function runPinCrossCheck(routes: Record<string, { status: number; body: s
     },
   });
   try {
-    const script = pinCrossCheckScript().replaceAll(RAW_MAIN, `http://127.0.0.1:${server.port}`);
+    const script = pinCrossCheckScript().replaceAll(RAW_DEV, `http://127.0.0.1:${server.port}`);
     const proc = Bun.spawn(['bash', '-c', script], {
       stdout: 'pipe',
       stderr: 'ignore',
@@ -269,16 +278,12 @@ describe('Group E release and documentation contracts', () => {
         code.filter((line) => /refs\/heads\/(main|dev)|--source-branch (main|dev)|origin[ /](main|dev)/.test(line)),
       ).toEqual(
         // The one place that decides which branch may sign what.
-        path === 'sign-attest.yml'
-          ? [
-              '            refs/heads/main:stable:main|refs/heads/main:dev:main|refs/heads/main:dev:dev|refs/heads/dev:dev:dev) ;;',
-            ]
-          : [],
+        path === 'sign-attest.yml' ? ['            refs/heads/dev:stable:dev|refs/heads/dev:dev:dev) ;;'] : [],
       );
     }
   });
 
-  test('only main signs a stable release, and dev signs only what was built from dev', () => {
+  test('only dev signs, and only what was built from dev', () => {
     const workflow = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
       jobs: {
         prepare: { needs?: unknown; steps: Array<{ name: string; run?: string }> };
@@ -302,13 +307,179 @@ describe('Group E release and documentation contracts', () => {
         }
       }
     }
-    expect(allowed).toEqual([
-      'refs/heads/main stable main',
-      'refs/heads/main dev main',
-      'refs/heads/main dev dev',
-      'refs/heads/dev dev dev',
-    ]);
+    expect(allowed).toEqual(['refs/heads/dev stable dev', 'refs/heads/dev dev dev']);
   });
+
+  test('nothing is signed for a commit that does not carry the tag of its version', () => {
+    const { jobs } = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
+      jobs: { prepare: { steps: Array<{ name: string; run?: string; env?: Record<string, string> }> } };
+    };
+    const step = jobs.prepare.steps[1];
+    expect(step.name).toBe('Refuse a commit that is not the one tagged with the version');
+    expect(step.env).toEqual({ VERSION: '${{ inputs.version }}', SOURCE_SHA: '${{ inputs.source_sha }}' });
+    const root = mkdtempSync(join(tmpdir(), 'genie-tagged-'));
+    try {
+      const git = (...args: string[]) => {
+        const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
+        const made = Bun.spawnSync(['git', ...identity, ...args], { cwd: join(root, 'o/r.git') });
+        expect(made.exitCode, made.stderr.toString()).toBe(0);
+        return made.stdout.toString().trim();
+      };
+      mkdirSync(join(root, 'o/r.git'), { recursive: true });
+      git('init', '-q');
+      git('commit', '-q', '--allow-empty', '-m', 'one');
+      const one = git('rev-parse', 'HEAD');
+      git('tag', 'v6.261230.1');
+      git('tag', '-a', 'v6.261230.2', '-m', 'annotated');
+      git('commit', '-q', '--allow-empty', '-m', 'two');
+      const two = git('rev-parse', 'HEAD');
+      git('tag', 'v6.261230.10');
+      const odds = ['7.261230.1', '06.261230.1', '6.261230.03', '6.261230.0', '6.991231.1'];
+      for (const odd of odds) git('tag', `v${odd}`);
+      const signs = (version: string, sha: string) =>
+        Bun.spawnSync(['bash', '-c', step.run as string], {
+          env: {
+            PATH: process.env.PATH,
+            GITHUB_SERVER_URL: `file://${root}`,
+            GITHUB_REPOSITORY: 'o/r',
+            VERSION: version,
+            SOURCE_SHA: sha,
+          },
+        }).exitCode === 0;
+      expect(signs('6.261230.1', one)).toBe(true);
+      expect(signs('6.261230.2', one)).toBe(true);
+      expect(signs('6.261230.1', two)).toBe(false);
+      expect(signs('6.261230.3', one)).toBe(false);
+      expect(signs('6.261230.3', '')).toBe(false);
+      expect(signs('6.261230.*', one)).toBe(false);
+      expect(signs('6.261230.10', two)).toBe(true);
+      for (const odd of odds) expect(signs(odd, two), odd).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('nothing is signed for a commit outside dev, and stable only for the newest dev release itself', () => {
+    const { jobs } = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
+      jobs: { prepare: { steps: Array<{ name: string; run?: string; env?: Record<string, string> }> } };
+    };
+    const step = jobs.prepare.steps[2];
+    expect(step.name).toBe('Refuse a commit that dev does not hold, or that is no dev release');
+    expect(step.env).toEqual({
+      GH_TOKEN: '${{ github.token }}',
+      VERSION: '${{ inputs.version }}',
+      CHANNEL: '${{ inputs.channel }}',
+      SOURCE_SHA: '${{ inputs.source_sha }}',
+    });
+    const root = mkdtempSync(join(tmpdir(), 'genie-admitted-'));
+    try {
+      const repo = join(root, 'o/r.git');
+      const git = (...args: string[]) => {
+        const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
+        const made = Bun.spawnSync(['git', ...identity, ...args], { cwd: repo });
+        expect(made.exitCode, made.stderr.toString()).toBe(0);
+        return made.stdout.toString().trim();
+      };
+      const commit = (version: string, work: string) => {
+        writeFileSync(join(repo, 'package.json'), JSON.stringify({ version }));
+        writeFileSync(join(repo, 'work'), work);
+        git('add', '.');
+        git('commit', '-q', '-m', work);
+        return git('rev-parse', 'HEAD');
+      };
+      const releases = join(root, 'releases');
+      mkdirSync(releases);
+      mkdirSync(repo, { recursive: true });
+      writeFileSync(
+        join(root, 'gh'),
+        `#!/bin/sh
+[ "$1" = api ] || exit 1
+file="${releases}/$(basename "$2")"
+[ -s "$file" ] && jq -r "$4" "$file" && { [ ! -e "${releases}/forget" ] || rm "$file"; } && exit 0
+[ -e "$file" ] && echo 'gh: Bad Gateway (HTTP 502)' >&2 || echo 'gh: Not Found (HTTP 404)' >&2
+exit 1
+`,
+        { mode: 0o755 },
+      );
+      const release = (version: string, prerelease = true, draft = false) =>
+        writeFileSync(join(releases, `v${version}`), JSON.stringify({ draft, prerelease }));
+      const verdict = (channel: string, version: string, sha: string) => {
+        const run = Bun.spawnSync(['bash', '-c', step.run as string], {
+          env: {
+            PATH: `${root}:${process.env.PATH}`,
+            TMPDIR: root,
+            GITHUB_SERVER_URL: `file://${root}`,
+            GITHUB_REPOSITORY: 'o/r',
+            VERSION: version,
+            CHANNEL: channel,
+            SOURCE_SHA: sha,
+          },
+        });
+        return run.exitCode === 0 ? 'signs' : /release\.(\w+)/.exec(run.stdout.toString())?.[1];
+      };
+
+      git('init', '-q', '-b', 'dev');
+      git('config', 'uploadpack.allowFilter', 'true');
+      const first = commit('6.261230.1', 'first');
+      git('tag', '-a', 'v6.261230.1', '-m', 'annotated');
+      git('checkout', '-q', '-b', 'side');
+      const side = commit('6.261230.1', 'side');
+      git('checkout', '-q', 'dev');
+      // Until the version robot has been there, a merge carries the number of the release before it.
+      const merged = commit('6.261230.1', 'not released yet');
+
+      expect(verdict('dev', '6.261230.1', first)).toBe('signs');
+      expect(verdict('dev', '6.261230.2', merged)).toBe('not_its_number');
+      expect(verdict('dev', '6.261230.2', side)).toBe('not_on_dev');
+      expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
+      release('6.261230.1', true, true);
+      expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
+      release('6.261230.1', false);
+      expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
+      release('6.261230.1');
+      expect(verdict('stable', '6.261230.1', first)).toBe('number_taken');
+      // Asked about the same release twice, GitHub may say 404 the second time.
+      writeFileSync(join(releases, 'forget'), '');
+      expect(verdict('stable', '6.261230.1', first)).toBe('number_taken');
+      rmSync(join(releases, 'forget'));
+      release('6.261230.1');
+      expect(verdict('stable', '6.261230.2', merged)).toBe('never_a_dev_release');
+      expect(verdict('stable', '6.261230.2', side)).toBe('not_on_dev');
+      git('tag', 'v6.261230.2', first);
+      expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+      // The channel mixed up when a stable release that stopped half way is started again.
+      expect(verdict('dev', '6.261230.2', first)).toBe('not_its_number');
+      // The tag of a plugin or a bookmark is no release of Genie.
+      git('tag', 'genie-dsh-v0.4.0', first);
+      expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+      // GitHub does not answer: nobody knows whether the number is free.
+      writeFileSync(join(releases, 'v6.261230.2'), '');
+      expect(verdict('stable', '6.261230.2', first)).toBe('number_taken');
+
+      // Started again while it is a draft, also after dev has gone on: still the same release.
+      release('6.261230.2', false);
+      expect(verdict('stable', '6.261230.2', first)).toBe('number_taken');
+      release('6.261230.2', false, true);
+      git('tag', 'v6.261230.3', first);
+      expect(verdict('stable', '6.261230.3', first)).toBe('already_released');
+      git('tag', '-d', 'v6.261230.3');
+      const later = commit('6.261230.10', 'later');
+      git('tag', 'v6.261230.10');
+      release('6.261230.10');
+      expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+      // A fresh number by hand would give the first commit out above the later work.
+      git('tag', 'v6.261230.11', first);
+      expect(verdict('stable', '6.261230.11', first)).toBe('not_newest');
+      expect(verdict('dev', '6.261230.11', first)).toBe('not_its_number');
+      expect(verdict('dev', '6.261230.1', first)).toBe('signs');
+      expect(verdict('dev', '6.261230.10', later)).toBe('signs');
+      git('tag', '-d', 'v6.261230.11');
+      expect(verdict('stable', '6.261230.11', later)).toBe('signs');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    // Two dozen runs of the step, each with a clone: a Mac at GitHub needs more than five seconds.
+  }, 60_000);
 
   test('a release started by hand may carry a fresh version over the source, an automatic one may not', () => {
     const workflow = Bun.YAML.parse(read('.github/workflows/build-tarballs.yml')) as {
@@ -478,6 +649,7 @@ describe('Group E release and documentation contracts', () => {
   test('stable is a manual dispatch with no approval step; dev is automated and can be started by hand', () => {
     const release = read('.github/workflows/release.yml');
     const version = read('.github/workflows/version.yml');
+    const stable = read('.github/workflows/stable-tag.yml');
     const manualInputs = release.split('workflow_dispatch:')[1]?.split('workflow_call:')[0] ?? '';
     const manualChannel = manualInputs.split('channel:')[1]?.split('source_sha:')[0] ?? '';
     expect(release).toContain('workflow_call:');
@@ -491,10 +663,13 @@ describe('Group E release and documentation contracts', () => {
     expect(release).not.toContain('environment:');
     expect(release).not.toContain('needs: [guard');
 
-    expect(version).toContain('release-trigger.stable_manual_dispatch_required');
+    // Stable is tagged by hand, and tagging starts nothing.
+    expect(stable).toContain('release-trigger.stable_manual_dispatch_required');
+    expect(stable).not.toContain('uses: ./');
+    expect(stable).not.toContain('actions: write');
+    expect(version).not.toContain('channel=stable');
     expect(version).not.toContain('approve production');
     expect(version).not.toContain('production environment');
-    expect(version).toContain("steps.context.outputs.branch == 'main'");
     expect(version).toContain('uses: ./.github/workflows/release.yml');
     expect(version).toContain("if: needs.auto-version.outputs.release_ready == 'true'");
     expect(version).toContain('channel: ${{ needs.auto-version.outputs.channel }}');
@@ -503,7 +678,8 @@ describe('Group E release and documentation contracts', () => {
     expect(version).not.toContain('--field channel=stable');
 
     for (const path of ['.github/workflows/ci.yml', '.github/workflows/version.yml']) {
-      expect(read(path)).toContain('branches: [main, dev]');
+      expect(read(path)).toContain('branches: [dev]');
+      expect(read(path)).not.toMatch(/branches: \[.*main/);
     }
     expect(read('.github/workflows/version.yml')).toContain(
       "!startsWith(github.event.workflow_run.head_commit.message, 'chore(release): advance eligible manifests ')",
@@ -512,31 +688,23 @@ describe('Group E release and documentation contracts', () => {
 
   test('each promotion uses a fresh build-accepted immutable release identity', () => {
     const version = read('.github/workflows/version.yml');
+    const stable = read('.github/workflows/stable-tag.yml');
     const release = read('.github/workflows/release.yml');
     const build = read('.github/workflows/build-tarballs.yml');
     const assets = read('scripts/reconcile-release-assets.sh');
     expect(version).toContain('group: version-release-identity-${{ github.event.workflow_run.event }}');
-    expect(version).toContain('queue: max');
-    expect(version).toContain('cancel-in-progress: false');
-    expect(version).toContain('MAX_COUNTER=');
-    expect(version).toContain('git tag "v${VERSION}" HEAD');
-    expect(version).toContain('name: Push fresh immutable promotion tag');
-    expect(version).toContain('git push origin "refs/tags/v${VERSION}"');
+    // One queue for both, or they could pick the same number.
+    expect(stable).toContain('group: version-release-identity-push');
+    for (const workflow of [version, stable]) {
+      expect(workflow).toContain('queue: max');
+      expect(workflow).toContain('cancel-in-progress: false');
+    }
+    expect(stable).toContain('git push origin "refs/tags/v${VERSION}"');
     expect(build).toContain('A release started by hand stamps version ${VERSION} over source');
     const buildCall = release.split('\n  build:')[1]?.split('\n  sign-attest:')[0] ?? '';
     expect(buildCall).toContain('channel: ${{ inputs.channel }}');
     expect(assets).toContain('refusing to mutate an incomplete published immutable release');
     expect(assets).not.toContain('append-only promotion');
-  });
-
-  test('promotion and tag equivalence exclude only generated channel manifests', () => {
-    // version.yml is the one place the equivalence runs since release-guard.sh
-    // was deleted with the trusted-release guard (2026-11-05).
-    const source = read('.github/workflows/version.yml');
-    expect(source).not.toContain("':(exclude).well-known'");
-    for (const manifest of ['latest.json', 'dev.json', 'v2/latest.json', 'v2/dev.json']) {
-      expect(source).toContain(`':(exclude).well-known/${manifest}'`);
-    }
   });
 
   test('docs and commit lint use immutable actions and locked local tools', () => {
@@ -872,7 +1040,7 @@ describe('Group E release and documentation contracts', () => {
   test('signing-identity documentation names only the channels that exist', () => {
     // A documented pin channel must be a document this repository serves at a
     // URL that answers 200 today. Only two qualify: SECURITY.md and the RFC
-    // 9116 document at raw `main`. The project-site copy answers 404 and the
+    // 9116 document at raw `dev`. The project-site copy answers 404 and the
     // pinned issue never existed, so neither may be named as a channel.
     const security = read('SECURITY.md');
     const mirror = read('.well-known/security.txt');
@@ -890,7 +1058,7 @@ describe('Group E release and documentation contracts', () => {
     ]) {
       expect(security).not.toContain(gone);
     }
-    expect(security).toContain('https://raw.githubusercontent.com/automagik-si/genie/main/.well-known/security.txt');
+    expect(security).toContain('https://raw.githubusercontent.com/automagik-si/genie/dev/.well-known/security.txt');
     for (const gone of ['automagik.dev/.well-known/security.txt', 'label%3Apinned', 'SIGNING_CERT_IDENTITY']) {
       expect(mirror).not.toContain(gone);
     }
@@ -1473,11 +1641,11 @@ describe('Group E release and documentation contracts', () => {
 });
 
 // --- release-major drift guard --------------------------------------------
-// The leading major is hardcoded in six places across two files that are
+// The leading major is hardcoded in several places across four files that are
 // edited by different hands at different times: the local generator
-// (scripts/version.ts) and version.yml's own inline generator. Nothing at
-// runtime compares them — version.yml loads from main and the local generator
-// is `npm run version` only — so a half-applied bump mints tags the other side
+// (scripts/version.ts), the inline ones of version.yml and stable-tag.yml, and
+// what sign-attest.yml admits.
+// Nothing at runtime compares them, so a half-applied bump mints tags the other side
 // disagrees with. The invariant is asserted statically: every site carries the
 // SAME major, and that major is 6. Moved here from release-guard.test.ts when
 // release-guard.sh was deleted.
@@ -1488,7 +1656,9 @@ interface MajorSite {
 }
 
 /** Extract the major each hardcoding site carries; a missing site is a failure, not a skip. */
-function collectReleaseMajorSites(sources: { versionTs: string; versionYml: string }): MajorSite[] {
+function collectReleaseMajorSites(
+  sources: Record<'versionTs' | 'versionYml' | 'stableYml' | 'signYml', string>,
+): MajorSite[] {
   const pick = (site: string, source: string, pattern: RegExp): MajorSite => {
     const match = pattern.exec(source);
     if (!match?.[1]) throw new Error(`release-major site not found (renamed or removed): ${site} — ${pattern}`);
@@ -1497,10 +1667,16 @@ function collectReleaseMajorSites(sources: { versionTs: string; versionYml: stri
   return [
     pick('version.ts tag glob', sources.versionTs, /git tag --list "v(\d+)\.\$\{datePrefix\}\.\*"/),
     pick('version.ts generator', sources.versionTs, /return `(\d+)\.\$\{datePrefix\}\.\$\{n\}`/),
-    pick('version.yml prefix', sources.versionYml, /echo "prefix=(\d+)" >> "\$GITHUB_OUTPUT"/),
-    pick('version.yml promotion tag glob', sources.versionYml, /git tag --list "v(\d+)\.\$\{TODAY\}\.\*"/),
-    pick('version.yml promotion sed', sources.versionYml, /sed -nE "s\/\^v(\d+)\\\\\./),
-    pick('version.yml promotion VERSION', sources.versionYml, /VERSION="(\d+)\.\$\{TODAY\}\./),
+    pick('version.yml prefix', sources.versionYml, /^ +PREFIX=(\d+)$/m),
+    pick('stable-tag.yml input', sources.stableYml, /"\$DEV_VERSION" =~ \^(\d+)\\\./),
+    pick('stable-tag.yml tag glob', sources.stableYml, /git tag --list "v(\d+)\.\$\{TODAY\}\.\*"/),
+    pick('stable-tag.yml newer work', sources.stableYml, /git tag --list 'v(\d+)\.\*' --merged/),
+    pick('stable-tag.yml same commit', sources.stableYml, /git tag --list 'v(\d+)\.\*' --points-at/),
+    pick('stable-tag.yml sed', sources.stableYml, /sed -nE "s\/\^v(\d+)\\\./),
+    pick('sign-attest.yml version', sources.signYml, /"\$VERSION" =~ \^(\d+)\\\./),
+    pick('sign-attest.yml newer work', sources.signYml, /git tag --list 'v(\d+)\.\*' --merged/),
+    pick('sign-attest.yml same commit', sources.signYml, /git tag --list 'v(\d+)\.\*' --points-at/),
+    pick('stable-tag.yml VERSION', sources.stableYml, /VERSION="(\d+)\.\$\{TODAY\}\./),
   ];
 }
 
@@ -1508,11 +1684,13 @@ describe('release major (drift guard across the two authorities)', () => {
   const sources = () => ({
     versionTs: read('scripts/version.ts'),
     versionYml: read('.github/workflows/version.yml'),
+    stableYml: read('.github/workflows/stable-tag.yml'),
+    signYml: read('.github/workflows/sign-attest.yml'),
   });
 
   test('every hardcoding site carries the same major, and it is 6', () => {
     const sites = collectReleaseMajorSites(sources());
-    expect(sites).toHaveLength(6);
+    expect(sites).toHaveLength(12);
     const majors = [...new Set(sites.map((entry) => entry.major))];
     // The failure message names the offenders, so a half-applied bump reads as
     // a list of sites rather than "expected 1, got 2".
@@ -1521,7 +1699,7 @@ describe('release major (drift guard across the two authorities)', () => {
   });
 
   test('a renamed or deleted site fails loudly instead of passing vacuously', () => {
-    const gutted = { ...sources(), versionYml: 'echo "prefix=x"\n' };
+    const gutted = { ...sources(), versionYml: 'PREFIX=x\n' };
     expect(() => collectReleaseMajorSites(gutted)).toThrow(/release-major site not found/);
   });
 });

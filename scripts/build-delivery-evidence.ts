@@ -26,7 +26,7 @@ interface Arguments {
   channel: 'stable' | 'dev';
   platformId: keyof typeof PLATFORMS;
   sourceSha: string;
-  sourceBranch: 'main' | 'dev';
+  sourceBranch: 'dev';
   sourceCiRunId: string;
   controlSha: string;
 }
@@ -64,8 +64,8 @@ function parseArguments(argv: string[]): Arguments {
   if (!VERSION_RE.test(args.version)) fail('invalid version');
   if (!['stable', 'dev'].includes(args.channel)) fail('invalid channel');
   if (!(args.platformId in PLATFORMS)) fail('invalid platform id');
-  if (!['main', 'dev'].includes(args.sourceBranch)) fail('invalid source branch');
-  if (args.channel === 'stable' && args.sourceBranch !== 'main') fail('stable evidence requires a main source');
+  // Nothing is built from main any more, and a client refuses it under the signature of dev.
+  if (args.sourceBranch !== 'dev') fail('invalid source branch: a release is built from dev');
   if (!SHA_RE.test(args.sourceSha) || !SHA_RE.test(args.controlSha)) fail('invalid source/control SHA');
   if (!RUN_ID_RE.test(args.sourceCiRunId)) fail('invalid source CI run ID');
   return args as Arguments;

@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import {
   DELIVERY_EVIDENCE_PREDICATE_TYPE,
   DELIVERY_EVIDENCE_REPOSITORY,
-  DELIVERY_EVIDENCE_WORKFLOW_IDENTITY,
+  deliveryEvidenceWorkflowIdentity,
 } from '../src/lib/delivery-evidence-verify';
 import { stampReleasePayloadVersion } from './release-payload-version';
 import {
@@ -75,7 +75,7 @@ function fixture() {
           repository: DELIVERY_EVIDENCE_REPOSITORY,
           platformId: platform,
           sourceSha: 'a'.repeat(40),
-          sourceBranch: 'main',
+          sourceBranch: 'dev',
         }),
       );
     }
@@ -208,7 +208,7 @@ printf '[{"verificationResult":{"statement":{"predicate":%s}}}]\\n' "$(cat "$(af
     for (const line of ghArgv) {
       const argv = line.split('\u0000');
       expect(argv).toContain(DELIVERY_EVIDENCE_PREDICATE_TYPE);
-      expect(argv).toContain(DELIVERY_EVIDENCE_WORKFLOW_IDENTITY);
+      expect(argv).toContain(deliveryEvidenceWorkflowIdentity(DELIVERY_EVIDENCE_REPOSITORY, 'dev'));
       expect(argv).toContain(DELIVERY_EVIDENCE_REPOSITORY);
     }
     const cli = join(import.meta.dir, 'verify-dsh-genie-board-release.ts');
@@ -401,7 +401,8 @@ exit 1`);
     expect(forbidden.calls()).toBe(1);
   });
 });
-test('the delivery evidence is checked against the branch that signed, main unless told dev', () => {
+test('the delivery evidence is checked against the branch that signed, dev unless told main', () => {
+  expect(controlBranch()).toBe('dev');
   expect(controlBranch('refs/heads/main')).toBe('main');
   expect(controlBranch('refs/heads/dev')).toBe('dev');
   for (const ref of ['refs/heads/feature', 'refs/tags/dev', 'dev', '']) expect(() => controlBranch(ref)).toThrow(ref);

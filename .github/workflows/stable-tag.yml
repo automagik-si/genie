@@ -1,0 +1,104 @@
+name: Stable Tag
+
+# First of the two steps that give everyone a release: tags the commit of a dev
+# release that is already out with a fresh version. Published releases are
+# immutable, so stable never reuses a number. It changes no file and releases
+# nothing. It prints the command that does, and after that command there is no
+# approval step.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dev_version:
+        description: 'The dev release to give to everyone (for example 6.261229.2)'
+        required: true
+        type: string
+
+permissions: {}
+
+# The group of version.yml's runs for a push: both allocate from one CalVer tag
+# namespace, and separate groups could choose the same max-plus-one tag.
+concurrency:
+  group: version-release-identity-push
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  stable-tag:
+    name: Tag a stable release
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write        # push the tag
+      actions: read          # find the CI run
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          ref: dev              # as it is now, not as it was before a wait in the queue
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Everything is checked before the tag exists: a tag and a signature stay.
+      - name: Tag the commit of a published dev release with a fresh version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEV_VERSION: ${{ inputs.dev_version }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "::error ::release-stable.$1 $2"; exit 1; }
+          [[ "$DEV_VERSION" =~ ^6\.[0-9]{6}\.[1-9][0-9]{0,3}$ ]] ||
+            refuse version_invalid "a dev version looks like 6.261229.2"
+          published="$(gh api "repos/${REPO}/releases/tags/v${DEV_VERSION}" --jq '"\(.draft) \(.prerelease)"')" ||
+            refuse not_published "v${DEV_VERSION} has no published release"
+          [[ "$published" == "false true" ]] || refuse not_a_dev_release "v${DEV_VERSION} is not a published dev release"
+          SOURCE_SHA="$(git rev-parse --verify --quiet "refs/tags/v${DEV_VERSION}^{commit}")" ||
+            refuse tag_missing "v${DEV_VERSION} has no tag"
+          git merge-base --is-ancestor "$SOURCE_SHA" HEAD || refuse not_on_dev "v${DEV_VERSION} is not on dev"
+          # A stable release goes to the dev channel too, under a higher number. A version on dev
+          # that this commit does not hold got its number before, so its work would go away there.
+          # Tags tell that at once; the channel files follow only when a release is through.
+          NEWER="$(git tag --list 'v6.*' --merged HEAD --no-merged "$SOURCE_SHA" --sort=v:refname | tail -1)"
+          [[ -z "$NEWER" ]] || refuse not_newest "dev has ${NEWER}, with work that v${DEV_VERSION} lacks: choose the newest dev release"
+          OWN="$(git show "${SOURCE_SHA}:package.json" | jq -er .version)"
+          [[ "$OWN" == "$DEV_VERSION" ]] || refuse other_number "the commit of v${DEV_VERSION} calls itself ${OWN}: choose that one"
+          # A second number for the same work would be a second stable release of it. One more dev
+          # release of the commit is fine.
+          for tag in $(git tag --list 'v6.*' --points-at "$SOURCE_SHA"); do
+            [[ "$tag" == "v${DEV_VERSION}" ]] ||
+              [[ "$(gh api "repos/${REPO}/releases/tags/${tag}" --jq .prerelease || true)" == true ]] ||
+              refuse already_tagged "the commit of v${DEV_VERSION} is ${tag} already: the run that made it printed the command"
+          done
+
+          # The CI run of this very commit. Only when that was cancelled or never started, as a later
+          # push to dev does to a version commit, the one of the commit it adds nothing but a version to.
+          ci_run() {
+            gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=dev" \
+              --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0] // empty | "\(.conclusion) \(.id)"'
+          }
+          without_version() { git show "$1:package.json" | jq -S 'del(.version)'; }
+          CI_RUN="$(ci_run "$SOURCE_SHA")"
+          if [[ -z "$CI_RUN" && "$(git diff --name-only "${SOURCE_SHA}^" "$SOURCE_SHA")" == package.json &&
+            "$(without_version "${SOURCE_SHA}^")" == "$(without_version "$SOURCE_SHA")" ]]; then
+            CI_RUN="$(ci_run "$(git rev-parse "${SOURCE_SHA}^")")"
+          fi
+          [[ "$CI_RUN" =~ ^success\ ([0-9]+)$ ]] || refuse ci_missing "no successful CI run on dev for ${SOURCE_SHA} (${CI_RUN:-none})"
+          SOURCE_CI_RUN_ID="${BASH_REMATCH[1]}"
+
+          TODAY="$(date -u +%y%m%d)"
+          HIGHEST="$(git tag --list "v6.${TODAY}.*" | sed -nE "s/^v6\.${TODAY}\.([1-9][0-9]{0,3})$/\1/p" | sort -n | tail -1)"
+          (( ${HIGHEST:-0} < 9999 )) || refuse no_number_left "v6.${TODAY}.${HIGHEST} exists, so today has no number left"
+          VERSION="6.${TODAY}.$(( ${HIGHEST:-0} + 1 ))"
+          git tag "v${VERSION}" "$SOURCE_SHA"
+          gh auth setup-git
+          git push origin "refs/tags/v${VERSION}"
+
+          echo "::notice ::release-trigger.stable_manual_dispatch_required v${VERSION} is tagged; a maintainer must start Release by hand (no approval step follows)"
+          {
+            printf '%s\n' '## Stable release awaiting maintainer initiation'
+            printf '%s\n' "v${VERSION} is the commit of v${DEV_VERSION}. This reaches everyone and has no approval step:"
+            printf '%s\n' '```bash'
+            printf '%s\n' "gh workflow run release.yml --repo ${REPO} --ref dev -f version=${VERSION} -f channel=stable -f source_sha=${SOURCE_SHA} -f source_branch=dev -f source_ci_run_id=${SOURCE_CI_RUN_ID}"
+            printf '%s\n' '```'
+          } >> "$GITHUB_STEP_SUMMARY"

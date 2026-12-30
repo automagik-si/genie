@@ -2,9 +2,14 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
+    # The release robot writes these two after every release. A run for them would
+    # cancel the run of work merged just before, and that work would get no release.
+    paths-ignore:
+      - '.well-known/v2/latest.json'
+      - '.well-known/v2/dev.json'
   pull_request:
-    branches: [main, dev]
+    branches: [dev]
   # By hand, for a commit whose push started no run.
   workflow_dispatch:
 
@@ -38,7 +43,7 @@ jobs:
         env:
           GITHUB_PUSH_BEFORE_SHA: ${{ github.event.before }}
           GITHUB_PUSH_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          GITHUB_DEFAULT_BRANCH: main
+          GITHUB_DEFAULT_BRANCH: dev
           GITGUARDIAN_API_KEY: ${{ secrets.GITGUARDIAN_API_KEY }}
 
   # A 40-hex pin is not proof the SHA exists. actions/upload-artifact was pinned

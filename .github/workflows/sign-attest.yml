@@ -88,9 +88,8 @@ jobs:
       hashes:  ${{ steps.hash.outputs.hashes }}
     steps:
       # Before anything is signed: a signature enters a public log for good.
-      # Installed clients trust main and dev, and take a release signed from dev
-      # only when it was built from dev. Stable from dev waits for the switch
-      # to one branch.
+      # Installed clients take a release signed from dev only when it was built
+      # from dev. They still trust main too, but nothing is signed there any more.
       - name: Refuse a branch and channel that may not be signed
         shell: bash
         env:
@@ -98,12 +97,81 @@ jobs:
           SOURCE_BRANCH: ${{ inputs.source_branch }}
         run: |
           case "${CONTROL_REF}:${CHANNEL}:${SOURCE_BRANCH}" in
-            refs/heads/main:stable:main|refs/heads/main:dev:main|refs/heads/main:dev:dev|refs/heads/dev:dev:dev) ;;
+            refs/heads/dev:stable:dev|refs/heads/dev:dev:dev) ;;
             *)
               echo "::error::release.signer_refused a ${CHANNEL} release built from ${SOURCE_BRANCH} may not be signed from ${CONTROL_REF}"
               exit 1
               ;;
           esac
+
+      # Version, commit and tag come from hand when a release is started by hand.
+      # The last line is the commit, also when the tag is an object of its own.
+      - name: Refuse a commit that is not the one tagged with the version
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          # The numbers Version and Stable Tag give. A higher major or a day to come would stop
+          # every release after it.
+          if [[ ! "$VERSION" =~ ^6\.([0-9]{6})\.[1-9][0-9]{0,3}$ || "${BASH_REMATCH[1]}" > "$(date -u +%y%m%d)" ]]; then
+            echo "::error::release.version_invalid ${VERSION:-an empty version}: a version looks like 6.261229.2, with the day it was made"
+            exit 1
+          fi
+          tag="refs/tags/v${VERSION}"
+          tagged="$(git ls-remote "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" "$tag" "${tag}^{}" |
+            awk -v tag="$tag" '$2 == tag || $2 == tag "^{}" { sha = $1 } END { print sha }')"
+          if [[ -z "$tagged" || "$tagged" != "$SOURCE_SHA" ]]; then
+            echo "::error::release.tag_mismatch v${VERSION} is the tag of ${tagged:-no commit}, not of ${SOURCE_SHA:-an empty commit}"
+            exit 1
+          fi
+
+      # A dev release that is out came from a green CI run on dev, and somebody could
+      # try it. Stable gives that very commit to everyone under a second number. Stable
+      # Tag looks at all this too; here it also holds for a tag that was made by hand.
+      - name: Refuse a commit that dev does not hold, or that is no dev release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          refuse() { echo "::error::release.$1 $2"; exit 1; }
+          release() { gh api "repos/${GITHUB_REPOSITORY}/releases/tags/$1" --jq '"\(.draft) \(.prerelease)"' 2>&1 || true; }
+          cd "$(mktemp -d)"
+          git clone --quiet --bare --filter=blob:none --single-branch --branch dev "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" .
+          git merge-base --is-ancestor "$SOURCE_SHA" dev || refuse not_on_dev "${SOURCE_SHA} is not a commit of dev"
+          # A dev release has the number its commit carries, a stable one another. So nothing
+          # that began as one can go on as the other.
+          OWN="$(git show "${SOURCE_SHA}:package.json" | jq -er .version)"
+          if [[ "$CHANNEL" != stable ]]; then
+            [[ "$VERSION" == "$OWN" ]] || refuse not_its_number "${SOURCE_SHA} carries ${OWN}: a dev release of it is v${OWN}"
+            exit 0
+          fi
+
+          # A commit carries the number of the release before it until the version robot has
+          # been there, so the tag of that number has to be on this commit.
+          if [[ "$(git rev-parse --verify --quiet "refs/tags/v${OWN}^{commit}")" != "$SOURCE_SHA" ||
+            "$(release "v${OWN}")" != "false true" ]]; then
+            refuse never_a_dev_release "${SOURCE_SHA} is not out as a dev release under its own number: use Stable Tag"
+          fi
+          # A stable release goes to the dev channel too. Work on dev that got a lower number than this
+          # one, and that this commit does not hold, would go away there.
+          OLDER="$({ git tag --list 'v6.*' --merged dev --no-merged "$SOURCE_SHA"; echo "v${VERSION}"; } |
+            sort -V | awk -v own="v${VERSION}" '$0 == own { past = 1 } !past { last = $0 } END { print last }')"
+          [[ -z "$OLDER" ]] || refuse not_newest "v${VERSION} lacks the work of ${OLDER}, which is on dev"
+          # Free, or the draft of this very stable release, started again. No answer is not free,
+          # and the number just seen as a dev release is not either, whatever GitHub says next.
+          taken="$(release "v${VERSION}")"
+          [[ "$VERSION" != "$OWN" && ("$taken" == *"(HTTP 404)"* || "$taken" == "true false") ]] ||
+            refuse number_taken "v${VERSION} is not free for a stable release (${taken}): use Stable Tag for a fresh number"
+          for tag in $(git tag --list 'v6.*' --points-at "$SOURCE_SHA"); do
+            [[ "$tag" == "v${VERSION}" || "$(release "$tag")" == "false true" ]] ||
+              refuse already_released "${SOURCE_SHA} is ${tag} already"
+          done
 
       - name: Download all tarball artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

@@ -69,9 +69,9 @@ export function deliveryEvidencePredicateType(repository: DeliveryEvidenceReposi
 export type DeliveryEvidenceSignerBranch = 'main' | 'dev';
 
 /**
- * The branches a release of `repository` may be signed from. `main` signs every
- * release so far; `dev` takes over when `main` is retired, and a binary has to
- * accept it before that day to follow. No evidence under the old name was signed
+ * The branches a release of `repository` may be signed from. `main` signed
+ * them until v6.261227.1, `dev` signs them since. Older releases stay
+ * verifiable, so both are accepted. No evidence under the old name was signed
  * from `dev`, so it gains nothing.
  */
 export function deliveryEvidenceSignerBranches(

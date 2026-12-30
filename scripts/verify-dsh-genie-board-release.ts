@@ -45,8 +45,8 @@ export const LOADER_PLUGIN_MEMBERS = ['agent.cordis.yml', 'cordis.patch.yml', 'R
 
 const repository = DELIVERY_EVIDENCE_REPOSITORY;
 
-/** The branch whose workflow files signed the release: main, unless CONTROL_REF names dev. */
-export function controlBranch(ref: string = process.env.CONTROL_REF ?? 'refs/heads/main'): 'main' | 'dev' {
+/** The branch whose workflow files signed the release: dev, unless CONTROL_REF names main, for an older one. */
+export function controlBranch(ref: string = process.env.CONTROL_REF ?? 'refs/heads/dev'): 'main' | 'dev' {
   if (ref === 'refs/heads/main') return 'main';
   if (ref === 'refs/heads/dev') return 'dev';
   throw new Error(`a release is signed from main or dev, not from ${ref}`);
@@ -197,7 +197,7 @@ function verifyDescriptor(path: string, name: string, version: string, channel: 
     descriptor.repository !== repository ||
     descriptor.platformId !== platform ||
     !/^[a-f0-9]{40}$/.test(descriptor.sourceSha) ||
-    (channel === 'stable' && descriptor.sourceBranch !== 'main')
+    (channel === 'stable' && descriptor.sourceBranch !== controlBranch())
   )
     throw new Error(`descriptor binding mismatch: ${name}`);
   runNetwork(['bash', join(import.meta.dir, 'verify-release.sh'), '--local', path], `signature verification (${name})`);

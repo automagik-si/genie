@@ -1,54 +1,39 @@
 name: Version
 
-# Single source of version derivation + tag push for @automagik/genie.
+# Gives every change on dev a version and a dev release, by itself, once CI
+# succeeded on the push. Stable has its own workflow, stable-tag.yml.
 #
-#   Trigger                              Context  Bump?
-#   -----------------------------------  -------  ------
-#   workflow_run (CI success on dev)     dev      yes
-#   workflow_run (merge PR to main)      main     no
-#
-# On dev triggers we DERIVE a fresh version (today + build-count),
-# commit + tag + push back to dev, then call the main-controlled reusable
-# release workflow with the successful parent CI run. The release guard accepts
-# the child only when every changed version field is the deterministic version
-# bump — `package.json`, plus `plugins/genie/package.json` and
-# `plugins/genie/orca-plugin.json` only while they exist (wish
-# `retire-orca-integration`). The guard requires `package.json` and accepts each
-# plugin file when it moved.
-#
-# On main promotion triggers, derive a fresh immutable release identity
-# without rewriting the source tree. The successful branch CI run and a new
-# tag at that exact commit produce the human-initiation handoff. A maintainer
-# starts the stable Release workflow by hand; there is no approval step.
+# It derives a fresh version (today + build count), commits it on top of the
+# commit that passed CI, tags that child, pushes both to dev, and calls
+# release.yml with the CI run that passed. The child changes only the version
+# fields: `package.json`, plus `plugins/genie/package.json` and
+# `plugins/genie/orca-plugin.json` only while they exist.
 #
 # npm distribution is discontinued (2026-05-09 hard cutover, wish
 # genie-distribution-cutover G6). Operators install via install.sh
 # from GitHub Releases; `genie update` is the canonical update path.
 # See docs/release-process.mdx.
 #
-# SHA-pin invariant (Invariant A — correctness over completeness):
-# Dev tags a deterministic version-only child of the commit that passed CI;
-# stable builds the exact promotion commit that passed CI.
-# Concurrent runs QUEUE per branch+event (no cancellation — see the
-# concurrency block below). When dev advances past the SHA a queued
-# run checked out, the
-# `git push --atomic` rejects rather than mis-tag — emitting
-# `release-race.next-tag-pin-skipped.detected` in the CI log. The
-# next merge's run catches up.
+# SHA-pin invariant (Invariant A — correctness over completeness): a dev tag is
+# always the version-only child of the exact commit that passed CI. Runs QUEUE,
+# nothing is cancelled. When other work landed on dev in the meantime, the run
+# gives up its number (`release-race.next-tag-pin-skipped.detected` in the log)
+# and the CI run of that work makes the release. When only the release robot's
+# channel files landed, no later run would come, so the child is merged with
+# them instead.
 
 on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
-    branches: [main, dev]
+    branches: [dev]
 
 permissions: {}
 
 # RACES: CI completes twice per dev merge (push + pull_request), so separate
-# those event classes and never cancel an in-flight version operation. Within
-# the push class, serialize main/dev globally: both allocate from
-# one CalVer tag namespace, and branch-scoped groups could independently choose
-# the same max-plus-one tag. Queueing keeps allocation and push one transaction.
+# those event classes and never cancel an in-flight version operation.
+# stable-tag.yml joins the push class: both allocate from one CalVer tag
+# namespace, and separate groups could choose the same max-plus-one tag.
 concurrency:
   group: version-release-identity-${{ github.event.workflow_run.event }}
   queue: max
@@ -60,66 +45,28 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write        # push the promotion tag
+      contents: read         # the App token below does the push
     # Holds the key of the release App, the one actor that may push to a
     # protected dev. Its branch policy admits only branches that release.
     environment: release-manifests
     outputs:
-      release_ready: ${{ steps.commit_and_tag.outputs.release_ready || steps.promoted_tag.outputs.release_ready }}
-      version: ${{ steps.commit_and_tag.outputs.version || steps.promoted_tag.outputs.version }}
-      channel: ${{ steps.commit_and_tag.outputs.channel || steps.promoted_tag.outputs.channel }}
-      source_sha: ${{ steps.commit_and_tag.outputs.source_sha || steps.promoted_tag.outputs.source_sha }}
-      source_branch: ${{ steps.commit_and_tag.outputs.source_branch || steps.promoted_tag.outputs.source_branch }}
-      source_ci_run_id: ${{ steps.commit_and_tag.outputs.source_ci_run_id || steps.promoted_tag.outputs.source_ci_run_id }}
+      release_ready: ${{ steps.commit_and_tag.outputs.release_ready }}
+      version: ${{ steps.commit_and_tag.outputs.version }}
+      channel: ${{ steps.commit_and_tag.outputs.channel }}
+      source_sha: ${{ steps.commit_and_tag.outputs.source_sha }}
+      source_branch: ${{ steps.commit_and_tag.outputs.source_branch }}
+      source_ci_run_id: ${{ steps.commit_and_tag.outputs.source_ci_run_id }}
     if: >-
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'dev' &&
        !startsWith(github.event.workflow_run.head_commit.message, 'chore(version): bump to ') &&
-       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release): advance eligible manifests ') &&
-       (
-         (github.event.workflow_run.head_branch == 'main') ||
-         (github.event.workflow_run.head_branch == 'dev')
-       ))
+       !startsWith(github.event.workflow_run.head_commit.message, 'chore(release): advance eligible manifests '))
     # The two bot commits are matched by how they START, never by a marker anywhere in the
-    # message: a squashed promotion lists every commit it holds, bumps included, and the old
-    # contains() check silently skipped the stable tag of #3303.
-    # main promotion is verified by the "Verify dev promotion" STEP
-    # below (merge-commit message, squash of dev, OR content match against dev), not by a
-    # message-only expression here. Message-only gating silently skipped the
-    # stable release whenever a dev→main PR was rebase- or squash-merged
-    # (observed #2537 2026-07-09 and #2542 2026-07-10: main advanced, stable
-    # .well-known stayed stale, clients downgraded).
+    # message: a squashed pull request lists every commit it holds, bumps included, and the old
+    # contains() check silently skipped a release (#3303).
 
     steps:
-      - name: Determine branch and version prefix
-        id: context
-        run: |
-          BRANCH="${{ github.event.workflow_run.head_branch }}"
-          case "$BRANCH" in
-            main)
-              # Main promotion gets a fresh immutable release tag without
-              # rewriting its CI-approved source tree.
-              echo "branch=main" >> "$GITHUB_OUTPUT"
-              echo "should_bump=false" >> "$GITHUB_OUTPUT"
-              ;;
-            dev)
-              # Dev push: derive + bump.
-              # Channel: dev (advances dev only).
-              echo "branch=dev" >> "$GITHUB_OUTPUT"
-              echo "should_bump=true" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error ::release-trigger.branch_untrusted unsupported branch '${BRANCH}'"
-              exit 1
-              ;;
-          esac
-          # v6 version scheme: 6.YYMMDD.N (daily counter preserved from v5,
-          # which preserved it from v4; only the leading major moved). Must stay
-          # in sync with the local generator in scripts/version.ts and the
-          # v6.<date>.* tag glob below (scripts/release-docs.test.ts pins all six).
-          echo "prefix=6" >> "$GITHUB_OUTPUT"
-          echo "Resolved: branch=${BRANCH}"
-
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           # Pin to the SHA that triggered CI, not the moving branch HEAD,
@@ -130,81 +77,41 @@ jobs:
           # is bound below. Never leave a write credential in this checkout.
           persist-credentials: false
 
-      # Promotion gate for the no-bump (main) path. A promotion is a
-      # push whose head commit is a dev merge commit ("Merge pull request …
-      # /dev"), OR the squash of a PR whose head commit dev holds (the usual way
-      # here; a PR from any other branch squashed onto main never is one), OR
-      # whose content equals dev's tip (a rebase). No credential is needed. The two generated channel manifests
-      # are excluded from the content diff: release-publish commits them to main
-      # only, so a rebased promotion's tree always differs from dev there.
-      # If dev advanced past the PR head before this runs, the content check
-      # misses and we skip with a notice — the next promotion catches up
-      # (same posture as the atomic tag-push race below).
-      - name: Verify dev promotion (main no-bump path)
-        id: promotion
-        if: steps.context.outputs.should_bump == 'false'
-        run: |
-          SUBJECT="$(git show -s --format=%s HEAD)"
-          # GitHub ends a squash subject with its PR number.
-          SQUASHED_PR="$(printf '%s' "${SUBJECT}" | sed -nE 's/^.* \(#([0-9]+)\)$/\1/p')"
-          git fetch origin dev --quiet
-          PROMOTED=false
-          REASON="not a dev promotion"
-          if printf '%s' "${SUBJECT}" | grep -q '^Merge pull request' && printf '%s' "${SUBJECT}" | grep -q '/dev'; then
-            PROMOTED=true
-            REASON="dev merge commit"
-          elif [ -n "${SQUASHED_PR}" ] &&
-            git fetch origin "refs/pull/${SQUASHED_PR}/head" --quiet &&
-            git merge-base --is-ancestor FETCH_HEAD origin/dev; then
-            PROMOTED=true
-            REASON="squash of #${SQUASHED_PR}, whose commits dev holds"
-          else
-            if git diff --quiet origin/dev HEAD -- . \
-                ':(exclude).well-known/latest.json' \
-                ':(exclude).well-known/dev.json' \
-                ':(exclude).well-known/v2/latest.json' \
-                ':(exclude).well-known/v2/dev.json'; then
-              PROMOTED=true
-              REASON="content matches dev tip (rebase/squash promotion)"
-            fi
-          fi
-          echo "promoted=${PROMOTED}" >> "$GITHUB_OUTPUT"
-          if [ "${PROMOTED}" = "true" ]; then
-            echo "Promotion verified: ${REASON}"
-          else
-            echo "::notice ::release-trigger.promotion_unverified head commit is neither a dev merge commit, a squash of dev, nor content-identical to dev — stable dispatch skipped"
-          fi
-
       - name: Configure git
-        if: steps.context.outputs.should_bump == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Derive version
         id: version
-        if: steps.context.outputs.should_bump == 'true'
         run: |
-          PREFIX="${{ steps.context.outputs.prefix }}"
+          # v6 version scheme: 6.YYMMDD.N. Must stay in sync with the local
+          # generator in scripts/version.ts and the v6.<date>.* tag glob below
+          # (scripts/release-docs.test.ts pins them).
+          PREFIX=6
           TODAY=$(date -u +%y%m%d)
           # Highest existing build number + 1, never the count: a gap (a tag
           # deleted, or a build number burned by a failed release) would make
           # count+1 collide with an existing tag, and the push failure below is
           # reported as a benign race, silently dropping the release.
           HIGHEST=$(git tag --list "v${PREFIX}.${TODAY}.*" \
-            | sed -n "s|^v${PREFIX}\.${TODAY}\.\([0-9][0-9]*\)$|\1|p" \
+            | sed -n "s|^v${PREFIX}\.${TODAY}\.\([1-9][0-9]\{0,3\}\)$|\1|p" \
             | sort -n | tail -1)
           BUILD_NUMBER=$(( ${HIGHEST:-0} + 1 ))
+          # The signing step takes four digits.
+          if (( BUILD_NUMBER > 9999 )); then
+            echo "::error ::release-version.no_number_left v${PREFIX}.${TODAY}.${HIGHEST} exists, so today has no number left"
+            exit 1
+          fi
           VERSION="${PREFIX}.${TODAY}.${BUILD_NUMBER}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "build_number=${BUILD_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "Derived version: ${VERSION}"
 
       # SECURITY: every command in this step is trusted workflow control loaded
-      # from main. Do not run package scripts, dependency installers, hooks, or
+      # from the default branch. Do not run package scripts, dependency installers, hooks, or
       # any executable from the dev checkout in this write-capable workflow.
       - name: Synchronize the present version fields
-        if: steps.context.outputs.should_bump == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -259,7 +166,6 @@ jobs:
           fi
 
       - name: Commit and bind the version-only child
-        if: steps.context.outputs.should_bump == 'true'
         id: version_child
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -275,9 +181,8 @@ jobs:
           echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       # GITHUB_TOKEN cannot be excepted from a branch rule: it is the same actor
-      # for every workflow on every branch. The App is, as on main.
+      # for every workflow on every branch. The App is.
       - name: Mint a short-lived App token for the version push
-        if: steps.context.outputs.should_bump == 'true'
         id: version_app_token
         uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v3.2.0
         with:
@@ -291,7 +196,6 @@ jobs:
       # data has already been rewritten and committed by trusted inline control;
       # no source-controlled executable runs after authentication is installed.
       - name: Atomically push the CI-bound dev release identity
-        if: steps.context.outputs.should_bump == 'true'
         id: commit_and_tag
         env:
           GH_TOKEN: ${{ steps.version_app_token.outputs.token }}
@@ -302,28 +206,52 @@ jobs:
         run: |
           set -euo pipefail
           gh auth setup-git
-          # If dev advanced past the SHA we checked out, --atomic rejects
-          # the push. That's the desired Invariant A behavior: skip rather
-          # than mis-tag. Emit a structured notice so the skip is visible
-          # in CI logs and detector-greppable. The next merge's run catches
-          # up.
           SHORT_SHA="${TRIGGER_SHA:0:7}"
-          if ! push_output=$(git push --atomic origin "HEAD:refs/heads/dev" "refs/tags/v${VERSION}" 2>&1); then
+          pushed=false
+          for attempt in 1 2 3 4 5; do
+            if push_output=$(git push --atomic origin "HEAD:refs/heads/dev" "refs/tags/v${VERSION}" 2>&1); then
+              pushed=true
+              break
+            fi
             printf '%s\n' "$push_output" >&2
             # A tag collision is a version-derivation defect, not a race: exiting
             # 0 here would drop the release with a green run and no diagnosis.
-            if printf '%s' "$push_output" | grep -qiE 'already exists|cannot lock ref|tag .* exists'; then
+            if grep -qiE "already exists|cannot lock ref 'refs/tags/|tag .* exists" <<<"$push_output"; then
               echo "::error ::release-version.tag-collision v${VERSION} already exists; version derivation picked a used build number"
               exit 1
             fi
-            # Only git's own word that dev moved on is the race. Everything else, such as
-            # a branch rule that does not except the App, would drop releases unseen.
-            if ! printf '%s' "$push_output" | grep -qE '\((fetch first|non-fast-forward)\)'; then
+            # Only git's own word that dev moved on, before or during this push, is the
+            # race. Everything else, such as a branch rule that does not except the App,
+            # would drop releases unseen.
+            if ! grep -qE "\\((fetch first|non-fast-forward)\\)|cannot lock ref 'refs/heads/dev': is at|HEAD -> dev \\(incorrect old value provided\\)" <<<"$push_output"; then
               echo "::error ::release-version.push_refused v${VERSION} was not pushed to dev, and not because dev moved on"
               exit 1
             fi
-            echo "::notice ::release-race.next-tag-pin-skipped.detected dev advanced past triggering SHA ${SHORT_SHA}; tag push skipped — next merge will republish"
-            exit 0
+            # What landed on dev since the commit that passed CI? Other work brings its
+            # own CI run, which makes the release: skip rather than mis-tag. The channel
+            # files of an earlier release bring none, so this release would be lost.
+            # Neither does a commit without any file. -m lists the files of a merge too.
+            # No pipe into grep -q: it stops at its first match, and under pipefail a long
+            # list then counts as no match.
+            git fetch --quiet origin dev
+            git merge-base --is-ancestor "$TRIGGER_SHA" origin/dev || {
+              echo "::error ::release-version.dev_rewritten dev no longer contains ${SHORT_SHA}"
+              exit 1
+            }
+            landed="$(git log -m --format= --name-only "${TRIGGER_SHA}..origin/dev" | sort -u)"
+            if [[ -n "$landed" ]] && grep -qvxE '\.well-known/v2/(latest|dev)\.json' <<<"$landed"; then
+              echo "::notice ::release-race.next-tag-pin-skipped.detected dev advanced past triggering SHA ${SHORT_SHA}; tag push skipped — next merge will republish"
+              exit 0
+            fi
+            # The tag stays on the child of the commit that passed CI. The merge only
+            # brings that child into dev, and its message keeps CI from releasing again.
+            git checkout --quiet --detach origin/dev
+            git merge --quiet --no-ff \
+              -m "chore(version): bump to ${VERSION} [auto-version], merged with newer channel files" "$SOURCE_SHA"
+          done
+          if [[ "$pushed" != true ]]; then
+            echo "::error ::release-version.push_exhausted v${VERSION} was not pushed: dev moved on ${attempt} times"
+            exit 1
           fi
           echo "tag_pushed=true" >> "$GITHUB_OUTPUT"
           # A push by the App starts CI on dev by itself, so the version child
@@ -335,71 +263,6 @@ jobs:
           echo "source_sha=${SOURCE_SHA}" >> "$GITHUB_OUTPUT"
           echo "source_branch=dev" >> "$GITHUB_OUTPUT"
           echo "source_ci_run_id=${SOURCE_CI_RUN_ID}" >> "$GITHUB_OUTPUT"
-
-      # Each promotion gets a new tag/version. Published GitHub Releases are
-      # immutable, so reusing the dev tag would make later evidence/metadata
-      # publication impossible. Dev is dispatched automatically below.
-      # Stable is not: a maintainer starts it with a manual workflow_dispatch,
-      # and there is no approval step after that.
-      - name: Resolve promoted tag identity
-        id: promoted_tag
-        if: steps.context.outputs.should_bump == 'false' && steps.promotion.outputs.promoted == 'true'
-        run: |
-          set -euo pipefail
-          TODAY="$(date -u +%y%m%d)"
-          MAX_COUNTER="$(
-            git tag --list "v6.${TODAY}.*" |
-              sed -nE "s/^v6\\.${TODAY}\\.([1-9][0-9]{0,3})$/\\1/p" |
-              sort -n |
-              tail -1
-          )"
-          CURRENT_COUNTER="${MAX_COUNTER:-0}"
-          VERSION="6.${TODAY}.$((10#${CURRENT_COUNTER} + 1))"
-          [[ "${VERSION##*.}" -le 9999 ]] || {
-            echo "::error ::release-trigger.version_exhausted no daily release identities remain for ${TODAY}"
-            exit 1
-          }
-          git tag "v${VERSION}" HEAD
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "source_branch=${{ steps.context.outputs.branch }}" >> "$GITHUB_OUTPUT"
-          echo "source_ci_run_id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
-          # main is the only branch that reaches the no-bump path. Stable is
-          # never auto-dispatched: a maintainer starts Release by hand.
-          echo "channel=stable" >> "$GITHUB_OUTPUT"
-          echo "release_ready=false" >> "$GITHUB_OUTPUT"
-
-      - name: Push fresh immutable promotion tag
-        if: steps.context.outputs.should_bump == 'false' && steps.promotion.outputs.promoted == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.promoted_tag.outputs.version }}
-        run: |
-          set -euo pipefail
-          gh auth setup-git
-          git push origin "refs/tags/v${VERSION}"
-
-      - name: Require human initiation for stable release
-        if: >-
-          steps.context.outputs.should_bump == 'false' &&
-          steps.promotion.outputs.promoted == 'true' &&
-          steps.context.outputs.branch == 'main'
-        env:
-          VERSION: ${{ steps.promoted_tag.outputs.version }}
-          SOURCE_SHA: ${{ steps.promoted_tag.outputs.source_sha }}
-          SOURCE_CI_RUN_ID: ${{ steps.promoted_tag.outputs.source_ci_run_id }}
-        run: |
-          set -euo pipefail
-          echo "::notice ::release-trigger.stable_manual_dispatch_required v${VERSION} passed main CI; a maintainer must start Release by hand (no approval step follows)"
-          {
-            printf '%s\n' '## Stable release awaiting maintainer initiation'
-            printf '%s\n' 'Open **Actions → Release → Run workflow** on `main` and provide:'
-            printf '%s\n' "- version: \`${VERSION}\`"
-            printf '%s\n' '- channel: `stable`'
-            printf '%s\n' "- source_sha: \`${SOURCE_SHA}\`"
-            printf '%s\n' '- source_branch: `main`'
-            printf '%s\n' "- source_ci_run_id: \`${SOURCE_CI_RUN_ID}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
 
       # npm distribution was discontinued 2026-05-09 (wish
       # genie-distribution-cutover G6). The previous npm-publish, audit,
@@ -415,8 +278,7 @@ jobs:
       # operator-side `npm deprecate` runbook.
 
   # Automated dev publication is a local reusable-workflow call from
-  # trusted version.yml on main. A dev-controlled workflow cannot forge this
-  # caller identity or choose a version/tag. Stable never uses this job.
+  # version.yml on the default branch. Stable never uses this job.
   release-automated:
     name: Release ${{ needs.auto-version.outputs.channel }} v${{ needs.auto-version.outputs.version }}
     needs: auto-version

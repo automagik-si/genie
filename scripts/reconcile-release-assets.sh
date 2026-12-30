@@ -121,6 +121,7 @@ validate_descriptor() {
     --arg release_name "$tarball" \
     --arg artifact_sha "$artifact_sha" \
     --arg manifest_sha "$manifest_sha" \
+    --arg signer_branch "${CONTROL_REF#refs/heads/}" \
     '
       type == "object" and
       (keys == [
@@ -140,7 +141,7 @@ validate_descriptor() {
       .releaseManifestSha256 == $manifest_sha and
       .digestAlgorithm == "genie-physical-tree-v1" and
       (.sourceBranch == "main" or .sourceBranch == "dev") and
-      (if .channel == "stable" then .sourceBranch == "main" else true end) and
+      (if .channel == "stable" then .sourceBranch == $signer_branch else true end) and
       (.sourceCiRunId | type == "string" and test("^[0-9]+$")) and
       ([.releaseManifestSha256, .artifactSha256, .installedBinarySha256, .canonicalPayloadSha256]
         | all(type == "string" and test("^[0-9a-f]{64}$"))) and

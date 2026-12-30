@@ -25,7 +25,7 @@ name: Docs Lint
 
 on:
   push:
-    branches: [main, dev]
+    branches: [dev]
     paths:
       - 'SECURITY.md'
       # Docs live in the .docs-vendor submodule (automagik-si/docs); trigger
@@ -41,7 +41,7 @@ on:
       - 'package.json'
       - '.github/workflows/docs-lint.yml'
   pull_request:
-    branches: [main, dev]
+    branches: [dev]
     paths:
       - 'SECURITY.md'
       - '.docs-vendor'
