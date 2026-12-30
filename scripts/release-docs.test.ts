@@ -334,6 +334,8 @@ describe('Group E release and documentation contracts', () => {
       git('commit', '-q', '--allow-empty', '-m', 'two');
       const two = git('rev-parse', 'HEAD');
       git('tag', 'v6.261230.10');
+      const odds = ['7.261230.1', '06.261230.1', '6.261230.03', '6.261230.0', '6.991231.1'];
+      for (const odd of odds) git('tag', `v${odd}`);
       const signs = (version: string, sha: string) =>
         Bun.spawnSync(['bash', '-c', step.run as string], {
           env: {
@@ -350,6 +352,8 @@ describe('Group E release and documentation contracts', () => {
       expect(signs('6.261230.3', one)).toBe(false);
       expect(signs('6.261230.3', '')).toBe(false);
       expect(signs('6.261230.*', one)).toBe(false);
+      expect(signs('6.261230.10', two)).toBe(true);
+      for (const odd of odds) expect(signs(odd, two), odd).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -388,7 +392,13 @@ describe('Group E release and documentation contracts', () => {
       mkdirSync(repo, { recursive: true });
       writeFileSync(
         join(root, 'gh'),
-        `#!/bin/sh\n[ "$1" = api ] || exit 1\njq -r "$4" "${releases}/$(basename "$2")" 2>/dev/null\n`,
+        `#!/bin/sh
+[ "$1" = api ] || exit 1
+file="${releases}/$(basename "$2")"
+[ -s "$file" ] && exec jq -r "$4" "$file"
+[ -e "$file" ] && echo 'gh: Bad Gateway (HTTP 502)' >&2 || echo 'gh: Not Found (HTTP 404)' >&2
+exit 1
+`,
         { mode: 0o755 },
       );
       const release = (version: string, prerelease = true, draft = false) =>
@@ -397,6 +407,7 @@ describe('Group E release and documentation contracts', () => {
         const run = Bun.spawnSync(['bash', '-c', step.run as string], {
           env: {
             PATH: `${root}:${process.env.PATH}`,
+            TMPDIR: root,
             GITHUB_SERVER_URL: `file://${root}`,
             GITHUB_REPOSITORY: 'o/r',
             VERSION: version,
@@ -408,6 +419,7 @@ describe('Group E release and documentation contracts', () => {
       };
 
       git('init', '-q', '-b', 'dev');
+      git('config', 'uploadpack.allowFilter', 'true');
       const first = commit('6.261230.1', 'first');
       git('tag', '-a', 'v6.261230.1', '-m', 'annotated');
       git('checkout', '-q', '-b', 'side');
@@ -430,18 +442,28 @@ describe('Group E release and documentation contracts', () => {
       expect(verdict('stable', '6.261230.2', side)).toBe('not_on_dev');
       git('tag', 'v6.261230.2', first);
       expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+      // The tag of a plugin or a bookmark is no release of Genie.
+      git('tag', 'genie-dsh-v0.4.0', first);
+      expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+      // GitHub does not answer: nobody knows whether the number is free.
+      writeFileSync(join(releases, 'v6.261230.2'), '');
+      expect(verdict('stable', '6.261230.2', first)).toBe('number_taken');
 
       // Started again after it was published, or after dev has gone on: still the same release.
       release('6.261230.2', false);
+      git('tag', 'v6.261230.3', first);
+      expect(verdict('stable', '6.261230.3', first)).toBe('already_released');
+      git('tag', '-d', 'v6.261230.3');
       const later = commit('6.261230.10', 'later');
       git('tag', 'v6.261230.10');
       release('6.261230.10');
       expect(verdict('stable', '6.261230.2', first)).toBe('signs');
-      // A fresh number by hand would give the first commit out twice, and above the later work.
+      // A fresh number by hand would give the first commit out above the later work.
       git('tag', 'v6.261230.11', first);
-      expect(verdict('stable', '6.261230.11', first)).toBe('already_released');
-      git('tag', '-d', 'v6.261230.2');
       expect(verdict('stable', '6.261230.11', first)).toBe('not_newest');
+      expect(verdict('dev', '6.261230.11', first)).toBe('not_newest');
+      expect(verdict('dev', '6.261230.1', first)).toBe('signs');
+      expect(verdict('dev', '6.261230.10', later)).toBe('signs');
       git('tag', '-d', 'v6.261230.11');
       expect(verdict('stable', '6.261230.11', later)).toBe('signs');
     } finally {
@@ -1609,9 +1631,10 @@ describe('Group E release and documentation contracts', () => {
 });
 
 // --- release-major drift guard --------------------------------------------
-// The leading major is hardcoded in seven places across three files that are
+// The leading major is hardcoded in several places across four files that are
 // edited by different hands at different times: the local generator
-// (scripts/version.ts) and the inline ones of version.yml and stable-tag.yml.
+// (scripts/version.ts), the inline ones of version.yml and stable-tag.yml, and
+// what sign-attest.yml admits.
 // Nothing at runtime compares them, so a half-applied bump mints tags the other side
 // disagrees with. The invariant is asserted statically: every site carries the
 // SAME major, and that major is 6. Moved here from release-guard.test.ts when
@@ -1623,7 +1646,9 @@ interface MajorSite {
 }
 
 /** Extract the major each hardcoding site carries; a missing site is a failure, not a skip. */
-function collectReleaseMajorSites(sources: { versionTs: string; versionYml: string; stableYml: string }): MajorSite[] {
+function collectReleaseMajorSites(
+  sources: Record<'versionTs' | 'versionYml' | 'stableYml' | 'signYml', string>,
+): MajorSite[] {
   const pick = (site: string, source: string, pattern: RegExp): MajorSite => {
     const match = pattern.exec(source);
     if (!match?.[1]) throw new Error(`release-major site not found (renamed or removed): ${site} — ${pattern}`);
@@ -1638,6 +1663,9 @@ function collectReleaseMajorSites(sources: { versionTs: string; versionYml: stri
     pick('stable-tag.yml newer work', sources.stableYml, /git tag --list 'v(\d+)\.\*' --merged/),
     pick('stable-tag.yml same commit', sources.stableYml, /git tag --list 'v(\d+)\.\*' --points-at/),
     pick('stable-tag.yml sed', sources.stableYml, /sed -nE "s\/\^v(\d+)\\\./),
+    pick('sign-attest.yml version', sources.signYml, /"\$VERSION" =~ \^(\d+)\\\./),
+    pick('sign-attest.yml newer work', sources.signYml, /git tag --list 'v(\d+)\.\*' --merged/),
+    pick('sign-attest.yml same commit', sources.signYml, /git tag --list 'v(\d+)\.\*' --points-at/),
     pick('stable-tag.yml VERSION', sources.stableYml, /VERSION="(\d+)\.\$\{TODAY\}\./),
   ];
 }
@@ -1647,11 +1675,12 @@ describe('release major (drift guard across the two authorities)', () => {
     versionTs: read('scripts/version.ts'),
     versionYml: read('.github/workflows/version.yml'),
     stableYml: read('.github/workflows/stable-tag.yml'),
+    signYml: read('.github/workflows/sign-attest.yml'),
   });
 
   test('every hardcoding site carries the same major, and it is 6', () => {
     const sites = collectReleaseMajorSites(sources());
-    expect(sites).toHaveLength(9);
+    expect(sites).toHaveLength(12);
     const majors = [...new Set(sites.map((entry) => entry.major))];
     // The failure message names the offenders, so a half-applied bump reads as
     // a list of sites rather than "expected 1, got 2".
