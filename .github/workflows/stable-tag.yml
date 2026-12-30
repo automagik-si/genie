@@ -56,34 +56,33 @@ jobs:
           SOURCE_SHA="$(git rev-parse --verify --quiet "refs/tags/v${DEV_VERSION}^{commit}")" ||
             refuse tag_missing "v${DEV_VERSION} has no tag"
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD || refuse not_on_dev "v${DEV_VERSION} is not on dev"
-          # A stable release goes to the dev channel too, under a higher number. From an older
-          # commit it would take work away there. Numbers cannot tell that, only commits can.
-          # Installed Genies read main's files too, and main has its own while it signs releases.
-          commit_of() {
-            local version
-            version="$(git show "$1:.well-known/v2/$2.json" | jq -er .version)" &&
-              git rev-parse --verify --quiet "refs/tags/v${version}^{commit}"
-          }
-          STABLE_SHA="$(commit_of HEAD latest)" || refuse channel_unknown "the current stable release has no tag"
-          [[ "$SOURCE_SHA" != "$STABLE_SHA" ]] || refuse already_stable "v${DEV_VERSION} is what everyone has"
-          for branch in HEAD origin/main; do
-            git rev-parse --verify --quiet "${branch}^{commit}" >/dev/null || continue
-            NEWEST_SHA="$(commit_of "$branch" dev)" || refuse channel_unknown "the current dev release has no tag"
-            git merge-base --is-ancestor "$NEWEST_SHA" "$SOURCE_SHA" ||
-              refuse not_newest "v${DEV_VERSION} lacks work that the dev channel has: choose the newest dev release"
+          # A stable release goes to the dev channel too, under a higher number. A version on dev
+          # that this commit does not hold got its number before, so its work would go away there.
+          # Tags tell that at once; the channel files follow only when a release is through.
+          NEWER="$(git tag --list 'v6.*' --merged HEAD --no-merged "$SOURCE_SHA" --sort=v:refname | tail -1)"
+          [[ -z "$NEWER" ]] || refuse not_newest "dev has ${NEWER}, with work that v${DEV_VERSION} lacks: choose the newest dev release"
+          # A second number for the same work would be a second stable release of it. One more dev
+          # release of the commit is fine.
+          for tag in $(git tag --list 'v6.*' --points-at "$SOURCE_SHA"); do
+            [[ "$tag" == "v${DEV_VERSION}" ]] ||
+              [[ "$(gh api "repos/${REPO}/releases/tags/${tag}" --jq .prerelease || true)" == true ]] ||
+              refuse already_tagged "the commit of v${DEV_VERSION} is ${tag} already: the run that made it printed the command"
           done
 
-          # The CI run of this very commit, or of the commit it only adds a version to:
-          # a later push to dev cancels the run of a version commit.
+          # The CI run of this very commit. Only when that was cancelled or never started, as a later
+          # push to dev does to a version commit, the one of the commit it adds nothing but a version to.
           ci_run() {
-            gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=dev&status=success" \
-              --jq '.workflow_runs[0].id // empty'
+            gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=$1&event=push&branch=dev" \
+              --jq '[.workflow_runs[] | select(.conclusion != "cancelled")][0] // empty | "\(.conclusion) \(.id)"'
           }
-          SOURCE_CI_RUN_ID="$(ci_run "$SOURCE_SHA")"
-          if [[ -z "$SOURCE_CI_RUN_ID" && "$(git show -s --format=%s "$SOURCE_SHA")" == "chore(version): bump to "* ]]; then
-            SOURCE_CI_RUN_ID="$(ci_run "$(git rev-parse "${SOURCE_SHA}^")")"
+          without_version() { git show "$1:package.json" | jq -S 'del(.version)'; }
+          CI_RUN="$(ci_run "$SOURCE_SHA")"
+          if [[ -z "$CI_RUN" && "$(git diff --name-only "${SOURCE_SHA}^" "$SOURCE_SHA")" == package.json &&
+            "$(without_version "${SOURCE_SHA}^")" == "$(without_version "$SOURCE_SHA")" ]]; then
+            CI_RUN="$(ci_run "$(git rev-parse "${SOURCE_SHA}^")")"
           fi
-          [[ "$SOURCE_CI_RUN_ID" =~ ^[0-9]+$ ]] || refuse ci_missing "no successful CI run on dev for ${SOURCE_SHA}"
+          [[ "$CI_RUN" =~ ^success\ ([0-9]+)$ ]] || refuse ci_missing "no successful CI run on dev for ${SOURCE_SHA} (${CI_RUN:-none})"
+          SOURCE_CI_RUN_ID="${BASH_REMATCH[1]}"
 
           TODAY="$(date -u +%y%m%d)"
           HIGHEST="$(git tag --list "v6.${TODAY}.*" | sed -nE "s/^v6\.${TODAY}\.([1-9][0-9]{0,3})$/\1/p" | sort -n | tail -1)"

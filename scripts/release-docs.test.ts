@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -299,6 +308,51 @@ describe('Group E release and documentation contracts', () => {
       }
     }
     expect(allowed).toEqual(['refs/heads/dev stable dev', 'refs/heads/dev dev dev']);
+  });
+
+  test('nothing is signed for a commit that does not carry the tag of its version', () => {
+    const { jobs } = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
+      jobs: { prepare: { steps: Array<{ name: string; run?: string; env?: Record<string, string> }> } };
+    };
+    const step = jobs.prepare.steps[1];
+    expect(step.name).toBe('Refuse a commit that is not the one tagged with the version');
+    expect(step.env).toEqual({ VERSION: '${{ inputs.version }}', SOURCE_SHA: '${{ inputs.source_sha }}' });
+    const root = mkdtempSync(join(tmpdir(), 'genie-tagged-'));
+    try {
+      const git = (...args: string[]) => {
+        const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
+        const made = Bun.spawnSync(['git', ...identity, ...args], { cwd: join(root, 'o/r.git') });
+        expect(made.exitCode, made.stderr.toString()).toBe(0);
+        return made.stdout.toString().trim();
+      };
+      mkdirSync(join(root, 'o/r.git'), { recursive: true });
+      git('init', '-q');
+      git('commit', '-q', '--allow-empty', '-m', 'one');
+      const one = git('rev-parse', 'HEAD');
+      git('tag', 'v6.261230.1');
+      git('tag', '-a', 'v6.261230.2', '-m', 'annotated');
+      git('commit', '-q', '--allow-empty', '-m', 'two');
+      const two = git('rev-parse', 'HEAD');
+      git('tag', 'v6.261230.10');
+      const signs = (version: string, sha: string) =>
+        Bun.spawnSync(['bash', '-c', step.run as string], {
+          env: {
+            PATH: process.env.PATH,
+            GITHUB_SERVER_URL: `file://${root}`,
+            GITHUB_REPOSITORY: 'o/r',
+            VERSION: version,
+            SOURCE_SHA: sha,
+          },
+        }).exitCode === 0;
+      expect(signs('6.261230.1', one)).toBe(true);
+      expect(signs('6.261230.2', one)).toBe(true);
+      expect(signs('6.261230.1', two)).toBe(false);
+      expect(signs('6.261230.3', one)).toBe(false);
+      expect(signs('6.261230.3', '')).toBe(false);
+      expect(signs('6.261230.*', one)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   test('a release started by hand may carry a fresh version over the source, an automatic one may not', () => {

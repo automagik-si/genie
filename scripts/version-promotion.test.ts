@@ -137,7 +137,7 @@ function repository(): { root: string; origin: string; writer: string; work: str
   return { root, origin, writer, work };
 }
 
-/** The `run` of the step called `name`, with a `gh` on PATH that prints what `gh` maps its URL to. */
+/** The `run` of the step called `name`, with a `gh` on PATH that answers what `gh` maps its URL to, JSON through its --jq. */
 function runStep(
   source: string,
   name: string,
@@ -152,10 +152,12 @@ function runStep(
   if (step?.run === undefined) throw new Error(`no step ${name}`);
   const bin = mkdtempSync(join(tmpdir(), 'genie-one-branch-bin-'));
   roots.push(bin);
-  const cases = Object.entries(gh).map(([url, answer]) => `*'${url}'*) echo '${answer}' ;;`);
+  const cases = Object.entries(gh).map(([url, answer]) =>
+    answer.startsWith('{') ? `*'${url}'*) echo '${answer}' | jq -r "$filter" ;;` : `*'${url}'*) echo '${answer}' ;;`,
+  );
   writeFileSync(
     join(bin, 'gh'),
-    `#!/bin/sh\n[ "$1" = auth ] && exit 0\ncase "$*" in\n${cases.join('\n')}\n*releases*) exit 1 ;;\nesac\n`,
+    `#!/bin/sh\n[ "$1" = auth ] && exit 0\nfor filter; do :; done\ncase "$*" in\n${cases.join('\n')}\n*releases*) exit 1 ;;\nesac\n`,
     { mode: 0o755 },
   );
   const output = join(bin, 'output');
@@ -306,7 +308,15 @@ git update-ref refs/heads/dev "$new"
 describe('stable-tag.yml', () => {
   const stable = read('stable-tag.yml');
   const today = () => new Date().toISOString().slice(2, 10).replaceAll('-', '');
-  const release = (version: string) => `releases/tags/v${version} `;
+  const release = (version: string, draft = false, prerelease = true) => ({
+    [`releases/tags/v${version} `]: JSON.stringify({ draft, prerelease }),
+  });
+  /** The CI runs of a commit, newest first; `null` is a run that has not ended. */
+  const ci = (sha: string, ...conclusions: Array<string | null>) => ({
+    [`head_sha=${sha}&event=push&branch=dev `]: JSON.stringify({
+      workflow_runs: conclusions.map((conclusion, index) => ({ id: 77 + index, conclusion })),
+    }),
+  });
 
   function channels(repo: string, latest: string, dev: string) {
     writeFileSync(join(repo, '.well-known/v2/latest.json'), `{"version":"${latest}"}\n`);
@@ -343,13 +353,13 @@ describe('stable-tag.yml', () => {
     );
 
   test('tags the commit of the dev release with the next number and prints the exact command', () => {
-    const { origin, writer, child, head } = published();
+    const { origin, writer, child, work, head } = published();
     const before = today();
-    git(writer, 'tag', `v6.${before}.9`);
-    git(writer, 'tag', `v6.${before}.10`);
+    git(writer, 'tag', `v6.${before}.9`, work);
+    git(writer, 'tag', `v6.${before}.10`, work);
     const made = run(writer, '6.261229.2', {
-      [release('6.261229.2')]: 'false true',
-      [`head_sha=${child}&event=push&branch=dev&status=success`]: '77',
+      ...release('6.261229.2'),
+      ...ci(child, 'success'),
     });
     expect(made.code, made.out + made.err).toBe(0);
     // Skipped over midnight UTC, when the number starts again.
@@ -363,13 +373,46 @@ describe('stable-tag.yml', () => {
   });
 
   test('a version commit whose own CI run was cancelled uses the run of the commit under it', () => {
-    const { writer, work } = published();
-    const made = run(writer, '6.261229.2', {
-      [release('6.261229.2')]: 'false true',
-      [`head_sha=${work}&`]: '78',
-    });
-    expect(made.code, made.out + made.err).toBe(0);
-    expect(made.output).toContain('source_ci_run_id=78');
+    for (const own of [[], ['cancelled']]) {
+      const { writer, child, work } = published();
+      const made = run(writer, '6.261229.2', {
+        ...release('6.261229.2'),
+        ...ci(child, ...own),
+        ...ci(work, 'success'),
+      });
+      expect(made.code, made.out + made.err).toBe(0);
+      expect(made.output).toContain('source_ci_run_id=77');
+    }
+  });
+
+  test('a run that failed or has not ended is never replaced by the one of the commit under it', () => {
+    const { origin, writer, child, work } = published();
+    const cases: Array<Array<string | null>> = [['failure'], ['timed_out'], [null], ['cancelled', 'failure']];
+    for (const own of cases) {
+      const refused = run(writer, '6.261229.2', {
+        ...release('6.261229.2'),
+        ...ci(child, ...own),
+        ...ci(work, 'success'),
+      });
+      expect([own, refused.code], refused.out + refused.err).toEqual([own, 1]);
+      expect(refused.out).toContain('::error ::release-stable.ci_missing ');
+    }
+    expect(git(origin, 'tag', '--list').split('\n')).toEqual(['v6.261227.1', 'v6.261229.2']);
+  });
+
+  test('a commit that changes more than the version needs a CI run of its own, whatever it is called', () => {
+    const more: Array<[string, string]> = [
+      ['code.ts', 'changed\n'],
+      ['package.json', '{\n  "version": "6.261229.3",\n  "scripts": {}\n}\n'],
+    ];
+    for (const [file, text] of more) {
+      const { writer, head } = published();
+      const next = put(writer, file, text, 'chore(version): bump to 6.261229.3 [auto-version]');
+      git(writer, 'tag', 'v6.261229.3');
+      const asked = { ...release('6.261229.3'), ...ci(head, 'success') };
+      expect(run(writer, '6.261229.3', asked).out).toContain('::error ::release-stable.ci_missing ');
+      expect(run(writer, '6.261229.3', { ...asked, ...ci(next, 'success') }).code).toBe(0);
+    }
   });
 
   test('refuses everything else before any tag exists', () => {
@@ -379,17 +422,16 @@ describe('stable-tag.yml', () => {
     put(writer, 'side.txt', 'x', 'feat: side');
     git(writer, 'tag', 'v6.261229.3');
     git(writer, 'switch', '-q', 'dev');
-    const out = (version: string) => ({ [release(version)]: 'false true' });
     const cases: Array<[string, string, Record<string, string>]> = [
-      ['version_invalid', '6.261229.2; true', out('6.261229.2')],
-      ['version_invalid', 'v6.261229.2', out('6.261229.2')],
+      ['version_invalid', '6.261229.2; true', release('6.261229.2')],
+      ['version_invalid', 'v6.261229.2', release('6.261229.2')],
       ['not_published', '6.261229.2', {}],
-      ['not_a_dev_release', '6.261229.2', { [release('6.261229.2')]: 'false false' }],
-      ['not_a_dev_release', '6.261229.2', { [release('6.261229.2')]: 'true true' }],
-      ['tag_missing', '6.261229.7', out('6.261229.7')],
-      ['not_on_dev', '6.261229.3', out('6.261229.3')],
-      ['not_newest', '6.261226.1', out('6.261226.1')],
-      ['ci_missing', '6.261229.2', out('6.261229.2')],
+      ['not_a_dev_release', '6.261229.2', release('6.261229.2', false, false)],
+      ['not_a_dev_release', '6.261229.2', release('6.261229.2', true, true)],
+      ['tag_missing', '6.261229.7', release('6.261229.7')],
+      ['not_on_dev', '6.261229.3', release('6.261229.3')],
+      ['not_newest', '6.261226.1', release('6.261226.1')],
+      ['ci_missing', '6.261229.2', release('6.261229.2')],
     ];
     for (const [code, version, gh] of cases) {
       const refused = run(writer, version, gh);
@@ -400,46 +442,49 @@ describe('stable-tag.yml', () => {
     expect(git(origin, 'tag', '--list').split('\n')).toEqual(['v6.261227.1', 'v6.261229.2']);
   });
 
-  test('compares commits, not numbers, with what the channels have', () => {
+  test('refuses a dev release while dev has a newer version, also one no channel names yet', () => {
     const { writer, child } = published();
     const next = put(writer, 'package.json', '{\n  "version": "6.261229.3"\n}\n', 'chore(version): bump to 6.261229.3');
     git(writer, 'tag', 'v6.261229.3');
-    const gh = (version: string, sha: string) => ({ [release(version)]: 'false true', [`head_sha=${sha}&`]: '79' });
-    // .2 became the stable .4, a higher number than .3, which has more work.
-    git(writer, 'tag', 'v6.261229.4', child);
-    channels(writer, '6.261229.4', '6.261229.4');
-    expect(run(writer, '6.261229.2', gh('6.261229.2', child)).out).toContain(
-      '::error ::release-stable.already_stable ',
-    );
-    const made = run(writer, '6.261229.3', gh('6.261229.3', next));
+    const older = run(writer, '6.261229.2', { ...release('6.261229.2'), ...ci(child, 'success') });
+    expect(older.out).toContain('::error ::release-stable.not_newest ');
+    expect(older.out).toContain('v6.261229.3');
+    const made = run(writer, '6.261229.3', { ...release('6.261229.3'), ...ci(next, 'success') });
     expect(made.code, made.out + made.err).toBe(0);
     expect(made.output).toContain(`source_sha=${next} `);
-    // With .3 on the dev channel, .2 would take its work away there.
-    channels(writer, '6.261227.1', '6.261229.3');
-    expect(run(writer, '6.261229.2', gh('6.261229.2', child)).out).toContain('::error ::release-stable.not_newest ');
-    channels(writer, '6.261227.1', '6.261229.8');
-    expect(run(writer, '6.261229.3', gh('6.261229.3', next)).out).toContain(
-      '::error ::release-stable.channel_unknown ',
-    );
   });
 
-  test('a dev release that only main names still counts, and a missing main does not matter', () => {
+  test('gives one commit one stable number, before and after its release', () => {
     const { origin, writer, child } = published();
-    const next = put(writer, 'package.json', '{\n  "version": "6.261229.3"\n}\n', 'chore(version): bump to 6.261229.3');
-    git(writer, 'tag', 'v6.261229.3');
-    git(writer, 'push', '-q', 'origin', 'dev');
-    git(writer, 'switch', '-q', '-c', 'main', child);
-    channels(writer, '6.261227.1', '6.261229.3');
+    const ask = (more = {}) =>
+      run(writer, '6.261229.2', { ...release('6.261229.2'), ...ci(child, 'success'), ...more });
+    expect(ask().code).toBe(0);
+    const tags = git(origin, 'tag', '--list');
+    const stableTag = tags.split('\n').find((tag) => !/^v6\.2612(27|29)\./.test(tag)) ?? '';
+    for (const released of [{}, release(stableTag.slice(1), false, false)]) {
+      const again = ask(released);
+      expect(again.code).toBe(1);
+      expect(again.out).toContain('::error ::release-stable.already_tagged ');
+    }
+    expect(git(origin, 'tag', '--list')).toBe(tags);
+  });
+
+  test('a second dev release of the same commit does not matter', () => {
+    const { writer, child } = published();
+    git(writer, 'tag', 'v6.261229.1', child);
+    const asked = { ...release('6.261229.2'), ...release('6.261229.1'), ...ci(child, 'success') };
+    const made = run(writer, '6.261229.2', asked);
+    expect(made.code, made.out + made.err).toBe(0);
+  });
+
+  test('needs nothing from main, whose last stable release is no commit of dev', () => {
+    const { writer, child } = published();
+    git(writer, 'switch', '-q', '-c', 'main', 'v6.261227.1');
+    channels(writer, '6.261227.1', '6.261227.1');
     git(writer, 'push', '-q', 'origin', 'main');
     git(writer, 'switch', '-q', 'dev');
-    const ask = (version: string, sha: string) =>
-      run(writer, version, { [release(version)]: 'false true', [`head_sha=${sha}&`]: '80' });
-    expect(ask('6.261229.2', child).out).toContain('::error ::release-stable.not_newest ');
-    const made = ask('6.261229.3', next);
+    const made = run(writer, '6.261229.2', { ...release('6.261229.2'), ...ci(child, 'success') });
     expect(made.code, made.out + made.err).toBe(0);
-    git(origin, 'branch', '-q', '-D', 'main');
-    git(writer, 'fetch', '-q', '--prune', 'origin');
-    expect(ask('6.261229.2', child).code).toBe(0);
   });
 
   test('reads dev as it is when the run starts, not when it was asked for', () => {
