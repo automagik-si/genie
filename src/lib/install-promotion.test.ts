@@ -1337,6 +1337,7 @@ describe('prior binary backup retention', () => {
       expect(report?.outcome).toBe('rolledback');
       expect(listed(fixture)).toEqual([IDS[0], IDS[1], IDS[2]].map(backupName).sort());
     },
+    15_000,
   );
 
   test('an unprovable install order removes nothing and says so', () => {

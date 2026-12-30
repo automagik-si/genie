@@ -18,6 +18,7 @@ test('the branch moving during the push is tried again, a missing permission is 
   expect(from).toBeGreaterThan(0);
   const race = `remote: error: cannot lock ref 'refs/heads/dev': is at ${'a'.repeat(40)} but expected ${'b'.repeat(40)}`;
   expect(forbidden(`${race}\n ! [remote rejected] HEAD -> dev (failed to update ref)`)).toBe(false);
+  expect(forbidden(' ! [remote rejected] HEAD -> dev (incorrect old value provided)')).toBe(false);
   expect(forbidden(' ! [rejected] HEAD -> dev (fetch first)')).toBe(false);
   expect(forbidden(' ! [remote rejected] HEAD -> dev (push declined due to repository rule violations)')).toBe(true);
   expect(forbidden("cannot lock ref 'refs/heads/dev': Unable to create 'dev.lock' [remote rejected]")).toBe(true);

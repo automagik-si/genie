@@ -309,7 +309,7 @@ deleted along with the verb. `genie task` and `genie board` retain their existin
 
 ## Coming from v4?
 
-v4 is preserved under its tags, the last one [`v4.260703.1`](https://github.com/automagik-si/genie/tree/v4.260703.1), and its final npm release stays published for existing v4 users — nothing you're running today disappears.
+v4 is preserved under its tags. The last one with the v4 code is [`v4.260614.2`](https://github.com/automagik-si/genie/tree/v4.260614.2); the `v4.2607…` tags already hold v5. Its final npm release stays published for existing v4 users — nothing you're running today disappears.
 
 v5 was the deliberate cutover to a lightweight body. The v4 harness — a Postgres backend, pane-based process orchestration, executor registries, the telemetry spine, the full-screen console, and the desktop app — is gone. What remains is the part that always did the work: the skills, the documents, and one SQLite file of state.
 
