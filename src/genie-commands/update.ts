@@ -791,7 +791,8 @@ const RELEASE_DOWNLOAD_TIMEOUT_MS = 300_000;
  * Outcome of the ADVISORY `gh attestation verify` cross-check.
  *
  * `unavailable` means the cross-check could not run at all (no gh, a gh too old
- * for `gh attestation`, no GitHub credential, or the network round-trip failed)
+ * for `gh attestation`, no GitHub credential, GitHub's hourly limit spent, or the
+ * network round-trip failed)
  * — a public release must still install on such a host, so the update proceeds
  * on the offline delivery-evidence proof alone and says so in one line.
  * `failed` means gh RAN and reported the tarball does not verify: that is a
@@ -827,25 +828,46 @@ const ATTESTATION_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
   /executable not found in \$PATH/i,
   /\bENOENT\b|\bEACCES\b|\bEPERM\b/,
   /timed out after|i\/o timeout|deadline exceeded/i,
-  /no such host|network is unreachable|connection refused|connection reset|dial tcp|TLS handshake|EAI_AGAIN|proxy/i,
+  /no such host|network is unreachable|connection refused|connection reset|dial tcp|TLS handshake|EAI_AGAIN/i,
+  /proxyconnect|proxy authentication|proxy error|socks connect/i,
+  /API rate limit (?:already )?exceeded|secondary rate limit/i,
 ];
 
-/** Collapse a subprocess transcript into one transcript-safe line. */
+/**
+ * What `gh attestation verify` says when it did run and the tarball does not
+ * verify. gh leaves its "✗ … verification failed" banner out when it writes to a
+ * pipe, as it does here, so the bare error lines of gh 2.96 count.
+ */
+const ATTESTATION_REFUSED_PATTERNS: readonly RegExp[] = [
+  /verifying with issuer|expected \w+ to (?:be|match)|invalid bundle|HTTP 404/i,
+  /HTTP 403:? (?!API rate limit|(?:You have exceeded a )?secondary rate limit)/i,
+  /(?:policy|sigstore) verification failed|identity mismatch|failed to verify certificate identity/i,
+  /no (?:matching )?attestations?\b/i,
+  /validation error|unsupported media type|could not be parsed|\bproto:|malformed certificate/i,
+  /failed to (?:choose verifier|get bundle issuer)/i,
+];
+
+const oneLine = (output: string) => output.replace(/\s+/g, ' ').trim();
+
+/** Collapse a subprocess transcript into one transcript-safe line, for display only: it cuts the text. */
 function oneLineDetail(output: string, fallback: string): string {
-  return output.replace(/\s+/g, ' ').trim().slice(0, 300) || fallback;
+  return oneLine(output).slice(0, 300) || fallback;
 }
 
 /** True when a failing `gh` invocation means "gh could not run here", not
- *  "GitHub answered and the answer is bad". */
+ *  "GitHub answered and the answer is bad". Takes the whole output, not its display form. */
 export function isGhUnavailable(output: string): boolean {
-  return ATTESTATION_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(output));
+  const text = oneLine(output);
+  return ATTESTATION_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-/** Pure classifier so the "unauthenticated host" branch is unit-testable. */
+/** Pure classifier so the "unauthenticated host" branch is unit-testable. A refusal
+ *  counts wherever it stands, also beside a spent limit or a network error. */
 export function classifyAttestationCrossCheck(result: { success: boolean; output: string }): AttestationCrossCheck {
   if (result.success) return { kind: 'verified' };
   const detail = oneLineDetail(result.output, 'gh produced no output');
-  return isGhUnavailable(detail) ? { kind: 'unavailable', detail } : { kind: 'failed', detail };
+  const refused = ATTESTATION_REFUSED_PATTERNS.some((pattern) => pattern.test(oneLine(result.output)));
+  return !refused && isGhUnavailable(result.output) ? { kind: 'unavailable', detail } : { kind: 'failed', detail };
 }
 
 /**
@@ -1068,7 +1090,7 @@ export async function downloadAndVerifyTarball(
     // run and answered (`release not found`, a 5xx) is a real failure and is
     // surfaced unchanged.
     const detail = oneLineDetail(downloadResult.output, 'no output');
-    if (!isGhUnavailable(detail)) {
+    if (!isGhUnavailable(downloadResult.output)) {
       throw new Error(`gh release download ${versionTag} failed for ${platform}: ${detail}`);
     }
     (opts.notice ?? log)(`gh release download unavailable (${detail}) — fetching the public release assets directly`);
@@ -1643,7 +1665,7 @@ export async function runCommandSilent(
       if (settled) return;
       settled = true;
       child.kill('SIGTERM');
-      resolve({ success: false, output: `Timed out after ${timeoutMs}ms` });
+      resolve({ success: false, output: `${output.join('').trimEnd()}\nTimed out after ${timeoutMs}ms`.trimStart() });
     }, timeoutMs);
     child.stdout?.on('data', (data) => {
       output.push(data.toString());
