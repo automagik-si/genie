@@ -95,6 +95,7 @@ describe('version.yml version push', () => {
       ['release-version.push_refused', ''],
       ['release-version.tag-collision', "remote: error: cannot lock ref 'refs/tags/v6.261225.9': reference exists\n"],
       ['release-version.push_refused', "error: cannot lock ref 'refs/heads/dev': Unable to create 'dev.lock'\n"],
+      ['release-version.push_refused', ' ! [remote rejected] v1 -> v1 (incorrect old value provided)\n'],
     ];
     for (const [code, refusal] of refusals) {
       const run = push(refusal);
@@ -102,6 +103,13 @@ describe('version.yml version push', () => {
       expect(run.out).toContain(`::error ::${code}`);
       expect(run.output).toBe('');
     }
+  });
+
+  test("the server's other word for a dev that moved is no refusal", () => {
+    // This git fails at everything, so the step stops at the next one: the fetch before another try.
+    const run = push(' ! [remote rejected] HEAD -> dev (incorrect old value provided)\n');
+    expect(run.code).toBe(1);
+    expect(run.out).not.toContain('release-version.push_refused');
   });
 });
 

@@ -355,12 +355,12 @@ describe('Group E release and documentation contracts', () => {
     }
   });
 
-  test('nothing is signed for a commit outside dev, and stable only for one that was a dev release', () => {
+  test('nothing is signed for a commit outside dev, and stable only for the newest dev release itself', () => {
     const { jobs } = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
       jobs: { prepare: { steps: Array<{ name: string; run?: string; env?: Record<string, string> }> } };
     };
     const step = jobs.prepare.steps[2];
-    expect(step.name).toBe('Refuse a commit that dev does not hold, or that was no dev release');
+    expect(step.name).toBe('Refuse a commit that dev does not hold, or that is no dev release');
     expect(step.env).toEqual({
       GH_TOKEN: '${{ github.token }}',
       VERSION: '${{ inputs.version }}',
@@ -369,37 +369,81 @@ describe('Group E release and documentation contracts', () => {
     });
     const root = mkdtempSync(join(tmpdir(), 'genie-admitted-'));
     try {
-      const signs = (channel: string, version: string, status: string, release?: object) => {
-        const content = `${btoa(JSON.stringify({ version: '6.261230.1' }))}\n`;
-        const answers: Record<string, unknown> = {
-          'repos/o/r/compare/abc...dev?per_page=1': { status },
-          'repos/o/r/contents/package.json?ref=abc': { content },
-          'repos/o/r/releases/tags/v6.261230.1': release,
-        };
-        const cases = Object.entries(answers)
-          .filter(([, answer]) => answer !== undefined)
-          .map(([url, answer]) => `'${url}') printf '%s' '${JSON.stringify(answer)}' | jq -r "$4" ;;`);
-        writeFileSync(join(root, 'gh'), `#!/bin/sh\ncase "$2" in\n${cases.join('\n')}\n*) exit 1 ;;\nesac\n`, {
-          mode: 0o755,
-        });
-        const env = { GITHUB_REPOSITORY: 'o/r', VERSION: version, CHANNEL: channel, SOURCE_SHA: 'abc' };
-        return (
-          Bun.spawnSync(['bash', '-c', step.run as string], {
-            env: { ...env, PATH: `${root}:${process.env.PATH}` },
-          }).exitCode === 0
-        );
+      const repo = join(root, 'o/r.git');
+      const git = (...args: string[]) => {
+        const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
+        const made = Bun.spawnSync(['git', ...identity, ...args], { cwd: repo });
+        expect(made.exitCode, made.stderr.toString()).toBe(0);
+        return made.stdout.toString().trim();
       };
-      const out = { draft: false, prerelease: true };
-      expect(signs('dev', '6.261230.1', 'ahead')).toBe(true);
-      expect(signs('dev', '6.261230.1', 'identical')).toBe(true);
-      expect(signs('dev', '6.261230.1', 'diverged')).toBe(false);
-      expect(signs('dev', '6.261230.1', 'behind')).toBe(false);
-      expect(signs('stable', '6.261230.2', 'ahead', out)).toBe(true);
-      expect(signs('stable', '6.261230.2', 'diverged', out)).toBe(false);
-      expect(signs('stable', '6.261230.2', 'ahead')).toBe(false);
-      expect(signs('stable', '6.261230.2', 'ahead', { draft: true, prerelease: true })).toBe(false);
-      expect(signs('stable', '6.261230.2', 'ahead', { draft: false, prerelease: false })).toBe(false);
-      expect(signs('stable', '6.261230.1', 'ahead', out)).toBe(false);
+      const commit = (version: string, work: string) => {
+        writeFileSync(join(repo, 'package.json'), JSON.stringify({ version }));
+        writeFileSync(join(repo, 'work'), work);
+        git('add', '.');
+        git('commit', '-q', '-m', work);
+        return git('rev-parse', 'HEAD');
+      };
+      const releases = join(root, 'releases');
+      mkdirSync(releases);
+      mkdirSync(repo, { recursive: true });
+      writeFileSync(
+        join(root, 'gh'),
+        `#!/bin/sh\n[ "$1" = api ] || exit 1\njq -r "$4" "${releases}/$(basename "$2")" 2>/dev/null\n`,
+        { mode: 0o755 },
+      );
+      const release = (version: string, prerelease = true, draft = false) =>
+        writeFileSync(join(releases, `v${version}`), JSON.stringify({ draft, prerelease }));
+      const verdict = (channel: string, version: string, sha: string) => {
+        const run = Bun.spawnSync(['bash', '-c', step.run as string], {
+          env: {
+            PATH: `${root}:${process.env.PATH}`,
+            GITHUB_SERVER_URL: `file://${root}`,
+            GITHUB_REPOSITORY: 'o/r',
+            VERSION: version,
+            CHANNEL: channel,
+            SOURCE_SHA: sha,
+          },
+        });
+        return run.exitCode === 0 ? 'signs' : /release\.(\w+)/.exec(run.stdout.toString())?.[1];
+      };
+
+      git('init', '-q', '-b', 'dev');
+      const first = commit('6.261230.1', 'first');
+      git('tag', '-a', 'v6.261230.1', '-m', 'annotated');
+      git('checkout', '-q', '-b', 'side');
+      const side = commit('6.261230.1', 'side');
+      git('checkout', '-q', 'dev');
+      // Until the version robot has been there, a merge carries the number of the release before it.
+      const merged = commit('6.261230.1', 'not released yet');
+
+      expect(verdict('dev', '6.261230.1', first)).toBe('signs');
+      expect(verdict('dev', '6.261230.2', merged)).toBe('signs');
+      expect(verdict('dev', '6.261230.2', side)).toBe('not_on_dev');
+      expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
+      release('6.261230.1', true, true);
+      expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
+      release('6.261230.1', false);
+      expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
+      release('6.261230.1');
+      expect(verdict('stable', '6.261230.1', first)).toBe('number_taken');
+      expect(verdict('stable', '6.261230.2', merged)).toBe('never_a_dev_release');
+      expect(verdict('stable', '6.261230.2', side)).toBe('not_on_dev');
+      git('tag', 'v6.261230.2', first);
+      expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+
+      // Started again after it was published, or after dev has gone on: still the same release.
+      release('6.261230.2', false);
+      const later = commit('6.261230.10', 'later');
+      git('tag', 'v6.261230.10');
+      release('6.261230.10');
+      expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+      // A fresh number by hand would give the first commit out twice, and above the later work.
+      git('tag', 'v6.261230.11', first);
+      expect(verdict('stable', '6.261230.11', first)).toBe('already_released');
+      git('tag', '-d', 'v6.261230.2');
+      expect(verdict('stable', '6.261230.11', first)).toBe('not_newest');
+      git('tag', '-d', 'v6.261230.11');
+      expect(verdict('stable', '6.261230.11', later)).toBe('signs');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -1591,6 +1635,8 @@ function collectReleaseMajorSites(sources: { versionTs: string; versionYml: stri
     pick('version.yml prefix', sources.versionYml, /^ +PREFIX=(\d+)$/m),
     pick('stable-tag.yml input', sources.stableYml, /"\$DEV_VERSION" =~ \^(\d+)\\\./),
     pick('stable-tag.yml tag glob', sources.stableYml, /git tag --list "v(\d+)\.\$\{TODAY\}\.\*"/),
+    pick('stable-tag.yml newer work', sources.stableYml, /git tag --list 'v(\d+)\.\*' --merged/),
+    pick('stable-tag.yml same commit', sources.stableYml, /git tag --list 'v(\d+)\.\*' --points-at/),
     pick('stable-tag.yml sed', sources.stableYml, /sed -nE "s\/\^v(\d+)\\\./),
     pick('stable-tag.yml VERSION', sources.stableYml, /VERSION="(\d+)\.\$\{TODAY\}\./),
   ];
@@ -1605,7 +1651,7 @@ describe('release major (drift guard across the two authorities)', () => {
 
   test('every hardcoding site carries the same major, and it is 6', () => {
     const sites = collectReleaseMajorSites(sources());
-    expect(sites).toHaveLength(7);
+    expect(sites).toHaveLength(9);
     const majors = [...new Set(sites.map((entry) => entry.major))];
     // The failure message names the offenders, so a half-applied bump reads as
     // a list of sites rather than "expected 1, got 2".

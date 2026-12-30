@@ -122,8 +122,9 @@ jobs:
           fi
 
       # A dev release that is out came from a green CI run on dev, and somebody could
-      # try it. Stable gives that same commit to everyone under a second number.
-      - name: Refuse a commit that dev does not hold, or that was no dev release
+      # try it. Stable gives that very commit to everyone under a second number. Stable
+      # Tag looks at all this too; here it also holds for a tag that was made by hand.
+      - name: Refuse a commit that dev does not hold, or that is no dev release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -132,19 +133,30 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
-          repo="repos/${GITHUB_REPOSITORY}"
-          status="$(gh api "${repo}/compare/${SOURCE_SHA}...dev?per_page=1" --jq .status)"
-          if [[ "$status" != ahead && "$status" != identical ]]; then
-            echo "::error::release.not_on_dev ${SOURCE_SHA} is not a commit of dev (${status})"
-            exit 1
-          fi
+          refuse() { echo "::error::release.$1 $2"; exit 1; }
+          is_dev_release() {
+            [[ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/$1" --jq '"\(.draft) \(.prerelease)"' || true)" == "false true" ]]
+          }
+          cd "$(mktemp -d)"
+          git clone --quiet --bare --filter=blob:none --single-branch --branch dev "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" .
+          git merge-base --is-ancestor "$SOURCE_SHA" dev || refuse not_on_dev "${SOURCE_SHA} is not a commit of dev"
           [[ "$CHANNEL" == stable ]] || exit 0
-          own="$(gh api "${repo}/contents/package.json?ref=${SOURCE_SHA}" --jq .content | base64 -d | jq -er .version)"
-          released="$(gh api "${repo}/releases/tags/v${own}" --jq '"\(.draft) \(.prerelease)"' || true)"
-          if [[ "$own" == "$VERSION" || "$released" != "false true" ]]; then
-            echo "::error::release.never_a_dev_release stable v${VERSION} needs a commit that is out as a dev release under its own number, v${own}: use Stable Tag"
-            exit 1
+
+          # A commit carries the number of the release before it until the version robot has
+          # been there, so the tag of that number has to be on this commit.
+          OWN="$(git show "${SOURCE_SHA}:package.json" | jq -er .version)"
+          if [[ "$(git rev-parse --verify --quiet "refs/tags/v${OWN}^{commit}")" != "$SOURCE_SHA" ]] || ! is_dev_release "v${OWN}"; then
+            refuse never_a_dev_release "${SOURCE_SHA} is not out as a dev release under its own number: use Stable Tag"
           fi
+          ! is_dev_release "v${VERSION}" || refuse number_taken "v${VERSION} is a dev release: use Stable Tag for a fresh number"
+          for tag in $(git tag --points-at "$SOURCE_SHA"); do
+            [[ "$tag" == "v${VERSION}" ]] || is_dev_release "$tag" ||
+              refuse already_released "${SOURCE_SHA} is ${tag} already"
+          done
+          # Work on dev that got a lower number than this release would go away on the dev channel.
+          OLDER="$({ git tag --list "v${VERSION%%.*}.*" --merged dev --no-merged "$SOURCE_SHA"; echo "v${VERSION}"; } |
+            sort -V | sed "/^v${VERSION}\$/,\$d" | tail -1)"
+          [[ -z "$OLDER" ]] || refuse not_newest "v${VERSION} lacks the work of ${OLDER}, which is on dev"
 
       - name: Download all tarball artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4

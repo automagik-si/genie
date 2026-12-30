@@ -218,7 +218,7 @@ jobs:
             # Only git's own word that dev moved on, before or during this push, is the
             # race. Everything else, such as a branch rule that does not except the App,
             # would drop releases unseen.
-            if ! grep -qE "\\((fetch first|non-fast-forward)\\)|cannot lock ref 'refs/heads/dev': is at" <<<"$push_output"; then
+            if ! grep -qE "\\((fetch first|non-fast-forward)\\)|cannot lock ref 'refs/heads/dev': is at|HEAD -> dev \\(incorrect old value provided\\)" <<<"$push_output"; then
               echo "::error ::release-version.push_refused v${VERSION} was not pushed to dev, and not because dev moved on"
               exit 1
             fi
