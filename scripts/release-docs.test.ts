@@ -355,6 +355,56 @@ describe('Group E release and documentation contracts', () => {
     }
   });
 
+  test('nothing is signed for a commit outside dev, and stable only for one that was a dev release', () => {
+    const { jobs } = Bun.YAML.parse(read('.github/workflows/sign-attest.yml')) as {
+      jobs: { prepare: { steps: Array<{ name: string; run?: string; env?: Record<string, string> }> } };
+    };
+    const step = jobs.prepare.steps[2];
+    expect(step.name).toBe('Refuse a commit that dev does not hold, or that was no dev release');
+    expect(step.env).toEqual({
+      GH_TOKEN: '${{ github.token }}',
+      VERSION: '${{ inputs.version }}',
+      CHANNEL: '${{ inputs.channel }}',
+      SOURCE_SHA: '${{ inputs.source_sha }}',
+    });
+    const root = mkdtempSync(join(tmpdir(), 'genie-admitted-'));
+    try {
+      const signs = (channel: string, version: string, status: string, release?: object) => {
+        const content = `${btoa(JSON.stringify({ version: '6.261230.1' }))}\n`;
+        const answers: Record<string, unknown> = {
+          'repos/o/r/compare/abc...dev?per_page=1': { status },
+          'repos/o/r/contents/package.json?ref=abc': { content },
+          'repos/o/r/releases/tags/v6.261230.1': release,
+        };
+        const cases = Object.entries(answers)
+          .filter(([, answer]) => answer !== undefined)
+          .map(([url, answer]) => `'${url}') printf '%s' '${JSON.stringify(answer)}' | jq -r "$4" ;;`);
+        writeFileSync(join(root, 'gh'), `#!/bin/sh\ncase "$2" in\n${cases.join('\n')}\n*) exit 1 ;;\nesac\n`, {
+          mode: 0o755,
+        });
+        const env = { GITHUB_REPOSITORY: 'o/r', VERSION: version, CHANNEL: channel, SOURCE_SHA: 'abc' };
+        return (
+          Bun.spawnSync(['bash', '-c', step.run as string], {
+            env: { ...env, PATH: `${root}:${process.env.PATH}` },
+          }).exitCode === 0
+        );
+      };
+      const out = { draft: false, prerelease: true };
+      expect(signs('dev', '6.261230.1', 'ahead')).toBe(true);
+      expect(signs('dev', '6.261230.1', 'identical')).toBe(true);
+      expect(signs('dev', '6.261230.1', 'diverged')).toBe(false);
+      expect(signs('dev', '6.261230.1', 'behind')).toBe(false);
+      expect(signs('stable', '6.261230.2', 'ahead', out)).toBe(true);
+      expect(signs('stable', '6.261230.2', 'diverged', out)).toBe(false);
+      expect(signs('stable', '6.261230.2', 'ahead')).toBe(false);
+      expect(signs('stable', '6.261230.2', 'ahead', { draft: true, prerelease: true })).toBe(false);
+      expect(signs('stable', '6.261230.2', 'ahead', { draft: false, prerelease: false })).toBe(false);
+      expect(signs('stable', '6.261230.1', 'ahead', out)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test('a release started by hand may carry a fresh version over the source, an automatic one may not', () => {
     const workflow = Bun.YAML.parse(read('.github/workflows/build-tarballs.yml')) as {
       jobs: { build: { steps: Array<{ id?: string; run?: string; env?: Record<string, string> }> } };

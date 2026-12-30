@@ -121,6 +121,31 @@ jobs:
             exit 1
           fi
 
+      # A dev release that is out came from a green CI run on dev, and somebody could
+      # try it. Stable gives that same commit to everyone under a second number.
+      - name: Refuse a commit that dev does not hold, or that was no dev release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          repo="repos/${GITHUB_REPOSITORY}"
+          status="$(gh api "${repo}/compare/${SOURCE_SHA}...dev?per_page=1" --jq .status)"
+          if [[ "$status" != ahead && "$status" != identical ]]; then
+            echo "::error::release.not_on_dev ${SOURCE_SHA} is not a commit of dev (${status})"
+            exit 1
+          fi
+          [[ "$CHANNEL" == stable ]] || exit 0
+          own="$(gh api "${repo}/contents/package.json?ref=${SOURCE_SHA}" --jq .content | base64 -d | jq -er .version)"
+          released="$(gh api "${repo}/releases/tags/v${own}" --jq '"\(.draft) \(.prerelease)"' || true)"
+          if [[ "$own" == "$VERSION" || "$released" != "false true" ]]; then
+            echo "::error::release.never_a_dev_release stable v${VERSION} needs a commit that is out as a dev release under its own number, v${own}: use Stable Tag"
+            exit 1
+          fi
+
       - name: Download all tarball artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

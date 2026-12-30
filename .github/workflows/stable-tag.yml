@@ -61,6 +61,8 @@ jobs:
           # Tags tell that at once; the channel files follow only when a release is through.
           NEWER="$(git tag --list 'v6.*' --merged HEAD --no-merged "$SOURCE_SHA" --sort=v:refname | tail -1)"
           [[ -z "$NEWER" ]] || refuse not_newest "dev has ${NEWER}, with work that v${DEV_VERSION} lacks: choose the newest dev release"
+          OWN="$(git show "${SOURCE_SHA}:package.json" | jq -er .version)"
+          [[ "$OWN" == "$DEV_VERSION" ]] || refuse other_number "the commit of v${DEV_VERSION} calls itself ${OWN}: choose that one"
           # A second number for the same work would be a second stable release of it. One more dev
           # release of the commit is fine.
           for tag in $(git tag --list 'v6.*' --points-at "$SOURCE_SHA"); do

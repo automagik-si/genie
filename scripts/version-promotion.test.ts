@@ -407,6 +407,7 @@ describe('stable-tag.yml', () => {
     ];
     for (const [file, text] of more) {
       const { writer, head } = published();
+      writeFileSync(join(writer, 'package.json'), '{\n  "version": "6.261229.3"\n}\n');
       const next = put(writer, file, text, 'chore(version): bump to 6.261229.3 [auto-version]');
       git(writer, 'tag', 'v6.261229.3');
       const asked = { ...release('6.261229.3'), ...ci(head, 'success') };
@@ -467,6 +468,14 @@ describe('stable-tag.yml', () => {
       expect(again.out).toContain('::error ::release-stable.already_tagged ');
     }
     expect(git(origin, 'tag', '--list')).toBe(tags);
+  });
+
+  test('takes the number the commit gives itself, which the signing step asks for again', () => {
+    const { writer, child } = published();
+    git(writer, 'tag', 'v6.261229.3', child);
+    const asked = { ...release('6.261229.3'), ...release('6.261229.2'), ...ci(child, 'success') };
+    expect(run(writer, '6.261229.3', asked).out).toContain('::error ::release-stable.other_number ');
+    expect(run(writer, '6.261229.2', asked).code).toBe(0);
   });
 
   test('a second dev release of the same commit does not matter', () => {
