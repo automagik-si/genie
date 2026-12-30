@@ -829,17 +829,23 @@ const ATTESTATION_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
   /\bENOENT\b|\bEACCES\b|\bEPERM\b/,
   /timed out after|i\/o timeout|deadline exceeded/i,
   /no such host|network is unreachable|connection refused|connection reset|dial tcp|TLS handshake|EAI_AGAIN|proxy/i,
-  /API rate limit exceeded|secondary rate limit/i,
+  /API rate limit (?:already )?exceeded|secondary rate limit/i,
 ];
 
-/** Collapse a subprocess transcript into one transcript-safe line. */
+/** What `gh attestation verify` says when it did run and the tarball does not verify. */
+const ATTESTATION_REFUSED_PATTERN =
+  /verification failed|identity mismatch|failed to verify certificate identity|no (?:matching )?attestations? found/i;
+
+/** Collapse a subprocess transcript into one transcript-safe line, for display only: it cuts the text. */
 function oneLineDetail(output: string, fallback: string): string {
   return output.replace(/\s+/g, ' ').trim().slice(0, 300) || fallback;
 }
 
 /** True when a failing `gh` invocation means "gh could not run here", not
- *  "GitHub answered and the answer is bad". */
+ *  "GitHub answered and the answer is bad". Takes the whole output: a bad answer
+ *  counts wherever it stands, also beside a spent limit or a network error. */
 export function isGhUnavailable(output: string): boolean {
+  if (ATTESTATION_REFUSED_PATTERN.test(output)) return false;
   return ATTESTATION_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(output));
 }
 
@@ -847,7 +853,7 @@ export function isGhUnavailable(output: string): boolean {
 export function classifyAttestationCrossCheck(result: { success: boolean; output: string }): AttestationCrossCheck {
   if (result.success) return { kind: 'verified' };
   const detail = oneLineDetail(result.output, 'gh produced no output');
-  return isGhUnavailable(detail) ? { kind: 'unavailable', detail } : { kind: 'failed', detail };
+  return isGhUnavailable(result.output) ? { kind: 'unavailable', detail } : { kind: 'failed', detail };
 }
 
 /**
@@ -1070,7 +1076,7 @@ export async function downloadAndVerifyTarball(
     // run and answered (`release not found`, a 5xx) is a real failure and is
     // surfaced unchanged.
     const detail = oneLineDetail(downloadResult.output, 'no output');
-    if (!isGhUnavailable(detail)) {
+    if (!isGhUnavailable(downloadResult.output)) {
       throw new Error(`gh release download ${versionTag} failed for ${platform}: ${detail}`);
     }
     (opts.notice ?? log)(`gh release download unavailable (${detail}) — fetching the public release assets directly`);

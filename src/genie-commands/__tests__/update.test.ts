@@ -1600,6 +1600,10 @@ describe('classifyAttestationCrossCheck', () => {
     ['offline host', 'dial tcp: lookup api.github.com: no such host'],
     ['hourly limit spent, gh not logged in', GH_LIMIT_SPENT],
     ['secondary limit', 'HTTP 403: You have exceeded a secondary rate limit.'],
+    [
+      'spent limit behind a long path',
+      `Loaded digest sha256:${'0'.repeat(64)} for file:///var/folders/${'x'.repeat(250)}/genie.tar.gz\n✗ Loading attestations from GitHub API failed\n\nError: ${GH_LIMIT_SPENT}`,
+    ],
   ])('treats %s as unavailable, not as a bad signature', (_label, output) => {
     expect(classifyAttestationCrossCheck({ success: false, output }).kind).toBe('unavailable');
   });
@@ -1608,6 +1612,13 @@ describe('classifyAttestationCrossCheck', () => {
     ['no attestation on the artifact', 'no matching attestation found for subject'],
     ['identity mismatch', 'verification failed: certificate identity mismatch'],
     ['a refusal that is no limit', 'HTTP 403: Resource not accessible by integration'],
+    ['a mismatch before a spent limit', `verification failed: certificate identity mismatch\n${GH_LIMIT_SPENT}`],
+    ['a mismatch after a spent limit', `${GH_LIMIT_SPENT}\n✗ Policy verification failed`],
+    [
+      'a mismatch far behind a network error',
+      `dial tcp: i/o timeout\n${'x'.repeat(400)}\n✗ Sigstore verification failed`,
+    ],
+    ['a missing attestation beside a spent limit', `✗ No attestations found for subject sha256:0\n${GH_LIMIT_SPENT}`],
   ])('treats %s as a hard failure', (_label, output) => {
     expect(classifyAttestationCrossCheck({ success: false, output }).kind).toBe('failed');
   });
