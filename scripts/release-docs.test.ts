@@ -395,7 +395,7 @@ describe('Group E release and documentation contracts', () => {
         `#!/bin/sh
 [ "$1" = api ] || exit 1
 file="${releases}/$(basename "$2")"
-[ -s "$file" ] && exec jq -r "$4" "$file"
+[ -s "$file" ] && jq -r "$4" "$file" && { [ ! -e "${releases}/forget" ] || rm "$file"; } && exit 0
 [ -e "$file" ] && echo 'gh: Bad Gateway (HTTP 502)' >&2 || echo 'gh: Not Found (HTTP 404)' >&2
 exit 1
 `,
@@ -438,6 +438,11 @@ exit 1
       expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
       release('6.261230.1');
       expect(verdict('stable', '6.261230.1', first)).toBe('number_taken');
+      // Asked about the same release twice, GitHub may say 404 the second time.
+      writeFileSync(join(releases, 'forget'), '');
+      expect(verdict('stable', '6.261230.1', first)).toBe('number_taken');
+      rmSync(join(releases, 'forget'));
+      release('6.261230.1');
       expect(verdict('stable', '6.261230.2', merged)).toBe('never_a_dev_release');
       expect(verdict('stable', '6.261230.2', side)).toBe('not_on_dev');
       git('tag', 'v6.261230.2', first);

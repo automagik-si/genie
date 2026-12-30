@@ -463,6 +463,25 @@ describe('stable-tag.yml', () => {
     expect(made.output).toContain(`source_sha=${next} `);
   });
 
+  test('neither it nor version.yml gives a number the signing step would refuse', () => {
+    const { origin, writer, child, work } = published();
+    git(writer, 'switch', '-q', '--detach', work);
+    git(writer, 'commit', '-q', '--allow-empty', '-m', 'feat: aside');
+    const today = new Date().toISOString().slice(2, 10).replaceAll('-', '');
+    git(writer, 'tag', `v6.${today}.9998`);
+    git(writer, 'switch', '-q', 'dev');
+    const asked = { ...release('6.261229.2'), ...ci(child, 'success') };
+    const derive = () => runStep(workflow, 'Derive version', writer, {});
+    expect(derive().output).toContain(`version=6.${today}.9999\n`);
+    git(writer, 'tag', `v6.${today}.9999`, `v6.${today}.9998`);
+    expect(derive().code).toBe(1);
+    expect(derive().output).toBe('');
+    const refused = run(writer, '6.261229.2', asked);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toContain('::error ::release-stable.no_number_left ');
+    expect(git(origin, 'tag', '--list').split('\n')).toEqual(['v6.261227.1', 'v6.261229.2']);
+  });
+
   test('gives one commit one stable number, before and after its release', () => {
     const { origin, writer, child } = published();
     const ask = (more = {}) =>

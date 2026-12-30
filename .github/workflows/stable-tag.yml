@@ -88,6 +88,7 @@ jobs:
 
           TODAY="$(date -u +%y%m%d)"
           HIGHEST="$(git tag --list "v6.${TODAY}.*" | sed -nE "s/^v6\.${TODAY}\.([1-9][0-9]{0,3})$/\1/p" | sort -n | tail -1)"
+          (( ${HIGHEST:-0} < 9999 )) || refuse no_number_left "v6.${TODAY}.${HIGHEST} exists, so today has no number left"
           VERSION="6.${TODAY}.$(( ${HIGHEST:-0} + 1 ))"
           git tag "v${VERSION}" "$SOURCE_SHA"
           gh auth setup-git

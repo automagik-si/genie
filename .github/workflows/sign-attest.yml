@@ -158,9 +158,10 @@ jobs:
             "$(release "v${OWN}")" != "false true" ]]; then
             refuse never_a_dev_release "${SOURCE_SHA} is not out as a dev release under its own number: use Stable Tag"
           fi
-          # Free, or this very stable release, started again. No answer is not free.
+          # Free, or this very stable release, started again. No answer is not free, and the
+          # number just seen as a dev release is not either, whatever GitHub says next.
           taken="$(release "v${VERSION}")"
-          [[ "$taken" == *"(HTTP 404)"* || "$taken" == *" false" ]] ||
+          [[ "$VERSION" != "$OWN" && ("$taken" == *"(HTTP 404)"* || "$taken" =~ ^(true|false)\ false$) ]] ||
             refuse number_taken "v${VERSION} is not free for a stable release (${taken}): use Stable Tag for a fresh number"
           for tag in $(git tag --list 'v6.*' --points-at "$SOURCE_SHA"); do
             [[ "$tag" == "v${VERSION}" || "$(release "$tag")" == "false true" ]] ||
