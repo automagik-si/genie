@@ -828,7 +828,8 @@ const ATTESTATION_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
   /executable not found in \$PATH/i,
   /\bENOENT\b|\bEACCES\b|\bEPERM\b/,
   /timed out after|i\/o timeout|deadline exceeded/i,
-  /no such host|network is unreachable|connection refused|connection reset|dial tcp|TLS handshake|EAI_AGAIN|proxy/i,
+  /no such host|network is unreachable|connection refused|connection reset|dial tcp|TLS handshake|EAI_AGAIN/i,
+  /proxyconnect|proxy authentication|proxy error|socks connect/i,
   /API rate limit (?:already )?exceeded|secondary rate limit/i,
 ];
 
@@ -839,9 +840,11 @@ const ATTESTATION_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
  */
 const ATTESTATION_REFUSED_PATTERNS: readonly RegExp[] = [
   /verifying with issuer|expected \w+ to (?:be|match)|invalid bundle|HTTP 404/i,
-  /HTTP 403: (?!API rate limit|You have exceeded a secondary)/i,
+  /HTTP 403:? (?!API rate limit|(?:You have exceeded a )?secondary rate limit)/i,
   /(?:policy|sigstore) verification failed|identity mismatch|failed to verify certificate identity/i,
-  /no (?:matching )?attestations? found/i,
+  /no (?:matching )?attestations?\b/i,
+  /validation error|unsupported media type|could not be parsed|\bproto:|malformed certificate/i,
+  /failed to (?:choose verifier|get bundle issuer)/i,
 ];
 
 const oneLine = (output: string) => output.replace(/\s+/g, ' ').trim();
@@ -1662,7 +1665,7 @@ export async function runCommandSilent(
       if (settled) return;
       settled = true;
       child.kill('SIGTERM');
-      resolve({ success: false, output: [...output, `Timed out after ${timeoutMs}ms`].join('\n') });
+      resolve({ success: false, output: `${output.join('').trimEnd()}\nTimed out after ${timeoutMs}ms`.trimStart() });
     }, timeoutMs);
     child.stdout?.on('data', (data) => {
       output.push(data.toString());

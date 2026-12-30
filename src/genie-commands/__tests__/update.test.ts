@@ -1584,8 +1584,11 @@ const GH_LIMIT_SPENT =
   "HTTP 403: API rate limit exceeded for 203.0.113.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.) (https://api.github.com/repos/automagik-si/genie/releases/tags/v6.261229.2)";
 
 test('a command that runs out of time still hands over what it said', async () => {
-  const result = await runCommandSilent('sh', ['-c', 'echo identity mismatch >&2; exec sleep 5'], undefined, 500);
-  expect(result).toEqual({ success: false, output: 'identity mismatch\n\nTimed out after 500ms' });
+  const said = 'printf "identity mis" >&2; sleep 0.1; echo match >&2; exec sleep 5';
+  const result = await runCommandSilent('sh', ['-c', said], undefined, 700);
+  expect(result).toEqual({ success: false, output: 'identity mismatch\nTimed out after 700ms' });
+  const silent = await runCommandSilent('sleep', ['5'], undefined, 50);
+  expect(silent).toEqual({ success: false, output: 'Timed out after 50ms' });
 });
 
 describe('classifyAttestationCrossCheck', () => {
@@ -1605,6 +1608,9 @@ describe('classifyAttestationCrossCheck', () => {
     ['offline host', 'dial tcp: lookup api.github.com: no such host'],
     ['hourly limit spent, gh not logged in', GH_LIMIT_SPENT],
     ['secondary limit', 'HTTP 403: You have exceeded a secondary rate limit.'],
+    ['secondary limit, worded otherwise', 'HTTP 403: Secondary rate limit exceeded'],
+    ['a proxy that does not answer', 'Get "https://api.github.com/": proxyconnect tcp: EOF'],
+    ['a proxy that wants a login', 'Get "https://api.github.com/": Proxy Authentication Required'],
     ['a login missing, called a failure', 'Verification failed: please run gh auth login'],
     ['a network error, called a failure', 'Verification failed: failed to fetch attestations: dial tcp: i/o timeout'],
     ['a message broken over two lines', 'network is\nunreachable'],
@@ -1638,6 +1644,21 @@ describe('classifyAttestationCrossCheck', () => {
       'file:///tmp/proxy/a.tar.gz\nError: invalid bundle: validation error',
     ],
     ['nothing attested, in a folder called proxy', 'file:///tmp/proxy/a.tar.gz\nError: HTTP 404: Not Found'],
+    [
+      'an unknown signer called proxy',
+      'Error: failed to choose verifier based on provided bundle issuer: no custom verifier found for issuer "evil-proxy.dev"',
+    ],
+    [
+      'an unknown signer named like a login message',
+      'Error: failed to choose verifier based on provided bundle issuer: no custom verifier found for issuer "please run gh auth login"',
+    ],
+    [
+      'a damaged log entry in a folder called proxy',
+      'file:///tmp/proxy/a.tar.gz\nError: validation error: entry body is not a recognizable Rekor v1 or Rekor v2 type',
+    ],
+    ['an unreadable bundle beside a spent limit', `bundle content could not be parsed: proto: x\n${GH_LIMIT_SPENT}`],
+    ['a missing attestation, in short, beside a spent limit', `no matching attestation\n${GH_LIMIT_SPENT}`],
+    ['a bare 403 beside a spent limit', `HTTP 403 Forbidden\n${GH_LIMIT_SPENT}`],
     ['another 403 beside a spent limit', `HTTP 403: Resource not accessible by integration\n${GH_LIMIT_SPENT}`],
     ['a refusal before a timeout', 'verification failed: certificate identity mismatch\nTimed out after 60000ms'],
     ['a missing attestation beside a spent limit', `✗ No attestations found for subject sha256:0\n${GH_LIMIT_SPENT}`],
