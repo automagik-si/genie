@@ -832,28 +832,39 @@ const ATTESTATION_UNAVAILABLE_PATTERNS: readonly RegExp[] = [
   /API rate limit (?:already )?exceeded|secondary rate limit/i,
 ];
 
-/** What `gh attestation verify` says when it did run and the tarball does not verify. */
-const ATTESTATION_REFUSED_PATTERN =
-  /verification failed|identity mismatch|failed to verify certificate identity|no (?:matching )?attestations? found/i;
+/**
+ * What `gh attestation verify` says when it did run and the tarball does not
+ * verify. gh leaves its "✗ … verification failed" banner out when it writes to a
+ * pipe, as it does here, so the bare error lines of gh 2.96 count.
+ */
+const ATTESTATION_REFUSED_PATTERNS: readonly RegExp[] = [
+  /verifying with issuer|expected \w+ to (?:be|match)|invalid bundle|HTTP 404/i,
+  /HTTP 403: (?!API rate limit|You have exceeded a secondary)/i,
+  /(?:policy|sigstore) verification failed|identity mismatch|failed to verify certificate identity/i,
+  /no (?:matching )?attestations? found/i,
+];
+
+const oneLine = (output: string) => output.replace(/\s+/g, ' ').trim();
 
 /** Collapse a subprocess transcript into one transcript-safe line, for display only: it cuts the text. */
 function oneLineDetail(output: string, fallback: string): string {
-  return output.replace(/\s+/g, ' ').trim().slice(0, 300) || fallback;
+  return oneLine(output).slice(0, 300) || fallback;
 }
 
 /** True when a failing `gh` invocation means "gh could not run here", not
- *  "GitHub answered and the answer is bad". Takes the whole output: a bad answer
- *  counts wherever it stands, also beside a spent limit or a network error. */
+ *  "GitHub answered and the answer is bad". Takes the whole output, not its display form. */
 export function isGhUnavailable(output: string): boolean {
-  if (ATTESTATION_REFUSED_PATTERN.test(output)) return false;
-  return ATTESTATION_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(output));
+  const text = oneLine(output);
+  return ATTESTATION_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-/** Pure classifier so the "unauthenticated host" branch is unit-testable. */
+/** Pure classifier so the "unauthenticated host" branch is unit-testable. A refusal
+ *  counts wherever it stands, also beside a spent limit or a network error. */
 export function classifyAttestationCrossCheck(result: { success: boolean; output: string }): AttestationCrossCheck {
   if (result.success) return { kind: 'verified' };
   const detail = oneLineDetail(result.output, 'gh produced no output');
-  return isGhUnavailable(result.output) ? { kind: 'unavailable', detail } : { kind: 'failed', detail };
+  const refused = ATTESTATION_REFUSED_PATTERNS.some((pattern) => pattern.test(oneLine(result.output)));
+  return !refused && isGhUnavailable(result.output) ? { kind: 'unavailable', detail } : { kind: 'failed', detail };
 }
 
 /**
@@ -1651,7 +1662,7 @@ export async function runCommandSilent(
       if (settled) return;
       settled = true;
       child.kill('SIGTERM');
-      resolve({ success: false, output: `Timed out after ${timeoutMs}ms` });
+      resolve({ success: false, output: [...output, `Timed out after ${timeoutMs}ms`].join('\n') });
     }, timeoutMs);
     child.stdout?.on('data', (data) => {
       output.push(data.toString());

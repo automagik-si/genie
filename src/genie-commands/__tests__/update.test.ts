@@ -1583,6 +1583,11 @@ function stubGh(
 const GH_LIMIT_SPENT =
   "HTTP 403: API rate limit exceeded for 203.0.113.7. (But here's the good news: Authenticated requests get a higher rate limit. Check out the documentation for more details.) (https://api.github.com/repos/automagik-si/genie/releases/tags/v6.261229.2)";
 
+test('a command that runs out of time still hands over what it said', async () => {
+  const result = await runCommandSilent('sh', ['-c', 'echo identity mismatch >&2; exec sleep 5'], undefined, 500);
+  expect(result).toEqual({ success: false, output: 'identity mismatch\n\nTimed out after 500ms' });
+});
+
 describe('classifyAttestationCrossCheck', () => {
   test('a zero exit is a verified cross-check', () => {
     expect(classifyAttestationCrossCheck({ success: true, output: '' })).toEqual({ kind: 'verified' });
@@ -1600,6 +1605,9 @@ describe('classifyAttestationCrossCheck', () => {
     ['offline host', 'dial tcp: lookup api.github.com: no such host'],
     ['hourly limit spent, gh not logged in', GH_LIMIT_SPENT],
     ['secondary limit', 'HTTP 403: You have exceeded a secondary rate limit.'],
+    ['a login missing, called a failure', 'Verification failed: please run gh auth login'],
+    ['a network error, called a failure', 'Verification failed: failed to fetch attestations: dial tcp: i/o timeout'],
+    ['a message broken over two lines', 'network is\nunreachable'],
     [
       'spent limit behind a long path',
       `Loaded digest sha256:${'0'.repeat(64)} for file:///var/folders/${'x'.repeat(250)}/genie.tar.gz\n✗ Loading attestations from GitHub API failed\n\nError: ${GH_LIMIT_SPENT}`,
@@ -1618,6 +1626,20 @@ describe('classifyAttestationCrossCheck', () => {
       'a mismatch far behind a network error',
       `dial tcp: i/o timeout\n${'x'.repeat(400)}\n✗ Sigstore verification failed`,
     ],
+    // What gh 2.96 really prints into a pipe, where its "verification failed" banners are left out.
+    ['another signer', 'Error: verifying with issuer "sigstore.dev"'],
+    ['another signer beside a spent limit', `Error: verifying with issuer "sigstore.dev"\n${GH_LIMIT_SPENT}`],
+    [
+      'another repository, whose name looks like a network word',
+      'Error: expected SourceRepositoryURI to be https://github.com/automagik-si/genie, got https://github.com/automagik-si/proxy',
+    ],
+    [
+      'a damaged bundle in a folder called proxy',
+      'file:///tmp/proxy/a.tar.gz\nError: invalid bundle: validation error',
+    ],
+    ['nothing attested, in a folder called proxy', 'file:///tmp/proxy/a.tar.gz\nError: HTTP 404: Not Found'],
+    ['another 403 beside a spent limit', `HTTP 403: Resource not accessible by integration\n${GH_LIMIT_SPENT}`],
+    ['a refusal before a timeout', 'verification failed: certificate identity mismatch\nTimed out after 60000ms'],
     ['a missing attestation beside a spent limit', `✗ No attestations found for subject sha256:0\n${GH_LIMIT_SPENT}`],
   ])('treats %s as a hard failure', (_label, output) => {
     expect(classifyAttestationCrossCheck({ success: false, output }).kind).toBe('failed');
