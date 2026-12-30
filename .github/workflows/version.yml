@@ -95,7 +95,7 @@ jobs:
           # count+1 collide with an existing tag, and the push failure below is
           # reported as a benign race, silently dropping the release.
           HIGHEST=$(git tag --list "v${PREFIX}.${TODAY}.*" \
-            | sed -n "s|^v${PREFIX}\.${TODAY}\.\([0-9][0-9]*\)$|\1|p" \
+            | sed -n "s|^v${PREFIX}\.${TODAY}\.\([1-9][0-9]\{0,3\}\)$|\1|p" \
             | sort -n | tail -1)
           BUILD_NUMBER=$(( ${HIGHEST:-0} + 1 ))
           # The signing step takes four digits.

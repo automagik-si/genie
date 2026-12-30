@@ -469,6 +469,7 @@ describe('stable-tag.yml', () => {
     git(writer, 'commit', '-q', '--allow-empty', '-m', 'feat: aside');
     const today = new Date().toISOString().slice(2, 10).replaceAll('-', '');
     git(writer, 'tag', `v6.${today}.9998`);
+    git(writer, 'tag', `v6.${today}.09`);
     git(writer, 'switch', '-q', 'dev');
     const asked = { ...release('6.261229.2'), ...ci(child, 'success') };
     const derive = () => runStep(workflow, 'Derive version', writer, {});
@@ -477,6 +478,7 @@ describe('stable-tag.yml', () => {
     expect(derive().code).toBe(1);
     expect(derive().output).toBe('');
     const refused = run(writer, '6.261229.2', asked);
+    if (!new Date().toISOString().replaceAll('-', '').startsWith(`20${today}`)) return; // midnight went by
     expect(refused.code).toBe(1);
     expect(refused.out).toContain('::error ::release-stable.no_number_left ');
     expect(git(origin, 'tag', '--list').split('\n')).toEqual(['v6.261227.1', 'v6.261229.2']);

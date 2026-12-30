@@ -429,7 +429,7 @@ exit 1
       const merged = commit('6.261230.1', 'not released yet');
 
       expect(verdict('dev', '6.261230.1', first)).toBe('signs');
-      expect(verdict('dev', '6.261230.2', merged)).toBe('signs');
+      expect(verdict('dev', '6.261230.2', merged)).toBe('not_its_number');
       expect(verdict('dev', '6.261230.2', side)).toBe('not_on_dev');
       expect(verdict('stable', '6.261230.2', first)).toBe('never_a_dev_release');
       release('6.261230.1', true, true);
@@ -447,6 +447,8 @@ exit 1
       expect(verdict('stable', '6.261230.2', side)).toBe('not_on_dev');
       git('tag', 'v6.261230.2', first);
       expect(verdict('stable', '6.261230.2', first)).toBe('signs');
+      // The channel mixed up when a stable release that stopped half way is started again.
+      expect(verdict('dev', '6.261230.2', first)).toBe('not_its_number');
       // The tag of a plugin or a bookmark is no release of Genie.
       git('tag', 'genie-dsh-v0.4.0', first);
       expect(verdict('stable', '6.261230.2', first)).toBe('signs');
@@ -454,8 +456,10 @@ exit 1
       writeFileSync(join(releases, 'v6.261230.2'), '');
       expect(verdict('stable', '6.261230.2', first)).toBe('number_taken');
 
-      // Started again after it was published, or after dev has gone on: still the same release.
+      // Started again while it is a draft, also after dev has gone on: still the same release.
       release('6.261230.2', false);
+      expect(verdict('stable', '6.261230.2', first)).toBe('number_taken');
+      release('6.261230.2', false, true);
       git('tag', 'v6.261230.3', first);
       expect(verdict('stable', '6.261230.3', first)).toBe('already_released');
       git('tag', '-d', 'v6.261230.3');
@@ -466,7 +470,7 @@ exit 1
       // A fresh number by hand would give the first commit out above the later work.
       git('tag', 'v6.261230.11', first);
       expect(verdict('stable', '6.261230.11', first)).toBe('not_newest');
-      expect(verdict('dev', '6.261230.11', first)).toBe('not_newest');
+      expect(verdict('dev', '6.261230.11', first)).toBe('not_its_number');
       expect(verdict('dev', '6.261230.1', first)).toBe('signs');
       expect(verdict('dev', '6.261230.10', later)).toBe('signs');
       git('tag', '-d', 'v6.261230.11');

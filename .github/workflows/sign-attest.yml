@@ -144,24 +144,29 @@ jobs:
           cd "$(mktemp -d)"
           git clone --quiet --bare --filter=blob:none --single-branch --branch dev "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" .
           git merge-base --is-ancestor "$SOURCE_SHA" dev || refuse not_on_dev "${SOURCE_SHA} is not a commit of dev"
-          # Every release goes to the dev channel. Work on dev that got a lower number than this
-          # one, and that this commit does not hold, would go away there.
-          OLDER="$({ git tag --list 'v6.*' --merged dev --no-merged "$SOURCE_SHA"; echo "v${VERSION}"; } |
-            sort -V | awk -v own="v${VERSION}" '$0 == own { past = 1 } !past { last = $0 } END { print last }')"
-          [[ -z "$OLDER" ]] || refuse not_newest "v${VERSION} lacks the work of ${OLDER}, which is on dev"
-          [[ "$CHANNEL" == stable ]] || exit 0
+          # A dev release has the number its commit carries, a stable one another. So nothing
+          # that began as one can go on as the other.
+          OWN="$(git show "${SOURCE_SHA}:package.json" | jq -er .version)"
+          if [[ "$CHANNEL" != stable ]]; then
+            [[ "$VERSION" == "$OWN" ]] || refuse not_its_number "${SOURCE_SHA} carries ${OWN}: a dev release of it is v${OWN}"
+            exit 0
+          fi
 
           # A commit carries the number of the release before it until the version robot has
           # been there, so the tag of that number has to be on this commit.
-          OWN="$(git show "${SOURCE_SHA}:package.json" | jq -er .version)"
           if [[ "$(git rev-parse --verify --quiet "refs/tags/v${OWN}^{commit}")" != "$SOURCE_SHA" ||
             "$(release "v${OWN}")" != "false true" ]]; then
             refuse never_a_dev_release "${SOURCE_SHA} is not out as a dev release under its own number: use Stable Tag"
           fi
-          # Free, or this very stable release, started again. No answer is not free, and the
-          # number just seen as a dev release is not either, whatever GitHub says next.
+          # A stable release goes to the dev channel too. Work on dev that got a lower number than this
+          # one, and that this commit does not hold, would go away there.
+          OLDER="$({ git tag --list 'v6.*' --merged dev --no-merged "$SOURCE_SHA"; echo "v${VERSION}"; } |
+            sort -V | awk -v own="v${VERSION}" '$0 == own { past = 1 } !past { last = $0 } END { print last }')"
+          [[ -z "$OLDER" ]] || refuse not_newest "v${VERSION} lacks the work of ${OLDER}, which is on dev"
+          # Free, or the draft of this very stable release, started again. No answer is not free,
+          # and the number just seen as a dev release is not either, whatever GitHub says next.
           taken="$(release "v${VERSION}")"
-          [[ "$VERSION" != "$OWN" && ("$taken" == *"(HTTP 404)"* || "$taken" =~ ^(true|false)\ false$) ]] ||
+          [[ "$VERSION" != "$OWN" && ("$taken" == *"(HTTP 404)"* || "$taken" == "true false") ]] ||
             refuse number_taken "v${VERSION} is not free for a stable release (${taken}): use Stable Tag for a fresh number"
           for tag in $(git tag --list 'v6.*' --points-at "$SOURCE_SHA"); do
             [[ "$tag" == "v${VERSION}" || "$(release "$tag")" == "false true" ]] ||
