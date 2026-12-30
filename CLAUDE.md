@@ -44,6 +44,7 @@ genie task done <id>                  # orchestrator only, after review
 Each loads when you read a file that matches its paths. If you only searched, open it before you change one.
 
 - `.claude/rules/skills-installer.md` (paths: `src/lib/skills-installer*.ts`, `src/lib/skills-agents*.ts`, `src/lib/legacy-skills*.ts`, `scripts/legacy-skills-catalog*.ts`) — how skills reach agent homes without losing a user's files.
+- `.claude/rules/installer.md` (paths: `install.sh`) — a change to the installer is live at its merge.
 - `.claude/rules/workflows-channel.md` (paths: `src/lib/workflows-installer*.ts`, `.claude/workflows/**`, `scripts/workflow-front-door-parity*.ts`, `skills/**`) — delivery of the workflows.
 - `.claude/rules/dsh-skills-source.md` (paths: `plugins/dsh-genie-board/**`) — where DSH gets its skills.
 - `.claude/rules/release-pipeline.md` (paths: `src/genie-commands/update*.ts`, `src/lib/delivery-evidence-verify*.ts`, `.github/workflows/version.yml`, `.github/workflows/release.yml`, `.github/workflows/release-publish.yml`, `.github/workflows/sign-attest.yml`, `scripts/reconcile-channel-manifests.sh`) — releases, their verification and the frozen files.

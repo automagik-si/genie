@@ -1212,6 +1212,9 @@ function renumberVolume(home: string, id: string, boot: number): void {
   writeFileSync(path, `${JSON.stringify(journal)}\n`);
 }
 
+// The 15 s of each test, measured: 0.5 to 0.6 s quiet, 5.3 to 5.6 s and killed at Bun's 5 s
+// default on the gate host under twelve parallel suites. The cost is the fsyncs of up to four
+// full promotions.
 describe('prior binary backup retention', () => {
   // Lexical order of the ids runs AGAINST install order, and so do the binary mtimes: neither a
   // name sort nor a time sort can pass these tests by accident.
@@ -1258,7 +1261,7 @@ describe('prior binary backup retention', () => {
       expect(prune(fixture, step)).toEqual([]);
     }
     expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
-  });
+  }, 15_000);
 
   test('a volume renumbered between installs does not break the install order', () => {
     const fixture = fourInstalls();
@@ -1266,7 +1269,7 @@ describe('prior binary backup retention', () => {
 
     expect(prune(fixture, 3)).toEqual([]);
     expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
-  });
+  }, 15_000);
 
   test('a pile left by earlier releases is cut to two, with capability sidecars of the removed ones', () => {
     const fixture = fourInstalls();
@@ -1276,7 +1279,7 @@ describe('prior binary backup retention', () => {
     expect(listed(fixture)).toEqual(
       [IDS[3], IDS[2]].flatMap((id) => [backupName(id), `${backupName(id)}.capabilities.json`]),
     );
-  });
+  }, 15_000);
 
   test('foreign names, older naming schemes, symlinks and directories are left alone', () => {
     const fixture = fourInstalls();
@@ -1303,7 +1306,7 @@ describe('prior binary backup retention', () => {
       ].sort(),
     );
     expect(readFileSync(victim, 'utf8')).toBe('keep');
-  });
+  }, 15_000);
 
   test('a symlinked .previous directory is never pruned through', () => {
     const fixture = fourInstalls();
@@ -1313,7 +1316,7 @@ describe('prior binary backup retention', () => {
 
     expect(prune(fixture, 3).join(' ')).toContain('not a physical directory');
     expect(readdirSync(elsewhere)).toHaveLength(4);
-  });
+  }, 15_000);
 
   test.each(['publish-prior-binary', 'activate-transaction'] as const)(
     'removes nothing while a transaction interrupted at %s is pending, nor after its recovery',
@@ -1334,6 +1337,7 @@ describe('prior binary backup retention', () => {
       expect(report?.outcome).toBe('rolledback');
       expect(listed(fixture)).toEqual([IDS[0], IDS[1], IDS[2]].map(backupName).sort());
     },
+    15_000,
   );
 
   test('an unprovable install order removes nothing and says so', () => {
@@ -1342,7 +1346,7 @@ describe('prior binary backup retention', () => {
 
     expect(prune(fixture, 3).join(' ')).toContain('kept every prior binary backup');
     expect(listed(fixture)).toHaveLength(4);
-  });
+  }, 15_000);
 
   /** Archive a second committed journal: `source`'s, under another id, with its live binary edited. */
   function addJournal(fixture: Fixture, source: string, edit: (incoming: Record<string, string>) => void): void {
@@ -1360,7 +1364,7 @@ describe('prior binary backup retention', () => {
 
     expect(prune(fixture, 3).join(' ')).toContain('kept every prior binary backup');
     expect(listed(fixture)).toHaveLength(4);
-  });
+  }, 15_000);
 
   test('a journal that differs only by inode is another file, not a second predecessor', () => {
     const fixture = fourInstalls();
@@ -1370,20 +1374,24 @@ describe('prior binary backup retention', () => {
 
     expect(prune(fixture, 3)).toEqual([]);
     expect(listed(fixture)).toEqual([backupName(IDS[3]), backupName(IDS[2])]);
-  });
+  }, 15_000);
 
-  test.each(['symlink', 'directory'])('a %s at a backup name does not take one of the two kept places', (kind) => {
-    const fixture = fourInstalls();
-    const imposter = join(previous(fixture), backupName(IDS[2]));
-    rmSync(imposter);
-    if (kind === 'directory') mkdirSync(imposter);
-    else symlinkSync(join(fixture.root, 'victim'), imposter);
+  test.each(['symlink', 'directory'])(
+    'a %s at a backup name does not take one of the two kept places',
+    (kind) => {
+      const fixture = fourInstalls();
+      const imposter = join(previous(fixture), backupName(IDS[2]));
+      rmSync(imposter);
+      if (kind === 'directory') mkdirSync(imposter);
+      else symlinkSync(join(fixture.root, 'victim'), imposter);
 
-    expect(prune(fixture, 3)).toEqual([]);
+      expect(prune(fixture, 3)).toEqual([]);
 
-    // The two newest REAL backups stay, beside the thing nobody here may touch.
-    expect(listed(fixture)).toEqual([IDS[1], IDS[2], IDS[3]].map(backupName).sort());
-  });
+      // The two newest REAL backups stay, beside the thing nobody here may touch.
+      expect(listed(fixture)).toEqual([IDS[1], IDS[2], IDS[3]].map(backupName).sort());
+    },
+    15_000,
+  );
 
   test('a removal failure is a warning and the other old backups still go', () => {
     const fixture = fourInstalls();
@@ -1398,5 +1406,5 @@ describe('prior binary backup retention', () => {
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('simulated EPERM');
     expect(listed(fixture)).toEqual([IDS[3], IDS[2], IDS[1]].map(backupName).sort());
-  });
+  }, 15_000);
 });
