@@ -478,7 +478,8 @@ exit 1
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
+    // Two dozen runs of the step, each with a clone: a Mac at GitHub needs more than five seconds.
+  }, 60_000);
 
   test('a release started by hand may carry a fresh version over the source, an automatic one may not', () => {
     const workflow = Bun.YAML.parse(read('.github/workflows/build-tarballs.yml')) as {
