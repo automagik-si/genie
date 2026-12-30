@@ -468,11 +468,14 @@ describe('stable-tag.yml', () => {
     git(writer, 'switch', '-q', '--detach', work);
     git(writer, 'commit', '-q', '--allow-empty', '-m', 'feat: aside');
     const today = new Date().toISOString().slice(2, 10).replaceAll('-', '');
-    git(writer, 'tag', `v6.${today}.9998`);
     git(writer, 'tag', `v6.${today}.09`);
+    const aside = git(writer, 'rev-parse', 'HEAD');
     git(writer, 'switch', '-q', 'dev');
     const asked = { ...release('6.261229.2'), ...ci(child, 'success') };
     const derive = () => runStep(workflow, 'Derive version', writer, {});
+    // A number with a zero in front is none of theirs, and Bash cannot count on from it.
+    expect(derive().output).toContain(`version=6.${today}.1\n`);
+    git(writer, 'tag', `v6.${today}.9998`, aside);
     expect(derive().output).toContain(`version=6.${today}.9999\n`);
     git(writer, 'tag', `v6.${today}.9999`, `v6.${today}.9998`);
     expect(derive().code).toBe(1);
